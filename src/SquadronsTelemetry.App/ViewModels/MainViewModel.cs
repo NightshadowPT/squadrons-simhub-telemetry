@@ -43,11 +43,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly SquadronsMemorySource _memorySource;
     private readonly FlightModelTelemetrySource _flightModelSource;
     private readonly SimulatorTelemetrySource _simSource;
+    private readonly MameTcpBridgeSource _mameSource;
+    private readonly ExternalHookUdpSource _externalUdpSource;
     private readonly WindowsInputReader _inputReader;
     private readonly MatrixMemoryScanner _scanner = new();
 
     private CancellationTokenSource? _scanCts;
     private List<MatrixCandidate> _rawCandidates = new();
+    private GameProfile _selectedGameProfile;
 
     public MainViewModel()
     {
@@ -60,6 +63,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         // Always start in Safe Standby (platform flat) on every launch
         Config.SimHub.OutputEnabled = false;
 
+        // Resolve saved game profile without clobbering saved custom tuning on startup
+        _selectedGameProfile = GameProfileCatalog.GetById(Config.ActiveGameId);
+        Config.ActiveGameId = _selectedGameProfile.Id;
+        RefreshVehiclePresetsForProfile(_selectedGameProfile, preserveExistingIfValid: true);
+
         // Auto-resolve .simdef path and load signatures if already synced
         if (string.IsNullOrWhiteSpace(Config.SimHub.DefinitionFilePath) || !File.Exists(Config.SimHub.DefinitionFilePath))
             Config.SimHub.DefinitionFilePath = SimHubInstallerService.FindDefaultSimDefPath();
@@ -68,13 +76,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         _inputReader = new WindowsInputReader();
         _memorySource = new SquadronsMemorySource(() => Config.MemoryProfile, () => Config.Tuning);
-        _flightModelSource = new FlightModelTelemetrySource(_inputReader, () => Config.Hotas);
+        _flightModelSource = new FlightModelTelemetrySource(_inputReader, () => Config.Hotas, () => _selectedGameProfile);
         _simSource = new SimulatorTelemetrySource();
+        _mameSource = new MameTcpBridgeSource(() => Config.Hooks);
+        _externalUdpSource = new ExternalHookUdpSource(() => Config.Hooks, () => _selectedGameProfile);
 
         _engine = new TelemetryEngine(Config);
         _engine.RegisterSource(_memorySource);
         _engine.RegisterSource(_flightModelSource);
         _engine.RegisterSource(_simSource);
+        _engine.RegisterSource(_mameSource);
+        _engine.RegisterSource(_externalUdpSource);
 
         // Commands
         ToggleOutputCommand = new RelayCommand(ToggleOutput);
@@ -90,6 +102,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ClearDirectAddressCommand = new RelayCommand(ClearDirectAddress);
         RefreshDevicesCommand = new RelayCommand(RefreshInputDevices);
         ResetFlightAttitudeCommand = new RelayCommand(() => _flightModelSource.ResetFlightState());
+        InstallMamePluginCommand = new RelayCommand(InstallMamePlugin);
+        OpenHooksFolderCommand = new RelayCommand(OpenHooksFolder);
+        ApplyRecommendedSourceCommand = new RelayCommand(ApplyRecommendedSource);
 
         RefreshInputDevices();
         _engine.Start();
@@ -100,16 +115,84 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public AppConfig Config { get; }
     public TelemetryEngine Engine => _engine;
 
+    public IReadOnlyList<GameProfile> GameProfiles => GameProfileCatalog.Profiles;
+
+    public GameProfile SelectedGameProfile
+    {
+        get => _selectedGameProfile;
+        set
+        {
+            if (value == null || _selectedGameProfile.Id == value.Id)
+                return;
+
+            _selectedGameProfile = value;
+            Config.ActiveGameId = value.Id;
+
+            // Update vehicle presets & default vehicle
+            RefreshVehiclePresetsForProfile(value, preserveExistingIfValid: false);
+
+            // Populate memory profile defaults for this game
+            Config.MemoryProfile.Name = value.DisplayName;
+            Config.MemoryProfile.ProcessName = value.ProcessNames.FirstOrDefault() ?? "starwarssquadrons";
+            Config.MemoryProfile.BaseOffsetHex = value.DefaultBaseOffsetHex;
+            Config.MemoryProfile.PointerOffsetsHex = value.DefaultPointerOffsetsHex;
+            Config.MemoryProfile.SwapFrostbiteXZAxes = value.SwapXZAxes;
+            Config.MemoryProfile.DirectMatrixAddressHex = string.Empty;
+            _memorySource.ForceReResolve();
+
+            // Apply genre-appropriate safety limits (e.g., disable 360° roll folding for arcade cars)
+            Config.Tuning.UseSpaceRollFolding = value.UseSpaceRollFolding;
+            Config.Tuning.MaxPitchAngleDeg = value.DefaultMaxPitchDeg;
+            Config.Tuning.MaxRollAngleDeg = value.DefaultMaxRollDeg;
+            Config.Tuning.MaxGForceClamp = value.DefaultMaxGClamp;
+
+            // Match test simulator maneuver to the selected genre (smoothly crossfaded!)
+            if (value.Genre == GameGenre.ArcadeRacing &&
+                ActiveManeuver is not (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble or SimulatorManeuver.ManualSliders))
+            {
+                ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
+            }
+            else if (value.Genre != GameGenre.ArcadeRacing &&
+                     ActiveManeuver is (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble))
+            {
+                ActiveManeuver = SimulatorManeuver.DogfightOrbit;
+            }
+
+            _flightModelSource.ResetFlightState();
+
+            OnPropertyChanged();
+            NotifyGenreAndGameLabels();
+            OnPropertyChanged(nameof(Config));
+            SaveBanner = $"Loaded profile: {value.DisplayName} (recommended: {value.RecommendedSource})";
+        }
+    }
+
+    public ObservableCollection<string> VehiclePresetNames { get; } = new();
+
+    public string SelectedVehiclePresetName
+    {
+        get => Config.Hotas.ShipPresetName;
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value) && Config.Hotas.ShipPresetName != value)
+            {
+                Config.Hotas.ShipPresetName = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
     public Array SourceModes { get; } = new[]
     {
         TelemetrySourceMode.TestSimulator,
-        TelemetrySourceMode.HotasFlightModel,
+        TelemetrySourceMode.ControllerPhysics,
+        TelemetrySourceMode.MameTcpHook,
+        TelemetrySourceMode.ExternalHookUdp,
         TelemetrySourceMode.MemoryReader
     };
 
     public Array SimulatorManeuvers { get; } = Enum.GetValues(typeof(SimulatorManeuver));
-    public IReadOnlyList<string> ShipPresetNames { get; } = FlightModelTelemetrySource.ShipPresets.Select(s => s.Name).ToList();
-    public string[] AxisSlotNames { get; } = ["Axis 0 (X)", "Axis 1 (Y)", "Axis 2 (Z / Throttle)", "Axis 3 (Rz / Twist)", "Axis 4 (U)", "Axis 5 (V)"];
+    public string[] AxisSlotNames { get; } = ["Axis 0 (X)", "Axis 1 (Y)", "Axis 2 (Z / Throttle)", "Axis 3 (Rz / Twist)", "Axis 4 (U / Brake)", "Axis 5 (V)"];
 
     public ObservableCollection<string> DetectedDevices { get; } = new();
     public ObservableCollection<MatrixCandidate> ScannerCandidates { get; } = new();
@@ -127,6 +210,26 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand ClearDirectAddressCommand { get; }
     public RelayCommand RefreshDevicesCommand { get; }
     public RelayCommand ResetFlightAttitudeCommand { get; }
+    public RelayCommand InstallMamePluginCommand { get; }
+    public RelayCommand OpenHooksFolderCommand { get; }
+    public RelayCommand ApplyRecommendedSourceCommand { get; }
+
+    // ── Genre-Aware Dynamic Labels ────────────────────────────────────────────
+    public bool IsRacingGenre => _liveFrame.Genre == GameGenre.ArcadeRacing || _selectedGameProfile.Genre == GameGenre.ArcadeRacing;
+    public string ActiveGameHookNotes => _selectedGameProfile.HookNotes;
+    public string ActiveGameRecommendedSourceText => $"Use Recommended ({_selectedGameProfile.RecommendedSource})";
+    public string BoostOrNitroLabel => IsRacingGenre ? "NITRO / TURBO" : (_selectedGameProfile.Genre == GameGenre.CombatJet ? "AFTERBURNER" : "BOOST");
+    public string DriftOrSkidLabel => IsRacingGenre ? "TIRE SKID" : "DRIFT";
+    public string WeaponOrOffRoadLabel => IsRacingGenre ? "OFF-ROAD" : "WEAPONS";
+    public string BoostBarLabel => IsRacingGenre ? "SKID / SLIP" : "BOOST CAP";
+    public string VehiclePresetLabel => IsRacingGenre
+        ? "Car / Bike Preset (sends VehicleId to SimHub):"
+        : (_selectedGameProfile.Genre == GameGenre.CombatJet ? "Fighter Jet Preset (sends VehicleId to SimHub):" : "Starfighter Preset (sends VehicleId to SimHub):");
+
+    public string ShakerFLLabel => IsRacingGenre ? "FL ROAD / SKID (SUSP FL)" : "FL CANNON / BUFFET (SUSP FL)";
+    public string ShakerFRLabel => IsRacingGenre ? "FR ROAD / SKID (SUSP FR)" : "FR CANNON / BUFFET (SUSP FR)";
+    public string ShakerRLLabel => IsRacingGenre ? "RL BUTTKICKER (SUSP RL)" : "RL THRUSTER (SUSP RL)";
+    public string ShakerRRLabel => IsRacingGenre ? "RR BUTTKICKER (SUSP RR)" : "RR THRUSTER (SUSP RR)";
 
     // ── Active Source & Simulator Controls ────────────────────────────────────
     public TelemetrySourceMode ActiveSource
@@ -192,7 +295,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public double SpeedKmh => _liveFrame.SpeedKmh;
     public double ThrottlePct => _liveFrame.Throttle * 100.0;
-    public double BoostPct => _liveFrame.BoostLevel * 100.0;
+    public double BoostOrSkidPct => IsRacingGenre ? _liveFrame.SkidIntensity * 100.0 : _liveFrame.BoostLevel * 100.0;
     public double EngineRpm => _liveFrame.EngineRpm;
     public double EngineRpmPct => _liveFrame.EngineMaxRpm > 0 ? (_liveFrame.EngineRpm / _liveFrame.EngineMaxRpm) * 100.0 : 0;
     public string GearText => _liveFrame.Gear;
@@ -200,8 +303,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string SourceStatusText => _liveFrame.StatusMessage;
 
     public bool IsBoostActive => _liveFrame.BoostActive;
-    public bool IsDriftActive => _liveFrame.DriftActive;
-    public bool IsWeaponsFiring => _liveFrame.WeaponsFiring;
+    public bool IsDriftOrSkidActive => _liveFrame.DriftActive || _liveFrame.SkidIntensity > 0.15f;
+    public bool IsWeaponOrOffRoadActive => IsRacingGenre ? _liveFrame.OffRoadIntensity > 0.15f : _liveFrame.WeaponsFiring;
     public bool IsAbsPulseActive => _liveFrame.AbsPulse;
 
     public double ShakerFLPct => System.Math.Clamp(_liveFrame.SuspVelFL * 100.0, 0, 100);
@@ -217,12 +320,22 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public double SwayBar => ToCenterBar(_liveFrame.SwayG, 3.0f);
     public double HeaveBar => ToCenterBar(_liveFrame.HeaveG, 3.0f);
 
-    // Live HOTAS raw bars
+    // Live Controller / HOTAS / Wheel raw bars
     public double RawInputPitchBar => ToCenterBar(_liveInput.Pitch, 1f);
     public double RawInputRollBar => ToCenterBar(_liveInput.Roll, 1f);
     public double RawInputYawBar => ToCenterBar(_liveInput.Yaw, 1f);
     public double RawInputThrottlePct => _liveInput.Throttle * 100.0;
+    public double RawInputBrakePct => _liveInput.Brake * 100.0;
     public string RawInputDeviceName => _liveInput.ActiveDeviceName;
+
+    // Hook Live Statuses
+    public string MameHookStatusText => _mameSource.IsMameConnected
+        ? $"CONNECTED — ROM: {_mameSource.ActiveRomName} (TCP :{Config.Hooks.MameTcpPort})"
+        : $"Listening on TCP 127.0.0.1:{Config.Hooks.MameTcpPort} (launch MAME with -plugin simhub_bridge)";
+
+    public string ExternalHookStatusText => _externalUdpSource.IsHookConnected
+        ? $"CONNECTED — Receiving Live UDP on :{Config.Hooks.ExternalUdpPort}"
+        : $"Listening on UDP 127.0.0.1:{Config.Hooks.ExternalUdpPort} (AC7/AC8 UE4SS, WC Saga, or custom)";
 
     // UDP & SimHub Stats
     public bool OutputEnabled => _engine.OutputState != TelemetryOutputState.Standby;
@@ -309,7 +422,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private double _scanProgress;
     public double ScanProgress { get => _scanProgress; set { _scanProgress = value; OnPropertyChanged(); } }
 
-    private string _scannerStatus = "Enter a flight mission (offline), then click '1. Scan Orthonormal Matrices'.";
+    private string _scannerStatus = "Enter an offline flight/space mission, then click '1. Scan Orthonormal Matrices'.";
     public string ScannerStatus { get => _scannerStatus; set { _scannerStatus = value; OnPropertyChanged(); } }
 
     private MatrixCandidate? _selectedCandidate;
@@ -319,7 +432,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         set { _selectedCandidate = value; OnPropertyChanged(); LockCandidateCommand.RaiseCanExecuteChanged(); }
     }
 
-    private string _simHubSyncMessage = "Click '1-Click Sync & Install to SimHub' to compute exact signatures from your installed SimHub.Plugins.dll and register the game.";
+    private string _mameInstallMessage = "Point to your MAME folder (containing mame.exe) and click '1-Click Install MAME Plugin' to install OutRun & arcade racing telemetry.";
+    public string MameInstallMessage { get => _mameInstallMessage; set { _mameInstallMessage = value; OnPropertyChanged(); } }
+
+    private string _simHubSyncMessage = "Click '1-Click Sync & Install to SimHub' to compute exact signatures from your installed SimHub.Plugins.dll and register the bridge for all supported games.";
     public string SimHubSyncMessage { get => _simHubSyncMessage; set { _simHubSyncMessage = value; OnPropertyChanged(); } }
 
     private string _saveBanner = string.Empty;
@@ -330,10 +446,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     public TelemetryFrame[] RefreshLiveUi()
     {
+        bool prevRacing = IsRacingGenre;
         var (_, processed, stats) = _engine.GetSnapshot();
         _liveFrame = processed;
         _udpStats = stats;
         _liveInput = _flightModelSource.LastInput;
+
+        if (prevRacing != IsRacingGenre)
+            NotifyGenreAndGameLabels();
 
         // Notify live telemetry properties
         OnPropertyChanged(nameof(PitchDeg));
@@ -350,15 +470,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(HeaveMs2));
         OnPropertyChanged(nameof(SpeedKmh));
         OnPropertyChanged(nameof(ThrottlePct));
-        OnPropertyChanged(nameof(BoostPct));
+        OnPropertyChanged(nameof(BoostOrSkidPct));
         OnPropertyChanged(nameof(EngineRpm));
         OnPropertyChanged(nameof(EngineRpmPct));
         OnPropertyChanged(nameof(GearText));
         OnPropertyChanged(nameof(VehicleName));
         OnPropertyChanged(nameof(SourceStatusText));
         OnPropertyChanged(nameof(IsBoostActive));
-        OnPropertyChanged(nameof(IsDriftActive));
-        OnPropertyChanged(nameof(IsWeaponsFiring));
+        OnPropertyChanged(nameof(IsDriftOrSkidActive));
+        OnPropertyChanged(nameof(IsWeaponOrOffRoadActive));
         OnPropertyChanged(nameof(IsAbsPulseActive));
         OnPropertyChanged(nameof(ShakerFLPct));
         OnPropertyChanged(nameof(ShakerFRPct));
@@ -374,7 +494,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(RawInputRollBar));
         OnPropertyChanged(nameof(RawInputYawBar));
         OnPropertyChanged(nameof(RawInputThrottlePct));
+        OnPropertyChanged(nameof(RawInputBrakePct));
         OnPropertyChanged(nameof(RawInputDeviceName));
+        OnPropertyChanged(nameof(MameHookStatusText));
+        OnPropertyChanged(nameof(ExternalHookStatusText));
         OnPropertyChanged(nameof(UdpRateText));
         OnPropertyChanged(nameof(PacketsSentText));
         OnPropertyChanged(nameof(UdpEndpointText));
@@ -385,6 +508,59 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(OutputButtonText));
 
         return _engine.GetHistorySnapshot();
+    }
+
+    private void RefreshVehiclePresetsForProfile(GameProfile profile, bool preserveExistingIfValid)
+    {
+        VehiclePresetNames.Clear();
+        foreach (var v in profile.Vehicles)
+            VehiclePresetNames.Add(v.Name);
+
+        bool existingValid = preserveExistingIfValid &&
+                             VehiclePresetNames.Any(n => n.Equals(Config.Hotas.ShipPresetName, StringComparison.OrdinalIgnoreCase));
+
+        if (!existingValid && profile.Vehicles.Count > 0)
+            Config.Hotas.ShipPresetName = profile.Vehicles[0].Name;
+
+        OnPropertyChanged(nameof(SelectedVehiclePresetName));
+    }
+
+    private void NotifyGenreAndGameLabels()
+    {
+        OnPropertyChanged(nameof(IsRacingGenre));
+        OnPropertyChanged(nameof(ActiveGameHookNotes));
+        OnPropertyChanged(nameof(ActiveGameRecommendedSourceText));
+        OnPropertyChanged(nameof(BoostOrNitroLabel));
+        OnPropertyChanged(nameof(DriftOrSkidLabel));
+        OnPropertyChanged(nameof(WeaponOrOffRoadLabel));
+        OnPropertyChanged(nameof(BoostBarLabel));
+        OnPropertyChanged(nameof(VehiclePresetLabel));
+        OnPropertyChanged(nameof(ShakerFLLabel));
+        OnPropertyChanged(nameof(ShakerFRLabel));
+        OnPropertyChanged(nameof(ShakerRLLabel));
+        OnPropertyChanged(nameof(ShakerRRLabel));
+    }
+
+    private void ApplyRecommendedSource()
+    {
+        ActiveSource = _selectedGameProfile.RecommendedSource;
+        SaveBanner = $"Switched source to {_selectedGameProfile.RecommendedSource} for {_selectedGameProfile.DisplayName}";
+    }
+
+    private void InstallMamePlugin()
+    {
+        var result = MamePluginInstallerService.InstallMamePlugin(Config.Hooks.MameInstallPath);
+        MameInstallMessage = result.Message;
+        if (result.Success)
+        {
+            Config.Save(_configPath);
+            SaveBanner = "MAME simhub_bridge Lua plugin installed!";
+        }
+    }
+
+    private void OpenHooksFolder()
+    {
+        MamePluginInstallerService.OpenHooksFolderInExplorer();
     }
 
     private void ToggleOutput()
@@ -433,19 +609,22 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.Tuning.HeaveGain = safe.HeaveGain;
         Config.Tuning.SmoothingHz = safe.SmoothingHz;
         Config.Tuning.AngleWashoutHz = safe.AngleWashoutHz;
-        Config.Tuning.UseSpaceRollFolding = safe.UseSpaceRollFolding;
-        Config.Tuning.MaxPitchAngleDeg = safe.MaxPitchAngleDeg;
-        Config.Tuning.MaxRollAngleDeg = safe.MaxRollAngleDeg;
+        Config.Tuning.UseSpaceRollFolding = _selectedGameProfile.UseSpaceRollFolding;
+        Config.Tuning.MaxPitchAngleDeg = _selectedGameProfile.DefaultMaxPitchDeg;
+        Config.Tuning.MaxRollAngleDeg = _selectedGameProfile.DefaultMaxRollDeg;
         Config.Tuning.MaxAngularRateDegPerSec = safe.MaxAngularRateDegPerSec;
         Config.Tuning.MaxAngleSlewDegPerSec = safe.MaxAngleSlewDegPerSec;
-        Config.Tuning.MaxGForceClamp = safe.MaxGForceClamp;
+        Config.Tuning.MaxGForceClamp = _selectedGameProfile.DefaultMaxGClamp;
         Config.Tuning.MaxAccelSlewGPerSec = safe.MaxAccelSlewGPerSec;
         Config.Tuning.SoftStartSeconds = safe.SoftStartSeconds;
         Config.Tuning.PositionSpikeThresholdMeters = safe.PositionSpikeThresholdMeters;
         Config.Tuning.HapticsStrength = safe.HapticsStrength;
+        Config.Tuning.EnableSpeedRoadRumble = safe.EnableSpeedRoadRumble;
+        Config.Tuning.RoadRumbleStrength = safe.RoadRumbleStrength;
+        Config.Tuning.SkidMotionStrength = safe.SkidMotionStrength;
         OnPropertyChanged(nameof(Config));
         SaveConfig();
-        SaveBanner = "Conservative safe defaults restored";
+        SaveBanner = $"Conservative safe defaults restored for {_selectedGameProfile.DisplayName}";
     }
 
     private void SaveConfig()
@@ -505,7 +684,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _scanCts = new CancellationTokenSource();
         IsScanning = true;
         ScanProgress = 0;
-        ScannerStatus = "Scanning starwarssquadrons.exe heap for 4x4 orthonormal transform matrices...";
+        ScannerStatus = $"Scanning {Config.MemoryProfile.ProcessName}.exe heap for 4x4 orthonormal transform matrices...";
 
         try
         {
@@ -539,7 +718,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _scanCts?.Cancel();
         _scanCts = new CancellationTokenSource();
         IsScanning = true;
-        ScannerStatus = "Filtering candidates that moved smoothly with your ship...";
+        ScannerStatus = "Filtering candidates that moved smoothly with your vehicle...";
 
         try
         {

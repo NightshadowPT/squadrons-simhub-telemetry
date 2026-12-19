@@ -65,6 +65,7 @@ public sealed class TelemetryEngine : IDisposable
     private TelemetryFrame _latestProcessed = new();
 
     private float _weaponPulseTimer;
+    private float _hapticClock;
     private bool _weaponSideToggle;
     private bool _prevBoostActive;
     private float _boostKickTimer;
@@ -427,8 +428,10 @@ public sealed class TelemetryEngine : IDisposable
             }
         }
 
-        // ── Cockpit Haptics / ShakeIt Synthesis ───────────────────────────────
+        // ── Cockpit Haptics / ButtKicker / ShakeIt Synthesis ──────────────────
+        _hapticClock += dt;
         float hScale = System.Math.Clamp(tuning.HapticsStrength, 0f, 2f) * smoothFade;
+        float roadScale = System.Math.Clamp(tuning.RoadRumbleStrength, 0f, 2f) * smoothFade;
 
         if (raw.BoostActive && !_prevBoostActive && active)
             _boostKickTimer = 0.25f;
@@ -438,46 +441,107 @@ public sealed class TelemetryEngine : IDisposable
 
         bool absPulse = false;
         float suspFL = 0f, suspFR = 0f, suspRL = 0f, suspRR = 0f;
+        bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
 
-        if (raw.WeaponsFiring && active)
+        if (isRacing && active)
         {
-            _weaponPulseTimer += dt;
-            if (_weaponPulseTimer >= 0.11f)
+            float speedNorm = System.Math.Clamp(raw.SpeedKmh / 260f, 0f, 1.25f);
+
+            // 1. Speed-proportional ButtKicker road texture rumble
+            if (tuning.EnableSpeedRoadRumble && tuning.EnableSuspensionHaptics && speedNorm > 0.04f)
             {
-                _weaponPulseTimer = 0f;
-                _weaponSideToggle = !_weaponSideToggle;
+                float roadFreq = 12f + speedNorm * 34f;
+                float roadBase = speedNorm * 0.42f * roadScale * (0.65f + 0.35f * MathF.Sin(_hapticClock * roadFreq));
+                suspFL += roadBase;
+                suspFR += roadBase;
+                suspRL += roadBase * 1.15f;
+                suspRR += roadBase * 1.15f;
             }
 
-            if (_weaponPulseTimer < 0.035f)
+            // 2. Car Skidding / Tire Slip reaction (ABS pulses + lateral tire chatter on ButtKicker)
+            if (raw.SkidIntensity > 0.12f)
             {
-                absPulse = tuning.EnableWeaponAbsHaptics;
+                float skidMag = raw.SkidIntensity * System.Math.Clamp(tuning.SkidMotionStrength, 0f, 2f);
+                _weaponPulseTimer += dt;
+                float skidPeriod = System.Math.Clamp(0.14f - raw.SkidIntensity * 0.07f, 0.055f, 0.14f);
+                if (_weaponPulseTimer >= skidPeriod)
+                {
+                    _weaponPulseTimer = 0f;
+                    _weaponSideToggle = !_weaponSideToggle;
+                }
+                if (_weaponPulseTimer < 0.03f && tuning.EnableWeaponAbsHaptics)
+                    absPulse = true;
+
                 if (tuning.EnableSuspensionHaptics)
                 {
-                    if (_weaponSideToggle) suspFL = 0.75f * hScale;
-                    else suspFR = 0.75f * hScale;
+                    float chatter = (0.55f + 0.45f * MathF.Abs(MathF.Sin(_hapticClock * 46f))) * skidMag * 0.85f * hScale;
+                    suspRL += chatter;
+                    suspRR += chatter;
+                    suspFL += chatter * 0.6f;
+                    suspFR += chatter * 0.6f;
                 }
+            }
+
+            // 3. Off-road gravel / curbs / crash impact thumps
+            if (tuning.EnableSuspensionHaptics && (raw.OffRoadIntensity > 0.05f || raw.CrashImpact > 0.05f))
+            {
+                float offL = raw.OffRoadIntensity * (0.5f + 0.5f * MathF.Abs(MathF.Sin(_hapticClock * 37f))) * 0.9f * hScale;
+                float offR = raw.OffRoadIntensity * (0.5f + 0.5f * MathF.Abs(MathF.Cos(_hapticClock * 31f))) * 0.9f * hScale;
+                float crash = raw.CrashImpact * 1.25f * hScale;
+                suspFL += offL + crash;
+                suspFR += offR + crash;
+                suspRL += offL + crash;
+                suspRR += offR + crash;
             }
         }
         else
         {
-            _weaponPulseTimer = 0.11f;
-        }
+            // Flight / Space / Combat Jet haptics
+            if (raw.WeaponsFiring && active)
+            {
+                _weaponPulseTimer += dt;
+                if (_weaponPulseTimer >= 0.11f)
+                {
+                    _weaponPulseTimer = 0f;
+                    _weaponSideToggle = !_weaponSideToggle;
+                }
 
-        if (tuning.EnableSuspensionHaptics && active)
-        {
-            float boostRumble = raw.BoostActive ? 0.65f : 0f;
-            float kick = _boostKickTimer > 0f ? 0.9f : 0f;
-            float driftRumble = raw.DriftActive ? 0.45f : 0f;
-            float rearMag = (boostRumble + kick + driftRumble) * hScale;
-            suspRL = rearMag;
-            suspRR = rearMag;
+                if (_weaponPulseTimer < 0.035f)
+                {
+                    absPulse = tuning.EnableWeaponAbsHaptics;
+                    if (tuning.EnableSuspensionHaptics)
+                    {
+                        if (_weaponSideToggle) suspFL = 0.75f * hScale;
+                        else suspFR = 0.75f * hScale;
+                    }
+                }
+            }
+            else
+            {
+                _weaponPulseTimer = 0.11f;
+            }
+
+            if (tuning.EnableSuspensionHaptics && active)
+            {
+                float boostRumble = raw.BoostActive ? 0.65f : 0f;
+                float kick = _boostKickTimer > 0f ? 0.9f : 0f;
+                float driftRumble = raw.DriftActive ? 0.45f : 0f;
+                float jetBuffet = raw.OffRoadIntensity * 0.6f; // High-G aerodynamic stall buffet in jets
+                float rearMag = (boostRumble + kick + driftRumble + jetBuffet) * hScale;
+                suspFL += jetBuffet * 0.5f * hScale;
+                suspFR += jetBuffet * 0.5f * hScale;
+                suspRL += rearMag;
+                suspRR += rearMag;
+            }
         }
 
         float rpmOut = tuning.EnableEngineRpmVibration
             ? System.Math.Clamp(raw.EngineRpm * smoothFade, 0f, raw.EngineMaxRpm)
             : 0f;
 
-        string gearOut = tuning.EnableBoostGearKick && raw.BoostActive && active ? "2" : "1";
+        string gearOut = isRacing
+            ? (string.IsNullOrWhiteSpace(raw.Gear) ? "1" : raw.Gear)
+            : (tuning.EnableBoostGearKick && raw.BoostActive && active ? "2" : "1");
 
         string statusMsg = stoppingToFlat
             ? "Parking platform smoothly to flat level..."

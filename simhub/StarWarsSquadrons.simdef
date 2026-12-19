@@ -166,14 +166,23 @@
   "ManagerVersion": 3,
   "GameSignature": 0,
   "TelemetrySignature": 0,
-  "Name": "STAR WARS: Squadrons (Telemetry Bridge)",
+  "Name": "Universal SimHub Telemetry Bridge (Flight & Arcade)",
   "UniqueId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01b52",
   "DefaultUDPPort": 20780,
   "DetectionProcesses": [
-    {
-      "ProcessName": "starwarssquadrons",
-      "FileChecks": []
-    }
+    { "ProcessName": "starwarssquadrons", "FileChecks": [] },
+    { "ProcessName": "Rebel Galaxy Outlaw", "FileChecks": [] },
+    { "ProcessName": "RebelGalaxyOutlaw", "FileChecks": [] },
+    { "ProcessName": "Ace7Game", "FileChecks": [] },
+    { "ProcessName": "AceCombat8", "FileChecks": [] },
+    { "ProcessName": "DOSBox", "FileChecks": [] },
+    { "ProcessName": "dosbox-x", "FileChecks": [] },
+    { "ProcessName": "WCP", "FileChecks": [] },
+    { "ProcessName": "WC4DVD", "FileChecks": [] },
+    { "ProcessName": "wcsaga_sse2", "FileChecks": [] },
+    { "ProcessName": "mame", "FileChecks": [] },
+    { "ProcessName": "mame64", "FileChecks": [] },
+    { "ProcessName": "cannonball", "FileChecks": [] }
   ],
   "SimStartCommand": null,
   "SimStartArguments": null,

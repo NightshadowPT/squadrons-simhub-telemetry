@@ -1,0 +1,43 @@
+; ============================================================================
+; Wing Commander Saga / FreeSpace 2 Open — SimHub Telemetry Table Hook (v2.0.0)
+; Install: Copy to <Wing Commander Saga>\data\tables\wc_telemetry-sct.tbm
+; Select "Wing Commander Series" + "ExternalHookUdp" in the Telemetry Bridge!
+; ============================================================================
+
+#Conditional Hooks
+$Application: FS2_Open
+
+$On Game Init:
+[
+    local ok, sock = pcall(require, "socket")
+    if ok and sock then
+        wc_simhub_udp = sock.udp()
+        wc_simhub_udp:settimeout(0)
+        wc_simhub_udp:setpeername("127.0.0.1", 20791)
+    end
+]
+
+$On Frame:
+[
+    if wc_simhub_udp and hv.Player and hv.Player:isValid() then
+        local ship = hv.Player
+        local ori = ship.Orientation
+        local vel = ship.Physics.Velocity
+        local pos = ship.Position
+        local speed_mps = vel:getMagnitude()
+        local ab = ship.AfterburnerFuelLeft < (ship.AfterburnerFuelMax or 100)
+        local payload = string.format(
+            '{"game":"Wing Commander Saga","vehicle":"%s","vehicle_id":"wc_saga","in_game":true,"pitch":%.3f,"roll":%.3f,"yaw":%.3f,"vx":%.3f,"vy":%.3f,"vz":%.3f,"x":%.2f,"y":%.2f,"z":%.2f,"speed_kmh":%.2f,"boost":%s}',
+            ship.Class.Name or "Confed Fighter",
+            math.deg(ori.p or 0),
+            math.deg(ori.b or 0),
+            math.deg(ori.h or 0),
+            vel.x or 0, vel.y or 0, vel.z or 0,
+            pos.x or 0, pos.y or 0, pos.z or 0,
+            speed_mps * 3.6,
+            ab and "true" or "false"
+        )
+        pcall(function() wc_simhub_udp:send(payload) end)
+    end
+]
+#End

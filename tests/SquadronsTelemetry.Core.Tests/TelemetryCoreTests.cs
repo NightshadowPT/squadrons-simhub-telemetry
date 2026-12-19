@@ -32,7 +32,7 @@ public sealed class TelemetryCoreTests
 
         var frame = new TelemetryFrame
         {
-            SourceMode = TelemetrySourceMode.HotasFlightModel,
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
             IsSessionRunning = true,
             IsSessionPaused = false,
             IsDataValid = true,
@@ -90,7 +90,7 @@ public sealed class TelemetryCoreTests
         Assert.Equal(1, decoded.DriftActive);
         Assert.Equal(1, decoded.WeaponsFiring);
         Assert.Equal(0.6f, decoded.BoostLevel, 3);
-        Assert.Equal((byte)TelemetrySourceMode.HotasFlightModel, decoded.DataSourceMode);
+        Assert.Equal((byte)TelemetrySourceMode.ControllerPhysics, decoded.DataSourceMode);
 
         Assert.Equal("T-65B X-Wing", SimHubTelemetryPacket.ReadUtf8Z(decoded.VehicleName, 256));
         Assert.Equal("sws_xwing", SimHubTelemetryPacket.ReadUtf8Z(decoded.VehicleId, 128));
@@ -105,7 +105,7 @@ public sealed class TelemetryCoreTests
 
         var info = SimHubDefReader.TryRead(path);
         Assert.NotNull(info);
-        Assert.Equal("STAR WARS: Squadrons (Telemetry Bridge)", info!.Name);
+        Assert.Equal("Universal SimHub Telemetry Bridge (Flight & Arcade)", info!.Name);
         Assert.Equal(20780, info.DefaultUdpPort);
         Assert.Equal(34, info.FieldCount);
     }
@@ -485,6 +485,117 @@ public sealed class TelemetryCoreTests
         Assert.Equal(0x0BADF00Du, pkt.TelemetrySignature);
         Assert.Equal(215f, pkt.SpeedKmh, 2);
         Assert.Equal(14.5f, pkt.PitchDegrees, 2);
+    }
+
+    [Fact]
+    public void GameProfileCatalog_IncludesAllSixRequestedGameFamilies()
+    {
+        Assert.Contains(GameProfileCatalog.Profiles, p => p.Id == "sw_squadrons" && p.Genre == GameGenre.SpaceFlight);
+        Assert.Contains(GameProfileCatalog.Profiles, p => p.Id == "rebel_galaxy_outlaw" && p.Genre == GameGenre.SpaceFlight);
+        Assert.Contains(GameProfileCatalog.Profiles, p => p.Id == "ace_combat_7" && p.Genre == GameGenre.CombatJet);
+        Assert.Contains(GameProfileCatalog.Profiles, p => p.Id == "ace_combat_8" && p.Genre == GameGenre.CombatJet);
+        Assert.Contains(GameProfileCatalog.Profiles, p => p.Id == "wing_commander" && p.Genre == GameGenre.SpaceFlight);
+        Assert.Contains(GameProfileCatalog.Profiles, p => p.Id == "mame_arcade_racing" && p.Genre == GameGenre.ArcadeRacing);
+
+        foreach (var profile in GameProfileCatalog.Profiles)
+        {
+            Assert.NotEmpty(profile.Vehicles);
+            Assert.NotEmpty(profile.ProcessNames);
+        }
+    }
+
+    [Fact]
+    public void MameTcpBridgeSource_OutRunSkidAndSpeed_DrivesMotionAndButtKickerHaptics()
+    {
+        var hookSettings = new HookSettings();
+        using var mame = new MameTcpBridgeSource(() => hookSettings);
+
+        string outrunJson = """{"rom":"outrun","in_game":true,"speed_kmh":265.0,"steer":0.85,"throttle":1.0,"brake":0.0,"road_curve":-0.45,"gear":"2","skid":0.85,"offroad":0.40,"crash":0.0,"ffb":0.6}""";
+        Assert.True(mame.IngestJsonLine(outrunJson));
+
+        var raw = mame.Sample(0.016f);
+        Assert.Equal(GameGenre.ArcadeRacing, raw.Genre);
+        Assert.Equal("mame_outrun", raw.VehicleId);
+        Assert.Equal("2", raw.Gear);
+        Assert.True(raw.IsSessionRunning);
+        Assert.True(raw.DriftActive);
+        Assert.True(raw.SkidIntensity >= 0.8f);
+        Assert.True(MathF.Abs(raw.LocalSwayMs2) > 5.0f, "Cornering + skidding should produce clear lateral sway.");
+        Assert.True(MathF.Abs(raw.YawRateDegPerSec) > 30.0f, "Skidding should produce strong traction-loss yaw rate.");
+
+        // Pipe through TelemetryEngine to verify speed-proportional ButtKicker & skid haptics
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.1f;
+        cfg.Tuning.UseSpaceRollFolding = false;
+        cfg.Tuning.EnableSpeedRoadRumble = true;
+        cfg.Tuning.RoadRumbleStrength = 1.0f;
+        cfg.Tuning.SkidMotionStrength = 1.0f;
+        using var engine = new TelemetryEngine(cfg);
+        engine.EngageOutput();
+
+        bool sawAbsSkidPulse = false;
+        TelemetryFrame processed = raw;
+        for (int i = 0; i < 40; i++)
+        {
+            processed = engine.ProcessFrame(mame.Sample(0.016f), 0.016f);
+            if (processed.AbsPulse) sawAbsSkidPulse = true;
+        }
+
+        Assert.Equal("2", processed.Gear);
+        Assert.True(sawAbsSkidPulse, "High-intensity OutRun skidding should trigger SimHub ABS skid pulses.");
+        Assert.True(processed.SuspVelFL > 0.15f && processed.SuspVelRL > 0.15f,
+            "High speed + skid + off-road should drive 4-corner ButtKicker suspension shakers.");
+    }
+
+    [Fact]
+    public void ExternalHookUdpSource_IngestsAceCombat8AndWingCommanderPackets()
+    {
+        var hookSettings = new HookSettings();
+        var ac8Profile = GameProfileCatalog.GetById("ace_combat_8");
+        using var hook = new ExternalHookUdpSource(() => hookSettings, () => ac8Profile);
+
+        string ac8Json1 = """{"game":"Ace Combat 8","vehicle":"F-15EX Eagle II","vehicle_id":"ac8_f15ex","in_game":true,"pitch":18.5,"roll":-42.0,"yaw":95.0,"speed_kmh":1450.0,"vx":0,"vy":0,"vz":402.7,"throttle":1.0,"boost":true,"gear":"2"}""";
+        Assert.True(hook.IngestJsonPacket(ac8Json1));
+
+        var frame = hook.Sample(0.016f);
+        Assert.Equal(GameGenre.CombatJet, frame.Genre);
+        Assert.Equal("ac8_f15ex", frame.VehicleId);
+        Assert.Equal(18.5f, frame.PitchDegrees, 2);
+        Assert.Equal(-42.0f, frame.RollDegrees, 2);
+        Assert.True(frame.BoostActive);
+        Assert.Equal(1450.0f, frame.SpeedKmh, 1);
+    }
+
+    [Fact]
+    public void FlightModelSource_ArcadeRacingMode_SimulatesSpeedCorneringSkidAndBrakingDive()
+    {
+        var input = new FlightControlInput
+        {
+            Roll = 0.9f,      // Hard right steering wheel input
+            Throttle = 1.0f,  // Full gas
+            Brake = 0.0f,
+            DriftHeld = true, // High gear / handbrake skid
+            ActiveDeviceName = "Test Wheel",
+            HasActiveDevice = true
+        };
+
+        var fakeProvider = new StaticInputProvider(input);
+        var bindings = new HotasBindingSettings { ShipPresetName = "Ferrari Testarossa (OutRun)" };
+        var racingProfile = GameProfileCatalog.GetById("mame_arcade_racing");
+
+        using var src = new FlightModelTelemetrySource(fakeProvider, () => bindings, () => racingProfile);
+        src.Start();
+
+        TelemetryFrame driving = new();
+        for (int i = 0; i < 180; i++)
+            driving = src.Sample(1f / 60f);
+
+        Assert.Equal(GameGenre.ArcadeRacing, driving.Genre);
+        Assert.Equal("mame_outrun", driving.VehicleId);
+        Assert.True(driving.SpeedKmh > 120f);
+        Assert.True(driving.SkidIntensity > 0.1f);
+        Assert.True(MathF.Abs(driving.LocalSwayMs2) > 2.0f);
     }
 
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider

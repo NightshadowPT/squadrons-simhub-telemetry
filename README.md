@@ -1,8 +1,23 @@
-# STAR WARS: Squadrons — SimHub Telemetry Bridge
+# Universal SimHub Telemetry Bridge (v2.0.0) — Flight, Space & MAME Arcade Motion
 
-A native **Windows (.NET 8 WPF)** telemetry bridge and live cockpit HUD that extracts 6DOF flight telemetry from *STAR WARS: Squadrons* and streams it into **SimHub 9.11.5+ External Sim Integration** at 100 Hz — complete with a **6-layer motion rig safety pipeline** designed to prevent violent kicks, roll-wrap snaps, and memory-glitch spikes.
+A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, game-hook suite, and live cockpit HUD that extracts 6DOF motion, wind, and ButtKicker/ShakeIt haptics telemetry from **games without native telemetry** and streams it into **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline**.
 
-> **Direct Download (Ready-to-Run Windows x64 + Full Source):** **[Download SquadronsSimHubTelemetry.zip](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/SquadronsSimHubTelemetry.zip)** (or view the [v1.0.0 Release Page](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/latest)).
+> **Direct Download (Ready-to-Run Windows x64 + All Game Hooks + Full Source):**
+> **[Download SquadronsSimHubTelemetry.zip](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/SquadronsSimHubTelemetry.zip)**
+> *(View [Latest GitHub Release](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/latest))*
+
+---
+
+## Supported Games & Included Hooks
+
+| Game / Series | Genre | Included Hook / Telemetry Modes | Motion & ButtKicker Highlights |
+| :--- | :--- | :--- | :--- |
+| **STAR WARS: Squadrons** | Space Flight | `ControllerPhysics` (100% EAC online-safe) + Offline `MemoryReader` & 4×4 Matrix Scanner | 6DOF dogfighting, 360° space-roll folding, Boost kick, Drift slip, wing-cannon shakers |
+| **Rebel Galaxy Outlaw** | Space Flight | `ControllerPhysics` + Direct `MemoryReader` & 4×4 Matrix Scanner (no anti-cheat!) | Full ship preset catalog (`Platypus` → `Coyote`), afterburner surge, inertial drift |
+| **Ace Combat 7: Skies Unknown** | Combat Jet | **UE4SS Lua Hook** (`hooks\unreal\ac7_telemetry_hook.lua` → `ExternalHookUdp`) + `ControllerPhysics` | Supersonic high-G turns, afterburner thrust, high-G stall buffet on ButtKicker |
+| **Ace Combat 8: Wings of Theve** | Combat Jet (UE5) | **UE5 UE4SS Lua Hook** (`hooks\unreal\ac8_telemetry_hook.lua` → `ExternalHookUdp`) + `ControllerPhysics` | F-15EX / F-22A / F-35C / Su-57 / ASF-X profiles, afterburner & Mach G-scaling |
+| **Wing Commander Series** | Space Flight | DOSBox WC1–WC4 / Privateer / Prophecy (`ControllerPhysics`) + **WC Saga / FS2Open Hook** (`hooks\wingcommander\wc_telemetry-sct.tbm` → `ExternalHookUdp`) | Classic Hornet / Rapier / Hellcat / Excalibur / Centurion / Vampire profiles |
+| **MAME Arcade Racing (OutRun & Classics)** | Arcade Racing | **1-Click Stock-MAME Lua Plugin** (`hooks\mame\simhub_bridge\` → `MameTcpHook` TCP `20790`) + `ControllerPhysics` (Cannonball / other emulators) | **Car skidding / traction-loss yaw & sway shudder**, braking pitch dive, Low/High gear kick, off-road gravel heave, **speed-proportional ButtKicker road texture**! |
 
 ---
 
@@ -13,11 +28,13 @@ A native **Windows (.NET 8 WPF)** telemetry bridge and live cockpit HUD that ext
 4. [SimHub 9.11.5+ Setup & 1-Click Sync](#4-simhub-9115-setup--1-click-sync)
 5. [First-Run Motion Rig Safety Test (Mandatory!)](#5-first-run-motion-rig-safety-test-mandatory)
 6. [6-Layer Motion Rig Safety Architecture](#6-6-layer-motion-rig-safety-architecture)
-7. [Configuring SimHub Motion, Wind Sim & ShakeIt Haptics](#7-configuring-simhub-motion-wind-sim--shakeit-haptics)
-8. [Using Online-Safe HOTAS Flight Model Mode](#8-using-online-safe-hotas-flight-model-mode)
-9. [Using Offline Single-Player Memory Reader & Matrix Scanner](#9-using-offline-single-player-memory-reader--matrix-scanner)
-10. [Building from Source (Optional)](#10-building-from-source-optional)
-11. [Troubleshooting](#11-troubleshooting)
+7. [MAME Arcade Racing (OutRun & Classics) — Skid & ButtKicker Setup](#7-mame-arcade-racing-outrun--classics--skid--buttkicker-setup)
+8. [Ace Combat 7 & Ace Combat 8 Hook Setup (UE4SS)](#8-ace-combat-7--ace-combat-8-hook-setup-ue4ss)
+9. [Wing Commander Series Hook Setup (DOSBox & WC Saga)](#9-wing-commander-series-hook-setup-dosbox--wc-saga)
+10. [STAR WARS: Squadrons & Rebel Galaxy Outlaw Setup](#10-star-wars-squadrons--rebel-galaxy-outlaw-setup)
+11. [Configuring SimHub Motion, Wind Sim & ButtKicker (ShakeIt)](#11-configuring-simhub-motion-wind-sim--buttkicker-shakeit)
+12. [Building from Source (Optional)](#12-building-from-source-optional)
+13. [Troubleshooting](#13-troubleshooting)
 
 ---
 
@@ -27,16 +44,28 @@ When you extract `SquadronsSimHubTelemetry.zip`, you will see:
 
 ```text
 SquadronsSimHubTelemetry/
-├── app/                              # Ready-to-run Windows x64 application!
-│   ├── SquadronsSimHubBridge.exe     # Double-click this on Windows
-│   └── simhub/
-│       ├── StarWarsSquadrons.simdef  # SimHub 9.11.5+ External Sim definition
-│       └── Sync-SimHubDefinition.ps1 # Automatic signature sync & installer
-├── simhub/                           # Source copies of .simdef & sync script
-├── src/                              # Full C# / .NET 8 WPF source code
-├── tests/                            # xUnit test suite (13 automated tests)
-├── SquadronsSimHubTelemetry.sln      # Visual Studio / .NET 8 solution
-└── README.md                         # This guide
+├── app/                                      # Ready-to-run Windows x64 application!
+│   ├── SquadronsSimHubBridge.exe             # Double-click this on Windows
+│   ├── Run-With-Diagnostics.bat              # Diagnostic launcher if needed
+│   ├── simhub/
+│   │   ├── StarWarsSquadrons.simdef          # SimHub 9.11.5+ External Sim definition (multi-game)
+│   │   ├── Sync-SimHubDefinition.ps1         # Automatic signature sync & installer
+│   │   └── icon.jpg                          # SimHub game tile icon
+│   └── hooks/                                # Shipped game hooks!
+│       ├── mame/simhub_bridge/               # Stock-MAME Lua plugin (OutRun & arcade racers)
+│       │   ├── plugin.json
+│       │   └── init.lua
+│       ├── unreal/                           # UE4SS Lua hooks for Ace Combat 7 & 8
+│       │   ├── ac7_telemetry_hook.lua
+│       │   └── ac8_telemetry_hook.lua
+│       └── wingcommander/                    # FreeSpace 2 Open hook for Wing Commander Saga
+│           └── wc_telemetry-sct.tbm
+├── hooks/                                    # Source copies of all game hooks
+├── simhub/                                   # Source copies of .simdef, icon, & sync script
+├── src/                                      # Full C# / .NET 8 WPF source code
+├── tests/                                    # Automated xUnit test suite
+├── SquadronsSimHubTelemetry.sln              # Visual Studio / .NET 8 solution
+└── README.md                                 # This guide
 ```
 
 ---
@@ -46,12 +75,11 @@ SquadronsSimHubTelemetry/
 Before starting, make sure your Windows PC has:
 
 1. **Windows 10 or Windows 11 (64-bit)**.
-2. **.NET 8 Desktop Runtime (x64)** — required to run `SquadronsSimHubBridge.exe`:
+2. **.NET 8 Desktop Runtime (x64)** (or .NET 9/10 Desktop Runtime — automatic major roll-forward is enabled):
    - Download from Microsoft: <https://dotnet.microsoft.com/en-us/download/dotnet/8.0>
-   - Choose **".NET Desktop Runtime 8.0.x — Windows x64 Installer"** (or install the **.NET 8 SDK** if you plan to build from source).
+   - Choose **".NET Desktop Runtime 8.0.x — Windows x64 Installer"**.
 3. **SimHub 9.11.5 or newer** (required for official External Sim Integration):
    - Download/update SimHub: <https://www.simhubdash.com/download-2/>
-4. **STAR WARS: Squadrons** (Steam, EA App, or Epic Games).
 
 ---
 
@@ -59,142 +87,183 @@ Before starting, make sure your Windows PC has:
 
 ### Step 1: Extract the ZIP Archive
 1. Download `SquadronsSimHubTelemetry.zip`.
-2. **Right-click** the `.zip` file → **Properties** → if you see an **Unblock** checkbox at the bottom, check it and click **OK** (prevents Windows SmartScreen from blocking the PowerShell sync script).
+2. **Right-click** the `.zip` file → **Properties** → if you see an **Unblock** checkbox at the bottom, check it and click **OK**.
 3. Extract the entire archive to a permanent folder on your PC, for example:
    ```text
    C:\Games\SquadronsSimHubTelemetry\
    ```
-   > **Important:** Do not run the app directly from inside the `.zip` preview window — always extract all files first.
+   > **Important:** Always extract the ZIP completely before launching — do not run directly from inside the Windows ZIP preview.
 
 ### Step 2: Launch the App
 1. Open the extracted `app\` folder (`C:\Games\SquadronsSimHubTelemetry\app\`).
 2. Double-click **`SquadronsSimHubBridge.exe`**.
-   - *(Tip: If you plan to use the Offline Memory Reader, right-click `SquadronsSimHubBridge.exe` → **Run as administrator**.)*
-3. Notice that on first launch, the top-right button starts in **`SAFE STANDBY (ENGAGE UDP)`** mode. **No telemetry is sent to your rig until you explicitly click it.**
+   - *(Tip: If you plan to use the Offline Memory Reader / Matrix Scanner for Squadrons or Rebel Galaxy Outlaw, right-click `SquadronsSimHubBridge.exe` → **Run as administrator**.)*
+3. On every launch, the app starts in **`SAFE STANDBY (ENGAGE UDP)`** mode with the platform held flat (`0° / 0 G`). **No motion is sent until you click Engage.**
 
 ---
 
 ## 4. SimHub 9.11.5+ Setup & 1-Click Sync
 
-SimHub 9.11.5+ validates every External Sim UDP packet using two cryptographic signatures (`GameSignature` and `TelemetrySignature`) computed by your local `SimHub.Plugins.dll`. Our built-in sync button handles this automatically in one click:
+> **Upgrading from v1.x?** Re-run **1-Click Sync & Install to SimHub** once after extracting `v2.0.0`. The 568-byte packet layout and `UniqueId` are 100% compatible, and syncing updates SimHub with the new multi-game process auto-detection list (`starwarssquadrons`, `RebelGalaxyOutlaw`, `Ace7Game`, `AceCombat8`, `DOSBox`, `mame`, etc.).
 
-1. **Close SimHub** completely (including from the system tray) so it rescans external sims cleanly on restart.
-2. In **SquadronsSimHubBridge**, click the **`SIMHUB SETUP & SYNC`** tab.
+1. **Close SimHub** completely (including from the system tray).
+2. In **Universal SimHub Telemetry Bridge**, click the **`SIMHUB SETUP & SYNC`** tab.
 3. Verify **SimHub Installation Folder** points to your SimHub directory (default: `C:\Program Files (x86)\SimHub`).
 4. Click **`1-Click Sync & Install to SimHub`**.
-   - What this does automatically:
-     1. Calls `simhub\Sync-SimHubDefinition.ps1` using Windows PowerShell 5.1.
-     2. Loads `SimHub.Plugins.dll` to compute the exact `GameSignature` and `TelemetrySignature` for `StarWarsSquadrons.simdef`.
-     3. Verifies the binary packet size is exactly **568 bytes**.
-     4. Copies `StarWarsSquadrons.simdef` into `%LOCALAPPDATA%\SimHub\ExternalSims\Definitions\StarWarsSquadrons\`.
-     5. Creates the registration pointer `%LOCALAPPDATA%\SimHub\ExternalSims\Registrations\9a7c3d8e-54b2-4f10-8e6a-4c92d8f01b52.shlink`.
-     6. Automatically updates the app's live `GameSignature` and `TelemetrySignature` fields and saves your config.
-   - Verify the top bar pill now turns to **`SIMHUB SYNCED (0x...)`**.
-5. **Start SimHub**.
-6. In SimHub's **Games** list, search for and select:
-   **`STAR WARS: Squadrons (Telemetry Bridge)`**
+   - Computes exact `GameSignature` and `TelemetrySignature` using your local `SimHub.Plugins.dll`.
+   - Verifies the 568-byte binary packet layout.
+   - Installs `StarWarsSquadrons.simdef` + `icon.jpg` into `%LOCALAPPDATA%\SimHub\ExternalSims\`.
+   - Verify the top bar pill turns to **`SIMHUB SYNCED (0x...)`**.
+5. **Start SimHub** and select:
+   **`Universal SimHub Telemetry Bridge (Flight & Arcade)`**
 
 ### Manual Sync Fallback (If PowerShell Is Restricted)
-If your PC blocks script execution from inside the app, run PowerShell manually:
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Games\SquadronsSimHubTelemetry\app\simhub\Sync-SimHubDefinition.ps1" -SimHubDirectory "C:\Program Files (x86)\SimHub"
 ```
-Then click **`Reload .simdef`** in the app's **SIMHUB SETUP & SYNC** tab and restart SimHub.
+Then click **`Reload .simdef`** inside the app and restart SimHub.
 
 ---
 
 ## 5. First-Run Motion Rig Safety Test (Mandatory!)
 
-> **⚠️ WARNING:** Motion platforms move heavy hardware carrying a person. Always keep your **physical hardware Emergency Stop** within arm's reach, keep pets/children/cables clear, and **always verify axis directions at very low gain first**.
+> **⚠️ WARNING:** Motion platforms move heavy hardware. Always keep your **physical hardware Emergency Stop** within arm's reach and verify axis directions at low SimHub gain first.
 
 1. **Lower your SimHub Motion Addon Master Gain to 15–25%** before your first test.
-2. In **SquadronsSimHubBridge**, verify:
-   - **SOURCE** is set to **`TestSimulator`**.
-   - **TEST SIMULATOR MANEUVER** is set to **`ManualSliders`**.
-   - In the **`MOTION TUNING & HAPTICS`** tab, confirm safe defaults are active (`Master Gain = 0.50x`, `Soft Max Pitch/Roll = ±25°`, `Soft Max G-Force = ±2.0 G`, `Angle Slew Cap = 75 °/s`, `Accel Slew Cap = 5.0 G/s`).
-3. Click **`SAFE STANDBY (ENGAGE UDP)`** in the top bar. Output ramps in gently over `1.5 s`, and the **UDP RATE** indicator should read ~`100.0 Hz`.
-4. Confirm in SimHub that telemetry is arriving (you can also check SimHub's External Sim Telemetry Tester).
-5. Slowly move one **Manual Slider** at a time (`Pitch`, `Roll`, `Surge`, `Sway`, `Heave`) and confirm your rig moves in the **expected direction** (invert any reversed axis inside SimHub Motion).
-6. Test the **`SOFT E-STOP [F12]`** button (or press **`F12`** while the window is focused) — verify the rig glides smoothly back to neutral center over `0.8 s` without jerking.
-7. Once verified, switch Maneuver to **`DogfightOrbit`**, then **`BoostAndDrift`**, and gradually raise gains to taste.
+2. Select a **GAME PROFILE** in the top bar (for example, `STAR WARS: Squadrons` or `MAME Arcade Racing (OutRun & Classics)`).
+3. Verify **SOURCE** is **`TestSimulator`** and **TEST SIMULATOR MANEUVER** is **`ManualSliders`**.
+4. Click **`SAFE STANDBY (ENGAGE UDP)`** — the platform starts **strictly flat (`0° / 0 G`)** and fades in smoothly over `1.5 s`.
+5. Test each slider (`Pitch`, `Roll`, `Surge`, `Sway`, `Heave`) slowly and invert any reversed axis inside SimHub Motion.
+6. Try both flight and racing test maneuvers — switching maneuvers **smoothly crossfades** without jolting:
+   - Flight: `DogfightOrbit`, `BoostAndDrift`, `BarrelRollTest`
+   - Arcade Racing: `ArcadeCircuit`, `HighSpeedSkid`, `OffRoadRumble`
+7. Click **`STOP & LEVEL PLATFORM`** and verify the rig glides smoothly back to **level flat** before entering Standby. Test **`SOFT E-STOP [F12]`** as well.
 
 ---
 
 ## 6. 6-Layer Motion Rig Safety Architecture
 
-Every single telemetry frame passes through **six independent safety layers** before a UDP packet leaves the app:
+Every telemetry frame passes through **six independent hardware-grade safety layers**:
 
-| Layer | Protection | Default | What Violent Event It Prevents |
+| Layer | Protection | Default | What It Prevents |
 | :--- | :--- | :--- | :--- |
-| **1. Input Watchdog & Spike Guard** | Rejects `NaN`, `Infinity`, non-orthonormal memory matrices, and teleport jumps > threshold (`m/frame`), incrementing `PhysicsDiscontinuityCounter`. | `35 m/frame` | Game loading screens, ship respawns, hangar cutscenes, or memory pointer shifts slamming the rig. |
-| **2. Space-Flight Roll Folding + Washout** | Maps roll smoothly via `sin(roll) × MaxRoll` and applies gentle high-pass washout (`AngleWashoutHz`). | Enabled, `0.20 Hz` | **±180° Euler wrap snaps** during 360° barrel rolls and vertical loops in space! |
-| **3. Low-Pass EMA Smoothing** | First-order exponential filter strips high-frequency jitter. | `8.0 Hz` | Actuator buzzing, high-frequency oscillation, and noisy frame-delta derivatives. |
-| **4. Asymptotic Soft-Knee `tanh` Clamping** | Smoothly compresses excessive Pitch, Roll, Angular Rates, and Surge/Sway/Heave G-forces into a soft ceiling. | `±25°`, `±2.0 G`, `140 °/s` | Hard mechanical end-stop impacts during crashes, explosions, or extreme maneuvers. |
-| **5. Hard Per-Axis Slew-Rate Limiters** | Mathematically caps maximum change per second on every motion axis (`°/s` and `G/s`). | `75 °/s`, `5.0 G/s` | Instantaneous single-frame kicks/jolts from memory glitches, source switches, or sudden slider jumps. |
-| **6. Safe Standby, Soft-Start & Soft E-STOP** | App boots in **Safe Standby** (`OutputEnabled = false`); engaging UDP uses a smooth S-curve `SoftStartSeconds` ramp; **`SOFT E-STOP [F12]`** gently parks all outputs to `0.0` over `0.8 s`. | `1.5 s` ramp-in, `0.8 s` park | Startup slam into current ship attitude, or abrupt jerk when pausing/stopping mid-bank. |
-
-The top bar displays a live **`SAFETY GUARD`** counter showing whenever any limiter intervenes, and **`Restore Conservative Safe Defaults`** in Tab 2 resets every safety cap in one click.
+| **1. Input Watchdog & Spike Guard** | Rejects `NaN`, `Infinity`, non-orthonormal matrices, and teleport jumps > `35 m/frame`. | `35 m/frame` | Loading screens, respawns, or crash/reset teleports slamming the rig. |
+| **2. Genre-Aware Roll Folding + Washout** | Auto-enabled for Space/Jets (`sin(roll) × MaxRoll` + washout); **auto-disabled for Arcade Racing** so cars tilt cleanly without wrap folding. | Space: On (`±25°`)<br>Racing: Off (`±14°/±16°`) | ±180° barrel-roll snaps in flight, while keeping true cornering lean in OutRun. |
+| **3. Low-Pass EMA Smoothing** | Strips high-frequency jitter and frame noise. | `8.0 Hz` | Actuator buzzing and noisy derivatives. |
+| **4. Soft-Knee `tanh` Clamping** | Smooth asymptotic limits on Pitch, Roll, Angular Rates, and Surge/Sway/Heave G-forces. | `±2.0 G`, `140 °/s` | Hard mechanical end-stop impacts on crashes or explosions. |
+| **5. Hard Per-Axis Slew-Rate Limiters** | Caps maximum change per second on every axis (`°/s` and `G/s`). | `75 °/s`, `5.0 G/s` | Single-frame kicks from memory glitches, source switches, or sudden inputs. |
+| **6. Safe Standby, Flat Start, Park-to-Flat & Soft E-STOP** | Boots in **Safe Standby**; engages strictly from flat `0° / 0 G`; **`STOP & LEVEL PLATFORM`** smoothly parks flat before Standby; **`SOFT E-STOP [F12]`** parks over `0.8 s`. | `1.5 s` ramp-in<br>`0.8 s` E-Stop | Unexpected startup movement, tilted starts, or abrupt drops when stopping. |
 
 ---
 
-## 7. Configuring SimHub Motion, Wind Sim & ShakeIt Haptics
+## 7. MAME Arcade Racing (OutRun & Classics) — Skid & ButtKicker Setup
 
-Once **`STAR WARS: Squadrons (Telemetry Bridge)`** is active in SimHub, all 4 categories of channels are automatically mapped:
+Our MAME hook works with **stock MAME** (no patched MAME binary or extra Lua DLLs required!) using MAME's built-in Lua socket API (`127.0.0.1:20790`).
 
-| SimHub Feature | Standard Field Used | Starfighter Cue |
-| :--- | :--- | :--- |
-| **Motion — Pitch / Roll / Yaw** | `PitchDegrees`, `RollDegrees`, `YawDegrees` + `Rates` | Starfighter banking, diving, climbing, turning |
-| **Motion — Surge / Sway / Heave** | `LocalSurgeMs2`, `LocalSwayMs2`, `LocalHeaveMs2` | Throttle acceleration, Boost kick, Drift lateral slip, turn G-forces |
-| **Wind Sim / Speed Scaling** | `SpeedKmh`, `GroundSpeedKmh`, `Throttle` | Airflow scaling with speed and afterburner boost |
-| **Motion Profile Auto-Switch** | `VehicleName`, `VehicleId` | Separate SimHub motion profiles per ship (`sws_xwing`, `sws_awing`, `sws_tieinter`, etc.) |
-| **ShakeIt — Engine Vibration** | `EngineRpm` / `EngineMaxRpm` (`10000`) | Ion engine hum rising with throttle and screaming on Boost |
-| **ShakeIt — Gear Shift Effect** | `Gear` (`"1"` → `"2"`) | Tactile thump when Boost engages |
-| **ShakeIt — ABS / Road Vibration** | `AbsActive` (9 Hz pulse) | Rhythmic laser cannon recoil pulse |
-| **ShakeIt — 4-Corner Suspension** | `SuspensionVelocityFL/FR/RL/RR` | `FL`/`FR`: alternating wing-mounted cannons; `RL`/`RR`: boost & drift engine rumble |
-| **Dashboards / Custom Effects** | `BoostActive`, `DriftActive`, `WeaponsFiring`, `BoostLevel`, `DataSourceMode` | Exposed as SimHub Custom Properties |
+### 1-Click MAME Installation
+1. In the bridge app, select **`GAME PROFILE: MAME Arcade Racing (OutRun & Classics)`** in the top bar.
+2. Open the **`GAME HOOKS & MEMORY SCANNER`** tab.
+3. Set **MAME Installation Folder** to the folder containing your `mame.exe` (e.g., `C:\MAME`).
+4. Click **`1-Click Install MAME Plugin`**. This copies `hooks\mame\simhub_bridge\plugin.json` and `init.lua` into `<MAME>\plugins\simhub_bridge\`.
+5. Click **`Use Recommended (MameTcpHook)`** (sets SOURCE to `MameTcpHook` on TCP `20790`).
+6. Launch MAME with the plugin enabled:
+   ```cmd
+   mame.exe -plugin simhub_bridge outrun
+   ```
+   *(Or enable `SimHub Telemetry Bridge` permanently inside MAME's **Plugins** menu, or add `plugin simhub_bridge` to `mame.ini`.)*
+7. Engage UDP output in the bridge app — when you start your OutRun race, the HUD immediately shows **`MAME Live: Ferrari Testarossa (OutRun) (outrun)`**, real speed, Low/High gear, tire skid intensity, and off-road gravel!
 
----
-
-## 8. Using Online-Safe HOTAS Flight Model Mode
-
-This mode works in **both online multiplayer and offline play** and never accesses game memory (100% Easy Anti-Cheat safe):
-
-1. Open the **`HOTAS / FLIGHT MODEL (ONLINE-SAFE)`** tab.
-2. Click **`Refresh`** to verify your HOTAS stick, throttle, rudder pedals, or Xbox/XInput gamepad is detected.
-3. Choose your **Starfighter Preset** (`T-65B X-Wing`, `RZ-1 A-Wing`, `BTL-A4 Y-Wing`, `UT-60D U-Wing`, `TIE/ln Fighter`, `TIE/in Interceptor`, `TIE/sa Bomber`, or `TIE/d Defender`).
-4. Map your **Pitch**, **Roll**, **Yaw**, and **Throttle** axis slots, toggle any inversions, and verify the **Live Raw Controller Input** bars move smoothly as you move your stick.
-5. Map your **Fire**, **Boost**, **Drift**, and **Aux Fire** joystick button numbers (1–32).
-6. Click **`Save HOTAS Config`**.
-7. Switch top-bar **SOURCE** to **`HotasFlightModel`**, engage UDP output, and launch *STAR WARS: Squadrons* normally!
+### What OutRun & MAME Racers Send to Your Rig & ButtKicker
+- **OutRun (`outrun`, `outrunra`, `outrunb`, etc.)**: Reads live 68000 game state (`0x6080D` — stays calm in attract mode, engages in active race), steering/gas/brake/Low-High gear, real speed estimate, road curve & traction-loss skid detection, off-road gravel shoulders, and native Sega Deluxe cabinet vibration motor outputs!
+- **All Other MAME Racers** (`toutrun`, `daytona`, `srallyc`, `pdrift`, `shangon`, `polepos`, `ridgerac`, `crusn`, `chasehq`, etc.): Automatically reads MAME steering/gas/brake/gear ioports + native MAME cabinet FFB/vibration outputs and sends per-ROM `VehicleId` (`mame_outrun`, `mame_daytona`, `mame_srallyc`, etc.) to SimHub!
+- **Car Skidding Motion**: When your car loses traction in a sharp high-speed corner, the rig reacts with **rear-end traction-loss Yaw Rate**, **lateral Sway tire shudder**, and **SimHub ABS + 4-corner ShakeIt skid chatter** (adjustable via **Car Skid / Traction-Loss Intensity** in Tab 2).
+- **Speed-Proportional ButtKicker Rumble**: As speed climbs toward 293 km/h in OutRun, the bridge drives **speed-scaled asphalt road texture** across all 4 ShakeIt suspension channels (`SuspVelFL/FR/RL/RR`), **Engine RPM** (`EngineRpm`), **Low/High Gear Shift kicks** (`Gear` `"1"` ↔ `"2"`), and heavy **off-road shoulder / crash thumps** (adjustable via **Speed / Off-Road ButtKicker Strength** in Tab 2).
+- **Using Cannonball (OutRun C++ engine) or another emulator?** Just switch **SOURCE** to **`ControllerPhysics`** and map your steering wheel, gas pedal, and brake pedal in Tab 4 (`CONTROLLER / HOTAS / WHEEL`) — works with every wheel/gamepad/keyboard!
 
 ---
 
-## 9. Using Offline Single-Player Memory Reader & Matrix Scanner
+## 8. Ace Combat 7 & Ace Combat 8 Hook Setup (UE4SS)
 
-> **Offline Single-Player Only:** *STAR WARS: Squadrons* uses Easy Anti-Cheat (EAC), which blocks external memory reads (`OpenProcess` returns Access Denied) whenever EAC is active. Only use Memory Reader mode in offline single-player sessions when EAC is inactive. For online play, always use `HotasFlightModel`.
+Both **Ace Combat 7: Skies Unknown** (UE4) and **Ace Combat 8: Wings of Theve** (UE5) ship with ready-to-use **UE4SS Lua hooks** inside `app\hooks\unreal\` that read your live aircraft actor rotation, velocity, and afterburner state directly from Unreal Engine and stream JSON over localhost UDP `20791`:
 
+### Option A: Direct Unreal Engine Telemetry (Best Fidelity — Single-Player)
+1. Install **[UE4SS](https://github.com/UE4SS-RE/RE-UE4SS/releases)** into your game's `Win64` folder:
+   - **Ace Combat 7**: `<Steam>\steamapps\common\ACE COMBAT 7\Game\Binaries\Win64\`
+   - **Ace Combat 8**: `<Steam>\steamapps\common\ACE COMBAT 8\Game\Binaries\Win64\`
+2. Click **`Open Hooks Folder`** in the bridge app's **GAME HOOKS** tab.
+3. Create a folder `ue4ss\Mods\SimHubTelemetry\Scripts\` and copy:
+   - For AC7: `hooks\unreal\ac7_telemetry_hook.lua` → rename to `main.lua`
+   - For AC8: `hooks\unreal\ac8_telemetry_hook.lua` → rename to `main.lua`
+4. Create an empty `enabled.txt` file inside `ue4ss\Mods\SimHubTelemetry\`.
+5. In the bridge app, select **`Ace Combat 7`** or **`Ace Combat 8`**, click **`Use Recommended (ExternalHookUdp)`**, engage UDP, and launch the game!
+
+### Option B: Online-Safe Controller Physics (Zero Modding / Multiplayer-Safe)
+- Select **`Ace Combat 7`** or **`Ace Combat 8`**, switch **SOURCE** to **`ControllerPhysics`**, choose your jet preset (`F-15EX Eagle II`, `F-22A Raptor`, `F-35C`, `Su-57`, `X-02S`, `A-10C`), and fly immediately with your HOTAS or gamepad — includes supersonic Mach speed scaling, afterburner kick, and high-G stall buffet on your ButtKicker!
+
+---
+
+## 9. Wing Commander Series Hook Setup (DOSBox & WC Saga)
+
+### Classic Wing Commander 1, 2, 3, 4, Privateer & Prophecy (DOSBox / GOG)
+1. Select **`GAME PROFILE: Wing Commander Series (WC1–Prophecy / Saga)`**.
+2. Set **SOURCE** to **`ControllerPhysics`** (zero DOSBox patching needed!).
+3. Pick your starfighter preset in Tab 4 (`F-36 Hornet`, `F-44 Rapier`, `F-86 Hellcat V`, `F-103 Excalibur`, `Centurion`, `F-109 Vampire`), verify your joystick/HOTAS axes, engage UDP, and launch the game in DOSBox!
+
+### Wing Commander Saga: The Darkest Dawn (FreeSpace 2 Open Engine)
+1. Open `app\hooks\wingcommander\` (click **`Open Hooks Folder`** in Tab 3).
+2. Copy **`wc_telemetry-sct.tbm`** into `<Wing Commander Saga>\data\tables\`.
+3. Select **`Wing Commander Series`** and set **SOURCE** to **`ExternalHookUdp`** (UDP `20791`).
+4. Launch Wing Commander Saga — live 6DOF ship pitch, bank, yaw, speed, afterburner, and velocity stream straight to SimHub!
+
+---
+
+## 10. STAR WARS: Squadrons & Rebel Galaxy Outlaw Setup
+
+### Online-Safe Controller Physics (Both Games)
+1. Select **`STAR WARS: Squadrons`** or **`Rebel Galaxy Outlaw`** in the top bar.
+2. Open **`CONTROLLER / HOTAS / WHEEL`**, pick your ship preset (`T-65B X-Wing`, `TIE/in Interceptor`, `Platypus`, `Sandhawk`, `Coyote`, etc.), verify your stick/throttle/gamepad axes, set **SOURCE** to **`ControllerPhysics`**, and engage UDP.
+
+### Offline Direct Memory Reader & 4×4 Transform Matrix Scanner
+- **Rebel Galaxy Outlaw** has **no anti-cheat**, so direct memory scanning works out of the box!
+- **STAR WARS: Squadrons** uses Easy Anti-Cheat online — only use `MemoryReader` in offline single-player when EAC is inactive.
 1. Run **`SquadronsSimHubBridge.exe` as Administrator**.
-2. Launch *STAR WARS: Squadrons* offline and enter a flight mission or Practice Mode.
-3. Switch **SOURCE** to **`MemoryReader`** and open the **`MEMORY HOOK & SCANNER (OFFLINE)`** tab.
-4. Check **LIVE ATTACHMENT**:
-   - If the default pointer chain resolves, you'll see a live `PID` + `Matrix: 0x...` address and the Attitude Indicator will immediately mirror your ship!
-   - **If your game build (Steam / EA App / Epic) uses different static pointers**, use the built-in **2-Stage Matrix Scanner**:
-     1. Fly straight in space and click **`1. Scan Orthonormal Matrices`** (scans for Frostbite 4×4 transform matrices).
-     2. Pitch, bank, and fly forward for 2–3 seconds, then click **`2. Filter Moving`**.
-     3. Repeat step 2 once more if needed until only a few live ship matrices remain.
-     4. Select a candidate whose Pitch/Roll/Yaw matches your ship and click **`3. Lock Selected Address`**.
+2. Launch the game into space flight, select **SOURCE: `MemoryReader`**, and open **`GAME HOOKS & MEMORY SCANNER`**.
+3. If the pointer chain doesn't auto-resolve for your build:
+   1. Fly straight and click **`1. Scan Orthonormal Matrices`**.
+   2. Pitch, bank, and fly for 2–3 seconds, then click **`2. Filter Moving`**.
+   3. Select the live moving ship matrix and click **`3. Lock Selected Address`**.
 
 ---
 
-## 10. Building from Source (Optional)
+## 11. Configuring SimHub Motion, Wind Sim & ButtKicker (ShakeIt)
 
-If you want to customize or rebuild the project yourself:
+Because every vehicle sends a distinct `VehicleId` (`sws_xwing`, `rgo_coyote`, `ac8_f15ex`, `mame_outrun`, `mame_daytona`, etc.), SimHub lets you save **separate Motion & ShakeIt profiles per game/vehicle**!
+
+| SimHub Channel | Telemetry Field | Flight / Combat Jet Cue | MAME Arcade Racing (OutRun) Cue |
+| :--- | :--- | :--- | :--- |
+| **Motion — Pitch / Roll / Yaw** | `PitchDegrees`, `RollDegrees`, `YawRateDegPerSec` | Banking, diving, climbing, turning | Braking pitch dive, launch squat, cornering body roll, **traction-loss skid yaw** |
+| **Motion — Surge / Sway / Heave** | `LocalSurgeMs2`, `LocalSwayMs2`, `LocalHeaveMs2` | Throttle, afterburner/boost kick, drift slip, turn G-forces | Gas/brake G-force, high-speed cornering sway + **skid shudder**, off-road gravel bumps |
+| **Wind Sim** | `SpeedKmh`, `GroundSpeedKmh` | Speed & afterburner wind scaling | Open-top Ferrari Testarossa wind scaling up to 293 km/h! |
+| **ButtKicker — Engine Vibration** | `EngineRpm` / `EngineMaxRpm` | Ion / jet turbine hum rising with throttle & afterburner | Ferrari V12 / arcade engine revs scaling with speed, gear & tire spin |
+| **ButtKicker — Gear Shift** | `Gear` (`"1"`, `"2"`, `"3"`, `"4"`) | Tactile kick on Boost / Afterburner engage | Crisp Low ↔ High (or 1–4) arcade gear shift kick |
+| **ButtKicker — ABS / Wheel Slip** | `AbsActive` | Laser cannon recoil pulses (9 Hz) | **Tire skid / traction-loss chatter** (14 Hz pulses!) |
+| **ButtKicker — Road Vibration / Impacts (4-Corner)** | `SuspensionVelocityFL/FR/RL/RR` | Wing cannons (FL/FR), boost/drift/stall buffet (RL/RR) | **Speed-proportional road texture** + asymmetric cornering tire scrub + **off-road shoulder & crash impacts** |
+
+**Recommended SimHub ShakeIt Bass Shakers Setup for OutRun / MAME:**
+1. Enable **Engine Vibration** (scales with `EngineRpm`).
+2. Enable **Gear Shift** (triggers when shifting Low ↔ High).
+3. Enable **Road Vibration** & **Road Impacts** (driven by `SuspensionVelocityFL/FR/RL/RR` — scales dynamically with car speed, skids, off-road shoulders, and crashes!).
+4. Enable **ABS Active** (fires immediately whenever your car starts skidding!).
+
+---
+
+## 12. Building from Source (Optional)
 
 ```powershell
-# Install .NET 8 SDK first, then from the extracted root folder:
+# Install .NET 8 SDK (or newer), then from the extracted root folder:
 dotnet build SquadronsSimHubTelemetry.sln -c Release
 
-# Run all 13 unit tests (protocol + 6-layer safety verification):
+# Run the automated xUnit test suite:
 dotnet test tests\SquadronsTelemetry.Core.Tests\SquadronsTelemetry.Core.Tests.csproj -c Release
 
 # Publish a fresh Windows x64 folder:
@@ -203,14 +272,16 @@ dotnet publish src\SquadronsTelemetry.App\SquadronsTelemetry.App.csproj -c Relea
 
 ---
 
-## 11. Troubleshooting
+## 13. Troubleshooting
 
-- **SimHub doesn't show "STAR WARS: Squadrons (Telemetry Bridge)":**
-  - Ensure SimHub is **9.11.5 or newer**, run **1-Click Sync & Install to SimHub**, and fully restart SimHub (check `C:\Program Files (x86)\SimHub\logs` for any `.simdef` messages).
+- **SimHub doesn't show "Universal SimHub Telemetry Bridge (Flight & Arcade)":**
+  - Ensure SimHub is **9.11.5 or newer**, click **`1-Click Sync & Install to SimHub`** in Tab 5, and completely restart SimHub.
+- **MAME connects, or doesn't connect to `MameTcpHook`:**
+  - Verify `simhub_bridge` was installed into `<MAME>\plugins\simhub_bridge\` and MAME was started with `-plugin simhub_bridge` (or enabled in MAME's Plugins menu).
+  - Verify **SOURCE** is set to `MameTcpHook` and nothing else is using TCP port `20790`.
 - **SimHub shows the game, but no data arrives:**
-  - Verify the top-right button says **`TRANSMITTING TO SIMHUB`** (not `SAFE STANDBY`), **UDP RATE** is ~`100 Hz`, and **`SIMHUB SYNCED`** shows a non-zero hex signature.
-  - Check that no firewall is blocking localhost UDP port `20780`.
+  - Verify the top-right button says **`STOP & LEVEL PLATFORM`** (meaning UDP is engaged), **UDP RATE** reads ~`100 Hz`, and **`SIMHUB SYNCED`** shows a non-zero hex signature.
 - **Memory Reader says "Access Denied":**
-  - EAC is active (switch to `HotasFlightModel` for online play) or the bridge was not launched as Administrator.
-- **Rig feels too strong or too soft:**
-  - Adjust **Master Gain**, **Soft Max Pitch/Roll**, **Soft Max G-Force**, **Angle/Accel Slew Caps**, and **Low-Pass Smoothing** live on the **MOTION TUNING & HAPTICS** tab and click **Save Tuning Settings**.
+  - Easy Anti-Cheat is active (use `ControllerPhysics` for online play) or the bridge was not run as Administrator.
+- **App fails to start on Windows:**
+  - Run `app\Run-With-Diagnostics.bat` to generate `startup.log`, and ensure **.NET 8 Desktop Runtime (x64)** is installed.

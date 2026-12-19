@@ -120,12 +120,15 @@ public sealed class MotionTuningSettings
     /// </summary>
     public float PositionSpikeThresholdMeters { get; set; } = 35.0f;
 
-    // Cockpit haptics / ShakeIt toggles and gains
+    // Cockpit haptics / ButtKicker / ShakeIt toggles and gains
     public bool EnableEngineRpmVibration { get; set; } = true;
     public bool EnableBoostGearKick { get; set; } = true;
     public bool EnableWeaponAbsHaptics { get; set; } = true;
     public bool EnableSuspensionHaptics { get; set; } = true;
+    public bool EnableSpeedRoadRumble { get; set; } = true;
     public float HapticsStrength { get; set; } = 0.75f;
+    public float RoadRumbleStrength { get; set; } = 0.70f;
+    public float SkidMotionStrength { get; set; } = 1.0f;
 }
 
 public sealed class HotasBindingSettings
@@ -136,24 +139,33 @@ public sealed class HotasBindingSettings
 
     // Axis slots: 0=X, 1=Y, 2=Z, 3=R(Rz), 4=U, 5=V
     public int PitchAxis { get; set; } = 1;
-    public int RollAxis { get; set; } = 0;
+    public int RollAxis { get; set; } = 0;       // Also Steering Wheel axis in ArcadeRacing
     public int YawAxis { get; set; } = 3;
-    public int ThrottleAxis { get; set; } = 2;
+    public int ThrottleAxis { get; set; } = 2;   // Also Gas Pedal in ArcadeRacing
+    public int BrakeAxis { get; set; } = 4;      // Brake Pedal in ArcadeRacing (or -1 if none)
 
     public bool InvertPitchAxis { get; set; } = false;
     public bool InvertRollAxis { get; set; } = false;
     public bool InvertYawAxis { get; set; } = false;
     public bool InvertThrottleAxis { get; set; } = true;
+    public bool InvertBrakeAxis { get; set; } = false;
 
     public float Deadzone { get; set; } = 0.05f;
 
     // 1-based joystick button indices (0 = disabled)
-    public int PrimaryFireButton { get; set; } = 1;
-    public int BoostButton { get; set; } = 2;
-    public int DriftButton { get; set; } = 3;
-    public int AuxFireButton { get; set; } = 4;
+    public int PrimaryFireButton { get; set; } = 1; // Or Shift Up in Racing
+    public int BoostButton { get; set; } = 2;       // Or Nitro / Turbo
+    public int DriftButton { get; set; } = 3;       // Or High Gear / Handbrake
+    public int AuxFireButton { get; set; } = 4;     // Or Shift Down in Racing
 
     public string ShipPresetName { get; set; } = "T-65B X-Wing";
+}
+
+public sealed class HookSettings
+{
+    public int MameTcpPort { get; set; } = 20790;
+    public int ExternalUdpPort { get; set; } = 20791;
+    public string MameInstallPath { get; set; } = @"C:\MAME";
 }
 
 public sealed class SimHubOutputSettings
@@ -182,11 +194,13 @@ public sealed class SimHubOutputSettings
 
 public sealed class AppConfig
 {
+    public string ActiveGameId { get; set; } = "sw_squadrons";
     public TelemetrySourceMode ActiveSource { get; set; } = TelemetrySourceMode.TestSimulator;
     public SimHubOutputSettings SimHub { get; set; } = new();
     public MotionTuningSettings Tuning { get; set; } = new();
     public PointerChainProfile MemoryProfile { get; set; } = new();
     public HotasBindingSettings Hotas { get; set; } = new();
+    public HookSettings Hooks { get; set; } = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

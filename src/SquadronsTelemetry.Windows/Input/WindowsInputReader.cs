@@ -190,6 +190,14 @@ public sealed class WindowsInputReader : IFlightInputProvider
                 if (bindings.InvertThrottleAxis) rawThrottle = -rawThrottle;
                 float throttle = System.Math.Clamp((rawThrottle + 1f) * 0.5f, 0f, 1f);
 
+                float brake = 0f;
+                if (bindings.BrakeAxis >= 0 && bindings.BrakeAxis < axes.Length)
+                {
+                    float rawBrake = GetAxis(axes, bindings.BrakeAxis);
+                    if (bindings.InvertBrakeAxis) rawBrake = -rawBrake;
+                    brake = System.Math.Clamp((rawBrake + 1f) * 0.5f, 0f, 1f);
+                }
+
                 bool fire1 = IsJoyButtonDown(joy.dwButtons, bindings.PrimaryFireButton);
                 bool boost = IsJoyButtonDown(joy.dwButtons, bindings.BoostButton);
                 bool drift = IsJoyButtonDown(joy.dwButtons, bindings.DriftButton);
@@ -201,6 +209,7 @@ public sealed class WindowsInputReader : IFlightInputProvider
                     Roll = roll,
                     Yaw = yaw,
                     Throttle = throttle,
+                    Brake = brake,
                     PrimaryFireHeld = fire1,
                     AuxFireHeld = fire2,
                     BoostHeld = boost,
@@ -231,9 +240,13 @@ public sealed class WindowsInputReader : IFlightInputProvider
                         float throttleDelta = ApplyDeadzone(gp.sThumbLY / 32767f, bindings.Deadzone);
                         _keyboardThrottle = System.Math.Clamp(_keyboardThrottle + throttleDelta * 0.015f, 0f, 1f);
 
-                        bool boost = (gp.wButtons & 0x0040) != 0; // Left Thumbstick Click (Squadrons default)
-                        bool drift = (gp.wButtons & 0x2000) != 0 || (gp.bLeftTrigger > 120); // B or LT
-                        bool fire = gp.bRightTrigger > 80;
+                        float rt = gp.bRightTrigger / 255f;
+                        float lt = gp.bLeftTrigger / 255f;
+                        float throttleOut = rt > 0.05f ? rt : _keyboardThrottle;
+
+                        bool boost = (gp.wButtons & 0x0040) != 0 || (gp.wButtons & 0x1000) != 0; // L3 or A
+                        bool drift = (gp.wButtons & 0x2000) != 0 || lt > 0.5f;                 // B or LT
+                        bool fire = rt > 0.3f || (gp.wButtons & 0x4000) != 0;                  // RT or X
                         bool aux = (gp.wButtons & 0x0100) != 0 || (gp.wButtons & 0x0200) != 0; // LB/RB
 
                         return new FlightControlInput
@@ -241,7 +254,8 @@ public sealed class WindowsInputReader : IFlightInputProvider
                             Pitch = pitch,
                             Roll = roll,
                             Yaw = yaw,
-                            Throttle = _keyboardThrottle,
+                            Throttle = throttleOut,
+                            Brake = lt,
                             BoostHeld = boost,
                             DriftHeld = drift,
                             PrimaryFireHeld = fire,
@@ -264,11 +278,13 @@ public sealed class WindowsInputReader : IFlightInputProvider
             try
             {
                 float pitch = (IsKeyDown(0x28) ? 1f : 0f) - (IsKeyDown(0x26) ? 1f : 0f); // Down/Up arrows
-                float roll = (IsKeyDown(0x44) ? 1f : 0f) - (IsKeyDown(0x41) ? 1f : 0f);  // D/A
-                float yaw = (IsKeyDown(0x27) ? 1f : 0f) - (IsKeyDown(0x25) ? 1f : 0f);   // Right/Left arrows
+                float roll = (IsKeyDown(0x44) || IsKeyDown(0x27) ? 1f : 0f) - (IsKeyDown(0x41) || IsKeyDown(0x25) ? 1f : 0f);  // D/Right - A/Left
+                float yaw = (IsKeyDown(0x45) ? 1f : 0f) - (IsKeyDown(0x51) ? 1f : 0f);   // E/Q
 
-                if (IsKeyDown(0x57)) _keyboardThrottle = System.Math.Min(1f, _keyboardThrottle + 0.015f); // W
-                if (IsKeyDown(0x53)) _keyboardThrottle = System.Math.Max(0f, _keyboardThrottle - 0.015f); // S
+                if (IsKeyDown(0x57) || IsKeyDown(0x26)) _keyboardThrottle = System.Math.Min(1f, _keyboardThrottle + 0.025f); // W / Up
+                else _keyboardThrottle = System.Math.Max(0f, _keyboardThrottle - 0.015f);
+
+                float brake = (IsKeyDown(0x53) || IsKeyDown(0x28)) ? 1f : 0f; // S / Down
 
                 bool boost = IsKeyDown(0xA0) || IsKeyDown(0x10); // Left Shift
                 bool drift = IsKeyDown(0x43);                     // C
@@ -280,6 +296,7 @@ public sealed class WindowsInputReader : IFlightInputProvider
                     Roll = roll,
                     Yaw = yaw,
                     Throttle = _keyboardThrottle,
+                    Brake = brake,
                     BoostHeld = boost,
                     DriftHeld = drift,
                     PrimaryFireHeld = fire,

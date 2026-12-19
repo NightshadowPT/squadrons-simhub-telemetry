@@ -1,13 +1,20 @@
-using System.Text.Json;
-
 namespace SquadronsTelemetry.Core.Models;
+
+public enum GameGenre
+{
+    SpaceFlight = 0,
+    CombatJet = 1,
+    ArcadeRacing = 2
+}
 
 public enum TelemetrySourceMode : byte
 {
     Idle = 0,
     MemoryReader = 1,
-    HotasFlightModel = 2,
-    TestSimulator = 3
+    ControllerPhysics = 2,
+    TestSimulator = 3,
+    MameTcpHook = 4,
+    ExternalHookUdp = 5
 }
 
 public enum SimulatorManeuver
@@ -16,17 +23,21 @@ public enum SimulatorManeuver
     BarrelRoll = 1,
     BoostAndDrift = 2,
     WeaponRun = 3,
-    ManualSliders = 4
+    ArcadeCircuit = 4,
+    HighSpeedSkid = 5,
+    OffRoadRumble = 6,
+    ManualSliders = 7
 }
 
 /// <summary>
-/// Canonical telemetry snapshot captured from any source (memory, HOTAS flight model, or test simulator)
-/// in SimHub's coordinate convention.
+/// Canonical telemetry snapshot captured from any game hook or physics model in SimHub's coordinate convention.
+/// Supports 6DOF Space Flight, Supersonic Combat Jets, and Arcade Racing (including skidding & ButtKicker haptics).
 /// </summary>
 public sealed record TelemetryFrame
 {
     public DateTime TimestampUtc { get; init; } = DateTime.UtcNow;
     public TelemetrySourceMode SourceMode { get; init; }
+    public GameGenre Genre { get; init; } = GameGenre.SpaceFlight;
     public bool IsSessionRunning { get; init; }
     public bool IsSessionPaused { get; init; }
     public bool IsDataValid { get; init; }
@@ -57,20 +68,24 @@ public sealed record TelemetryFrame
     public double PositionEast { get; init; }
     public double PositionUp { get; init; }
 
-    // Speed, throttle, boost, and starfighter state
+    // Speed, throttle, boost, skid/drift, off-road, and vehicle identity
     public float SpeedKmh { get; init; }
-    public float Throttle { get; init; }          // 0..1
-    public float BoostLevel { get; init; }        // 0..1
-    public bool BoostActive { get; init; }
-    public bool DriftActive { get; init; }
+    public float Throttle { get; init; }            // 0..1
+    public float Brake { get; init; }               // 0..1
+    public float BoostLevel { get; init; }          // 0..1 (or SkidIntensity in ArcadeRacing)
+    public bool BoostActive { get; init; }          // Boost / Afterburner / Nitro
+    public bool DriftActive { get; init; }          // Space Drift / Car Skidding
+    public float SkidIntensity { get; init; }       // 0..1 lateral tire slip / skid intensity
+    public float OffRoadIntensity { get; init; }    // 0..1 off-road gravel / curb / stall buffet
+    public float CrashImpact { get; init; }         // 0..1 collision / hit impulse
     public bool WeaponsFiring { get; init; }
     public float EngineRpm { get; init; }
     public float EngineMaxRpm { get; init; } = 10000f;
     public string Gear { get; init; } = "1";
     public string VehicleName { get; init; } = "T-65B X-Wing";
-    public string VehicleId { get; init; } = "sws_starfighter";
+    public string VehicleId { get; init; } = "sws_xwing";
 
-    // Haptics / ShakeIt mapped channels
+    // Haptics / ShakeIt / ButtKicker mapped channels
     public bool AbsPulse { get; init; }
     public float SuspVelFL { get; init; }
     public float SuspVelFR { get; init; }
@@ -87,18 +102,20 @@ public sealed record TelemetryFrame
 }
 
 /// <summary>
-/// Normalized controller / HOTAS / keyboard flight inputs fed into the starfighter flight-dynamics model.
+/// Normalized hardware inputs (HOTAS, joystick, steering wheel/pedals, XInput gamepad, keyboard)
+/// fed into either the 6DOF Flight Model or Arcade Racing Physics Model.
 /// </summary>
 public sealed record FlightControlInput
 {
-    public float Pitch { get; init; }          // -1 (nose up / pull back) .. +1 (nose down / push forward)
-    public float Roll { get; init; }           // -1 (left) .. +1 (right)
-    public float Yaw { get; init; }            // -1 (left) .. +1 (right)
-    public float Throttle { get; init; } = 0.5f; // 0..1
-    public bool BoostHeld { get; init; }
-    public bool DriftHeld { get; init; }
-    public bool PrimaryFireHeld { get; init; }
-    public bool AuxFireHeld { get; init; }
+    public float Pitch { get; init; }          // Flight: -1 (nose up) .. +1 (nose down) | Racing: brake (-1) / gas (+1) fallback
+    public float Roll { get; init; }           // Flight: -1 (left) .. +1 (right) | Racing: steering wheel -1 (left) .. +1 (right)
+    public float Yaw { get; init; }            // Flight: rudder -1..+1
+    public float Throttle { get; init; } = 0.0f; // 0..1 (Gas pedal / Flight throttle)
+    public float Brake { get; init; } = 0.0f;    // 0..1 (Brake pedal / Airbrake)
+    public bool BoostHeld { get; init; }         // Boost / Afterburner / Nitro
+    public bool DriftHeld { get; init; }         // Space Drift / Handbrake / High Gear toggle
+    public bool PrimaryFireHeld { get; init; }   // Primary weapon / Shift Up
+    public bool AuxFireHeld { get; init; }       // Aux weapon / Shift Down
     public string ActiveDeviceName { get; init; } = "None";
     public bool HasActiveDevice { get; init; }
 }

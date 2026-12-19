@@ -140,12 +140,16 @@ public sealed class SimulatorTelemetrySource : ITelemetrySource
         float pitchRate = 0f, rollRate = 0f, yawRate = 0f;
         float surgeMs2 = 0f, swayMs2 = 0f, heaveMs2 = 0f;
         float speedKmh = 140f, throttle = 0.5f, boostLevel = 0.7f;
+        float skid = 0f, offroad = 0f;
         bool boost = false, drift = false, weapons = false;
+        string gear = "1";
+        GameGenre genre = GameGenre.SpaceFlight;
+        string vehicleName = "T-65B X-Wing (Test Sim)";
+        string vehicleId = "sws_test_xwing";
 
         switch (maneuver)
         {
             case SimulatorManeuver.DogfightOrbit:
-                // All trig cues start strictly at 0 at t=0 (sin(0)=0) and scale smoothly by ramp
                 pitch = 18f * MathF.Sin(t * 0.75f) * ramp;
                 pitchRate = 18f * 0.75f * MathF.Cos(t * 0.75f) * ramp;
                 roll = 40f * MathF.Sin(t * 0.55f) * ramp;
@@ -191,6 +195,7 @@ public sealed class SimulatorTelemetrySource : ITelemetrySource
                 throttle = boost ? 1.0f : (drift ? 0.35f : 0.6f);
                 boostLevel = boost ? MathF.Max(0f, 1f - cycle / 2.2f) : MathF.Min(1f, (cycle - 2.2f) / 3.8f);
                 speedKmh = boost ? 285f : (drift ? 195f : 155f);
+                gear = boost ? "2" : "1";
                 break;
 
             case SimulatorManeuver.WeaponRun:
@@ -206,6 +211,61 @@ public sealed class SimulatorTelemetrySource : ITelemetrySource
                 speedKmh = 185f;
                 break;
 
+            case SimulatorManeuver.ArcadeCircuit:
+                genre = GameGenre.ArcadeRacing;
+                vehicleName = "Ferrari Testarossa (OutRun Sim)";
+                vehicleId = "mame_outrun";
+                float lapPhase = t % 8.0f;
+                float turn = MathF.Sin(t * 0.85f);
+                float braking = lapPhase > 5.8f && lapPhase < 7.2f ? MathF.Sin(MathF.PI * ((lapPhase - 5.8f) / 1.4f)) : 0f;
+                throttle = System.Math.Clamp((1f - braking) * ramp, 0f, 1f);
+                speedKmh = (90f + 195f * MathF.Sin(MathF.Min(t * 0.35f, MathF.PI * 0.5f)) - braking * 85f) * ramp;
+                gear = speedKmh > 145f ? "2" : "1";
+                surgeMs2 = (throttle * 8.5f - braking * 14.0f) * ramp;
+                swayMs2 = turn * 13.5f * ramp;
+                pitch = (-surgeMs2 * 0.45f) * ramp;
+                roll = (-turn * 11.0f) * ramp;
+                yawRate = turn * 48f * ramp;
+                yaw = AngleMath.Wrap360(t * 22f * ramp);
+                heaveMs2 = 0.9f * MathF.Sin(t * 26f) * ramp;
+                break;
+
+            case SimulatorManeuver.HighSpeedSkid:
+                genre = GameGenre.ArcadeRacing;
+                vehicleName = "Ferrari Testarossa (OutRun Skid Sim)";
+                vehicleId = "mame_outrun";
+                float skidCycle = t % 5.0f;
+                float skidWave = skidCycle > 1.2f && skidCycle < 3.8f ? MathF.Sin(MathF.PI * ((skidCycle - 1.2f) / 2.6f)) : 0f;
+                skid = skidWave * ramp;
+                drift = skid > 0.15f;
+                speedKmh = (240f - skid * 35f) * ramp;
+                gear = "2";
+                throttle = 0.85f * ramp;
+                swayMs2 = (skid * 15f + skid * 4.5f * MathF.Sin(t * 42f)) * ramp;
+                yawRate = skid * 75f * ramp;
+                yaw = AngleMath.Wrap360(t * 32f * ramp);
+                roll = -skid * 13f * ramp;
+                pitch = skid * 3.5f * ramp;
+                surgeMs2 = -skid * 5.5f * ramp;
+                heaveMs2 = (1.1f + skid * 3.2f) * MathF.Sin(t * 36f) * ramp;
+                boostLevel = skid;
+                break;
+
+            case SimulatorManeuver.OffRoadRumble:
+                genre = GameGenre.ArcadeRacing;
+                vehicleName = "Celica GT-Four (Off-Road Sim)";
+                vehicleId = "mame_srallyc";
+                offroad = (0.5f + 0.5f * MathF.Sin(t * 1.1f)) * ramp;
+                speedKmh = (175f - offroad * 45f) * ramp;
+                gear = speedKmh > 130f ? "2" : "1";
+                throttle = 0.75f * ramp;
+                heaveMs2 = offroad * (6.0f * MathF.Sin(t * 44f) + 3.0f * MathF.Cos(t * 29f)) * ramp;
+                swayMs2 = 7.0f * MathF.Sin(t * 1.3f) * ramp;
+                roll = (-6.0f * MathF.Sin(t * 1.3f) + offroad * 2.5f * MathF.Sin(t * 25f)) * ramp;
+                pitch = (2.5f * MathF.Sin(t * 18f) * offroad) * ramp;
+                surgeMs2 = (2.0f - offroad * 4.0f) * ramp;
+                break;
+
             case SimulatorManeuver.ManualSliders:
                 pitch = ManualPitchDeg;
                 roll = ManualRollDeg;
@@ -218,6 +278,7 @@ public sealed class SimulatorTelemetrySource : ITelemetrySource
                 boostLevel = boost ? 1f : 0.5f;
                 weapons = ManualWeapons;
                 speedKmh = throttle * 220f + (boost ? 90f : 0f);
+                gear = boost ? "2" : "1";
                 break;
         }
 
@@ -229,6 +290,7 @@ public sealed class SimulatorTelemetrySource : ITelemetrySource
         return new TelemetryFrame
         {
             SourceMode = TelemetrySourceMode.TestSimulator,
+            Genre = genre,
             IsSessionRunning = true,
             IsSessionPaused = false,
             IsDataValid = true,
@@ -243,22 +305,24 @@ public sealed class SimulatorTelemetrySource : ITelemetrySource
             LocalSwayMs2 = swayMs2,
             LocalHeaveMs2 = heaveMs2,
             LocalVelocityForwardMps = fwdMps,
-            LocalVelocityLateralMps = drift ? fwdMps * 0.35f : 0f,
+            LocalVelocityLateralMps = (drift || skid > 0.1f) ? fwdMps * 0.3f : 0f,
             LocalVelocityUpMps = 0f,
             PositionNorth = _posN,
             PositionEast = _posE,
-            PositionUp = _posU,
+            PositionUp = genre == GameGenre.ArcadeRacing ? 0 : _posU,
             SpeedKmh = speedKmh,
             Throttle = throttle,
             BoostActive = boost,
             DriftActive = drift,
+            SkidIntensity = skid,
+            OffRoadIntensity = offroad,
             WeaponsFiring = weapons,
             BoostLevel = boostLevel,
-            EngineRpm = 1800f + throttle * 6200f + (boost ? 2000f : 0f),
+            EngineRpm = 1400f + (speedKmh / 290f) * 6800f + (boost ? 1800f : 0f),
             EngineMaxRpm = 10000f,
-            Gear = boost ? "2" : "1",
-            VehicleName = "T-65B X-Wing (Test Sim)",
-            VehicleId = "sws_test_xwing"
+            Gear = gear,
+            VehicleName = vehicleName,
+            VehicleId = vehicleId
         };
     }
 

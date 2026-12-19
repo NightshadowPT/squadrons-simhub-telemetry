@@ -22,6 +22,7 @@
     <None Include="..\..\simhub\StarWarsSquadrons.simdef" Link="simhub\StarWarsSquadrons.simdef" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\simhub\Sync-SimHubDefinition.ps1" Link="simhub\Sync-SimHubDefinition.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\simhub\icon.jpg" Link="simhub\icon.jpg" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\hooks\**\*" Link="hooks\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Run-With-Diagnostics.bat" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
