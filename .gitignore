@@ -9,3 +9,4 @@ obj/
 TestResults/
 dist/
 *.zip
+!releases/SquadronsSimHubTelemetry.zip

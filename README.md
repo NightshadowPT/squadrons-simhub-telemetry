@@ -2,7 +2,7 @@
 
 A native **Windows (.NET 8 WPF)** telemetry bridge and live cockpit HUD that extracts 6DOF flight telemetry from *STAR WARS: Squadrons* and streams it into **SimHub 9.11.5+ External Sim Integration** at 100 Hz — complete with a **6-layer motion rig safety pipeline** designed to prevent violent kicks, roll-wrap snaps, and memory-glitch spikes.
 
-> **Direct Download (Ready-to-Run Windows x64 + Source):** Grab `SquadronsSimHubTelemetry.zip` from the **[Latest GitHub Release](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/latest)**.
+> **Direct Download (Ready-to-Run Windows x64 + Full Source):** **[Download SquadronsSimHubTelemetry.zip](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/SquadronsSimHubTelemetry.zip)** (or view the [v1.0.0 Release Page](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/latest)).
 
 ---
 
