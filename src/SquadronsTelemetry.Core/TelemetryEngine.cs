@@ -6,6 +6,13 @@ using SquadronsTelemetry.Core.Sources;
 
 namespace SquadronsTelemetry.Core;
 
+public enum TelemetryOutputState
+{
+    Standby = 0,
+    Transmitting = 1,
+    StoppingToFlat = 2
+}
+
 /// <summary>
 /// High-frequency (60-120 Hz) telemetry orchestrator with a 6-layer motion rig safety pipeline:
 ///   1) Watchdog & teleport/discontinuity rejection
@@ -13,12 +20,13 @@ namespace SquadronsTelemetry.Core;
 ///   3) Low-pass EMA smoothing
 ///   4) Asymptotic soft-knee tanh clamping (angles, angular rates, linear G-forces)
 ///   5) Hard per-axis slew-rate limiters (deg/s and G/s) preventing violent kicks
-///   6) Soft-start ramp-in & Soft E-STOP gentle return-to-neutral park
+///   6) Safe Standby (held strictly flat), Soft-Start ramp-in, Graceful Park-to-Flat on Stop, & Soft E-STOP
 /// </summary>
 public sealed class TelemetryEngine : IDisposable
 {
     public const int HistoryCapacity = 300;
     private const float GravityMs2 = 9.80665f;
+    private const float FlatSettleHoldSeconds = 0.35f;
 
     private readonly Dictionary<TelemetrySourceMode, ITelemetrySource> _sources = new();
     private readonly SimHubUdpSender _udpSender = new();
@@ -61,19 +69,68 @@ public sealed class TelemetryEngine : IDisposable
     private bool _prevBoostActive;
     private float _boostKickTimer;
     private float _activeFade;
+    private float _flatSettleTimer;
     private volatile bool _emergencyParked;
+    private volatile TelemetryOutputState _outputState;
     private long _safetyInterventionCount;
 
     public TelemetryEngine(AppConfig config)
     {
         Config = config;
         _activeMode = config.ActiveSource;
+        _outputState = config.SimHub.OutputEnabled
+            ? TelemetryOutputState.Transmitting
+            : TelemetryOutputState.Standby;
     }
 
     public AppConfig Config { get; }
     public bool IsRunning => _workerThread != null && _workerThread.IsAlive;
     public bool IsEmergencyParked => _emergencyParked;
+    public TelemetryOutputState OutputState => _outputState;
     public long SafetyInterventionCount => Interlocked.Read(ref _safetyInterventionCount);
+
+    /// <summary>
+    /// Engages SimHub UDP transmission starting strictly from a flat, level platform (0°, 0 G)
+    /// and ramping smoothly in over SoftStartSeconds.
+    /// </summary>
+    public void EngageOutput()
+    {
+        lock (_stateLock)
+        {
+            if (_sources.TryGetValue(_activeMode, out var src) && src is SimulatorTelemetrySource sim)
+                sim.ResetToFlat();
+
+            if (_outputState == TelemetryOutputState.Standby)
+            {
+                // Platform is parked in standby — reset all filters & slew limiters to dead-flat 0.0
+                ResetFiltersToZeroInternal();
+                _udpSender.StartNewSession();
+            }
+
+            _emergencyParked = false;
+            _flatSettleTimer = 0f;
+            _outputState = TelemetryOutputState.Transmitting;
+            Config.SimHub.OutputEnabled = true;
+        }
+    }
+
+    /// <summary>
+    /// Gracefully stops SimHub UDP transmission by smoothly gliding every axis back to flat 0.0,
+    /// holding level until actuators settle, and only then transitioning to Standby.
+    /// </summary>
+    public void BeginStopToFlat()
+    {
+        lock (_stateLock)
+        {
+            if (_outputState == TelemetryOutputState.Standby)
+                return;
+
+            _outputState = TelemetryOutputState.StoppingToFlat;
+            _flatSettleTimer = 0f;
+            // Keep OutputEnabled = true while StoppingToFlat so SimHub receives the smooth return-to-flat packets!
+            Config.SimHub.OutputEnabled = true;
+        }
+    }
 
     public void TriggerEmergencyPark()
     {
@@ -86,16 +143,9 @@ public sealed class TelemetryEngine : IDisposable
         lock (_stateLock)
         {
             _emergencyParked = false;
-            _activeFade = 0f; // Force soft-start ramp when resuming from park
-            _udpSender.SignalDiscontinuity();
-        }
-    }
-
-    public void NotifyOutputEngaged()
-    {
-        lock (_stateLock)
-        {
-            _activeFade = 0f; // Guarantee soft-start ramp whenever SimHub output is toggled ON
+            _activeFade = 0f;
+            if (_sources.TryGetValue(_activeMode, out var src) && src is SimulatorTelemetrySource sim)
+                sim.ResetToFlat();
             _udpSender.SignalDiscontinuity();
         }
     }
@@ -120,7 +170,13 @@ public sealed class TelemetryEngine : IDisposable
 
             _activeMode = mode;
             Config.ActiveSource = mode;
-            ResetFiltersInternal();
+
+            // Keep slew-rate limiters continuous if currently transmitting so switching sources never jolts!
+            if (_outputState == TelemetryOutputState.Standby)
+                ResetFiltersToZeroInternal();
+            else
+                ResetDynamicFiltersKeepingSlewInternal();
+
             _udpSender.SignalDiscontinuity();
 
             if (_sources.TryGetValue(_activeMode, out var newSrc))
@@ -135,7 +191,7 @@ public sealed class TelemetryEngine : IDisposable
 
         lock (_stateLock)
         {
-            ResetFiltersInternal();
+            ResetFiltersToZeroInternal();
             if (_sources.TryGetValue(_activeMode, out var src))
                 src.Start();
         }
@@ -155,6 +211,17 @@ public sealed class TelemetryEngine : IDisposable
     {
         if (_cts == null)
             return;
+
+        // If transmitting on app close, gently park platform to flat before terminating
+        if (_outputState == TelemetryOutputState.Transmitting)
+        {
+            BeginStopToFlat();
+            var deadline = DateTime.UtcNow.AddMilliseconds(1300);
+            while (_outputState != TelemetryOutputState.Standby && DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(25);
+            }
+        }
 
         _cts.Cancel();
         _workerThread?.Join(1000);
@@ -201,6 +268,38 @@ public sealed class TelemetryEngine : IDisposable
         dt = System.Math.Clamp(dt, 0.001f, 0.25f);
         bool safetyEngaged = false;
 
+        // While in Safe Standby, hold all internal filters & outputs cleanly flat at 0.0
+        // so engaging telemetry NEVER inherits a stale tilted state!
+        if (_outputState == TelemetryOutputState.Standby)
+        {
+            ResetFiltersToZeroInternal();
+            return raw with
+            {
+                StatusMessage = $"Safe Standby (Flat) — {raw.StatusMessage}",
+                IsSessionPaused = true,
+                PitchDegrees = 0f,
+                RollDegrees = 0f,
+                YawDegrees = 0f,
+                PitchRateDegPerSec = 0f,
+                RollRateDegPerSec = 0f,
+                YawRateDegPerSec = 0f,
+                LocalSurgeMs2 = 0f,
+                LocalSwayMs2 = 0f,
+                LocalHeaveMs2 = 0f,
+                EngineRpm = 0f,
+                Gear = "1",
+                AbsPulse = false,
+                SuspVelFL = 0f,
+                SuspVelFR = 0f,
+                SuspVelRL = 0f,
+                SuspVelRR = 0f,
+                SafetyLimiterEngaged = false,
+                IsEmergencyParked = false
+            };
+        }
+
+        bool stoppingToFlat = _outputState == TelemetryOutputState.StoppingToFlat;
+
         // Layer 1: Watchdog check for non-finite inputs or E-STOP
         bool finiteInputs =
             float.IsFinite(raw.PitchDegrees) &&
@@ -213,16 +312,15 @@ public sealed class TelemetryEngine : IDisposable
         if (!finiteInputs)
             safetyEngaged = true;
 
-        bool active = !_emergencyParked && finiteInputs && raw.IsSessionRunning && raw.IsDataValid && !raw.IsSessionPaused;
+        bool active = !stoppingToFlat && !_emergencyParked && finiteInputs && raw.IsSessionRunning && raw.IsDataValid && !raw.IsSessionPaused;
 
-        // Layer 6: Soft-start ramp-in / gentle Soft E-STOP ramp-out (never cuts instantaneously)
+        // Layer 6: Soft-start ramp-in / gentle park-to-flat ramp-out
         float softStartDur = System.Math.Clamp(tuning.SoftStartSeconds, 0.1f, 5.0f);
         float fadeTarget = active ? 1f : 0f;
-        float rampRate = active ? (1.0f / softStartDur) : (1.0f / 0.8f);
+        float rampRate = active ? (1.0f / softStartDur) : (1.0f / 0.85f);
         _activeFade += System.Math.Clamp(fadeTarget - _activeFade, -rampRate * dt, rampRate * dt);
         _activeFade = System.Math.Clamp(_activeFade, 0f, 1f);
 
-        // Smoothstep S-curve on fade envelope for jerk-free transitions
         float smoothFade = _activeFade * _activeFade * (3f - 2f * _activeFade);
 
         if (raw.DiscontinuityTriggered || !finiteInputs)
@@ -307,6 +405,28 @@ public sealed class TelemetryEngine : IDisposable
             Interlocked.Increment(ref _safetyInterventionCount);
         }
 
+        // Complete graceful StoppingToFlat once every axis has reached flat 0.0 and settled
+        if (stoppingToFlat)
+        {
+            bool isFlat =
+                _activeFade <= 0.0001f &&
+                MathF.Abs(pitchOut) < 0.05f &&
+                MathF.Abs(rollOut) < 0.05f &&
+                MathF.Abs(surgeOut) < 0.05f &&
+                MathF.Abs(swayOut) < 0.05f &&
+                MathF.Abs(heaveOut) < 0.05f;
+
+            if (isFlat)
+            {
+                _flatSettleTimer += dt;
+                if (_flatSettleTimer >= FlatSettleHoldSeconds)
+                {
+                    _outputState = TelemetryOutputState.Standby;
+                    Config.SimHub.OutputEnabled = false;
+                }
+            }
+        }
+
         // ── Cockpit Haptics / ShakeIt Synthesis ───────────────────────────────
         float hScale = System.Math.Clamp(tuning.HapticsStrength, 0f, 2f) * smoothFade;
 
@@ -359,10 +479,15 @@ public sealed class TelemetryEngine : IDisposable
 
         string gearOut = tuning.EnableBoostGearKick && raw.BoostActive && active ? "2" : "1";
 
+        string statusMsg = stoppingToFlat
+            ? "Parking platform smoothly to flat level..."
+            : (_emergencyParked ? "SOFT E-STOP ACTIVE — Rig Parked at Neutral" : raw.StatusMessage);
+
         return raw with
         {
-            StatusMessage = _emergencyParked ? "SOFT E-STOP ACTIVE — Rig Parked at Neutral" : raw.StatusMessage,
-            IsSessionPaused = raw.IsSessionPaused || _emergencyParked,
+            StatusMessage = statusMsg,
+            IsSessionRunning = stoppingToFlat || raw.IsSessionRunning,
+            IsSessionPaused = !stoppingToFlat && (raw.IsSessionPaused || _emergencyParked),
             YawDegrees = yawOut,
             PitchDegrees = pitchOut,
             RollDegrees = rollOut,
@@ -408,8 +533,14 @@ public sealed class TelemetryEngine : IDisposable
                 ? source.Sample(dt)
                 : new TelemetryFrame { SourceMode = TelemetrySourceMode.Idle, StatusMessage = "No active source" };
 
+            TelemetryOutputState stateBefore = _outputState;
             TelemetryFrame processed = ProcessFrame(raw, dt);
-            _udpSender.Send(processed, Config.SimHub);
+
+            // Transmit during Transmitting AND StoppingToFlat (including the final flat frame)
+            if (stateBefore != TelemetryOutputState.Standby)
+            {
+                _udpSender.Send(processed, Config.SimHub);
+            }
 
             lock (_stateLock)
             {
@@ -434,16 +565,16 @@ public sealed class TelemetryEngine : IDisposable
         }
     }
 
-    private void ResetFiltersInternal()
+    private void ResetFiltersToZeroInternal()
     {
-        _pitchLp.Reset();
-        _rollLp.Reset();
-        _yawRateLp.Reset();
-        _pitchRateLp.Reset();
-        _rollRateLp.Reset();
-        _surgeLp.Reset();
-        _swayLp.Reset();
-        _heaveLp.Reset();
+        _pitchLp.Reset(0f);
+        _rollLp.Reset(0f);
+        _yawRateLp.Reset(0f);
+        _pitchRateLp.Reset(0f);
+        _rollRateLp.Reset(0f);
+        _surgeLp.Reset(0f);
+        _swayLp.Reset(0f);
+        _heaveLp.Reset(0f);
         _pitchWashout.Reset();
         _rollWashout.Reset();
         _pitchSlew.Reset(0f);
@@ -457,6 +588,15 @@ public sealed class TelemetryEngine : IDisposable
         _prevBoostActive = false;
         _boostKickTimer = 0f;
         _activeFade = 0f;
+        _flatSettleTimer = 0f;
+    }
+
+    private void ResetDynamicFiltersKeepingSlewInternal()
+    {
+        _pitchWashout.Reset();
+        _rollWashout.Reset();
+        _prevBoostActive = false;
+        _boostKickTimer = 0f;
     }
 
     public void Dispose()

@@ -57,6 +57,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             "config.json");
 
         Config = AppConfig.Load(_configPath);
+        // Always start in Safe Standby (platform flat) on every launch
+        Config.SimHub.OutputEnabled = false;
 
         // Auto-resolve .simdef path and load signatures if already synced
         if (string.IsNullOrWhiteSpace(Config.SimHub.DefinitionFilePath) || !File.Exists(Config.SimHub.DefinitionFilePath))
@@ -223,26 +225,24 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string RawInputDeviceName => _liveInput.ActiveDeviceName;
 
     // UDP & SimHub Stats
-    public bool OutputEnabled
-    {
-        get => Config.SimHub.OutputEnabled;
-        set
-        {
-            Config.SimHub.OutputEnabled = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(OutputButtonText));
-        }
-    }
+    public bool OutputEnabled => _engine.OutputState != TelemetryOutputState.Standby;
 
-    public string OutputButtonText => OutputEnabled ? "TRANSMITTING TO SIMHUB" : "SAFE STANDBY (ENGAGE UDP)";
+    public string OutputButtonText => _engine.OutputState switch
+    {
+        TelemetryOutputState.Transmitting => "STOP & LEVEL PLATFORM",
+        TelemetryOutputState.StoppingToFlat => "PARKING TO FLAT...",
+        _ => "SAFE STANDBY (ENGAGE UDP)"
+    };
     public bool IsEmergencyParked => _engine.IsEmergencyParked;
     public string EmergencyParkButtonText => IsEmergencyParked ? "CLEAR PARK (SOFT RESUME)" : "SOFT E-STOP [F12]";
     public bool IsSafetyLimiterEngaged => _liveFrame.SafetyLimiterEngaged;
     public string SafetyStatusText => IsEmergencyParked
         ? "PARKED (E-STOP)"
-        : (IsSafetyLimiterEngaged
-            ? $"LIMITER ACTIVE ({_engine.SafetyInterventionCount:N0})"
-            : $"GUARD OK ({_engine.SafetyInterventionCount:N0})");
+        : (_engine.OutputState == TelemetryOutputState.StoppingToFlat
+            ? "LEVELING FLAT..."
+            : (IsSafetyLimiterEngaged
+                ? $"LIMITER ACTIVE ({_engine.SafetyInterventionCount:N0})"
+                : $"GUARD OK ({_engine.SafetyInterventionCount:N0})"));
     public string UdpRateText => $"{_udpStats.PacketsPerSecond:F1} Hz";
     public string PacketsSentText => $"{_udpStats.PacketsSent:N0}";
     public string UdpEndpointText => _udpStats.Endpoint;
@@ -381,16 +381,31 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(MemoryAttachedInfo));
         OnPropertyChanged(nameof(IsSafetyLimiterEngaged));
         OnPropertyChanged(nameof(SafetyStatusText));
+        OnPropertyChanged(nameof(OutputEnabled));
+        OnPropertyChanged(nameof(OutputButtonText));
 
         return _engine.GetHistorySnapshot();
     }
 
     private void ToggleOutput()
     {
-        bool next = !OutputEnabled;
-        if (next)
-            _engine.NotifyOutputEngaged();
-        OutputEnabled = next;
+        if (_engine.OutputState == TelemetryOutputState.Transmitting)
+        {
+            _engine.BeginStopToFlat();
+        }
+        else if (_engine.OutputState == TelemetryOutputState.Standby)
+        {
+            _engine.EngageOutput();
+        }
+        else
+        {
+            // If user clicks again while StoppingToFlat, re-engage smoothly
+            _engine.EngageOutput();
+        }
+
+        OnPropertyChanged(nameof(OutputEnabled));
+        OnPropertyChanged(nameof(OutputButtonText));
+        OnPropertyChanged(nameof(SafetyStatusText));
         SaveConfig();
     }
 

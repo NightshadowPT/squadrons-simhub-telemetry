@@ -193,6 +193,7 @@ public sealed class TelemetryCoreTests
         cfg.Tuning.SmoothingHz = 50f;
 
         using var engine = new TelemetryEngine(cfg);
+        engine.EngageOutput();
 
         var raw = new TelemetryFrame
         {
@@ -227,6 +228,7 @@ public sealed class TelemetryCoreTests
         cfg.Tuning.MaxAccelSlewGPerSec = 4.0f;   // Max 0.04 G per 10ms frame
 
         using var engine = new TelemetryEngine(cfg);
+        engine.EngageOutput();
 
         // Warm up soft-start at neutral 0
         var neutral = new TelemetryFrame { IsSessionRunning = true, IsDataValid = true };
@@ -261,6 +263,7 @@ public sealed class TelemetryCoreTests
         cfg.Tuning.MaxAngleSlewDegPerSec = 200f;
 
         using var engine = new TelemetryEngine(cfg);
+        engine.EngageOutput();
 
         // Settle at +178 deg roll
         TelemetryFrame prev = new();
@@ -284,6 +287,7 @@ public sealed class TelemetryCoreTests
         cfg.Tuning.SmoothingHz = 30f;
 
         using var engine = new TelemetryEngine(cfg);
+        engine.EngageOutput();
 
         var flying = new TelemetryFrame
         {
@@ -319,6 +323,7 @@ public sealed class TelemetryCoreTests
     {
         var cfg = new AppConfig();
         using var engine = new TelemetryEngine(cfg);
+        engine.EngageOutput();
 
         var corrupted = new TelemetryFrame
         {
@@ -334,6 +339,101 @@ public sealed class TelemetryCoreTests
         Assert.True(float.IsFinite(result.PitchDegrees));
         Assert.True(float.IsFinite(result.RollDegrees));
         Assert.True(float.IsFinite(result.LocalSurgeMs2));
+    }
+
+    [Fact]
+    public void SimulatorAndEngine_StartStrictlyFlat_WhenEngagingFromStandby()
+    {
+        var cfg = new AppConfig();
+        using var sim = new SimulatorTelemetrySource();
+        using var engine = new TelemetryEngine(cfg);
+        engine.RegisterSource(sim);
+        sim.Start();
+
+        // Advance simulator for 5 seconds while engine is in Safe Standby
+        for (int i = 0; i < 500; i++)
+            engine.ProcessFrame(sim.Sample(0.01f), 0.01f);
+
+        // Engage output: simulator and engine must start 100% flat (0 deg, 0 G)
+        engine.EngageOutput();
+        for (int i = 0; i < 20; i++)
+        {
+            var frame = engine.ProcessFrame(sim.Sample(0.01f), 0.01f);
+            Assert.Equal(0f, frame.PitchDegrees, 3);
+            Assert.Equal(0f, frame.RollDegrees, 3);
+            Assert.Equal(0f, frame.LocalSurgeMs2, 3);
+            Assert.Equal(0f, frame.LocalSwayMs2, 3);
+            Assert.Equal(0f, frame.LocalHeaveMs2, 3);
+        }
+    }
+
+    [Fact]
+    public void TelemetryEngine_BeginStopToFlat_SmoothlyLevelsPlatformBeforeStandby()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.AngleWashoutHz = 0f;
+        cfg.Tuning.SoftStartSeconds = 0.2f;
+        using var engine = new TelemetryEngine(cfg);
+        engine.EngageOutput();
+
+        var tilted = new TelemetryFrame
+        {
+            IsSessionRunning = true,
+            IsDataValid = true,
+            PitchDegrees = 20f,
+            RollDegrees = 25f,
+            LocalSurgeMs2 = 12f
+        };
+
+        TelemetryFrame activeFrame = tilted;
+        for (int i = 0; i < 80; i++)
+            activeFrame = engine.ProcessFrame(tilted, 0.01f);
+
+        Assert.True(activeFrame.PitchDegrees > 10f);
+        Assert.Equal(TelemetryOutputState.Transmitting, engine.OutputState);
+
+        // Request Stop & Level: must stay in StoppingToFlat while smoothly gliding to 0, then enter Standby
+        engine.BeginStopToFlat();
+        Assert.Equal(TelemetryOutputState.StoppingToFlat, engine.OutputState);
+
+        var firstStopFrame = engine.ProcessFrame(tilted, 0.01f);
+        Assert.True(firstStopFrame.PitchDegrees > 5f, "Stop should smoothly glide rather than snap instantaneously.");
+
+        TelemetryFrame last = firstStopFrame;
+        for (int i = 0; i < 220; i++)
+            last = engine.ProcessFrame(tilted, 0.01f);
+
+        Assert.Equal(TelemetryOutputState.Standby, engine.OutputState);
+        Assert.Equal(0f, last.PitchDegrees, 2);
+        Assert.Equal(0f, last.RollDegrees, 2);
+        Assert.Equal(0f, last.LocalSurgeMs2, 2);
+        Assert.False(cfg.SimHub.OutputEnabled);
+    }
+
+    [Fact]
+    public void SimulatorTelemetrySource_SwitchingManeuver_CrossfadesSmoothlyWithoutJolt()
+    {
+        using var sim = new SimulatorTelemetrySource();
+        sim.Start();
+
+        // Advance DogfightOrbit past flat hold & ramp-in so platform is actively banked/pitched
+        TelemetryFrame beforeSwitch = new();
+        for (int i = 0; i < 320; i++)
+            beforeSwitch = sim.Sample(0.01f);
+
+        Assert.True(MathF.Abs(beforeSwitch.RollDegrees) > 5f || MathF.Abs(beforeSwitch.PitchDegrees) > 5f);
+
+        // Switch maneuver mid-flight to BoostAndDrift
+        sim.ActiveManeuver = SimulatorManeuver.BoostAndDrift;
+        var afterSwitch = sim.Sample(0.01f);
+
+        Assert.True(MathF.Abs(afterSwitch.PitchDegrees - beforeSwitch.PitchDegrees) < 2.0f,
+            $"Pitch jolted on maneuver switch: {beforeSwitch.PitchDegrees:F2} -> {afterSwitch.PitchDegrees:F2}");
+        Assert.True(MathF.Abs(afterSwitch.RollDegrees - beforeSwitch.RollDegrees) < 3.0f,
+            $"Roll jolted on maneuver switch: {beforeSwitch.RollDegrees:F2} -> {afterSwitch.RollDegrees:F2}");
+        Assert.True(MathF.Abs(afterSwitch.SurgeG - beforeSwitch.SurgeG) < 0.15f,
+            $"Surge jolted on maneuver switch: {beforeSwitch.SurgeG:F2} -> {afterSwitch.SurgeG:F2}");
     }
 
     [Fact]

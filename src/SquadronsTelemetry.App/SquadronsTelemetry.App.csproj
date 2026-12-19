@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RollForward>Major</RollForward>
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <RootNamespace>SquadronsTelemetry.App</RootNamespace>
     <AssemblyName>SquadronsSimHubBridge</AssemblyName>
   </PropertyGroup>
@@ -15,8 +16,12 @@
     <ProjectReference Include="..\SquadronsTelemetry.Windows\SquadronsTelemetry.Windows.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Resource Include="Assets\AppIcon.ico" />
+  </ItemGroup>
+  <ItemGroup>
     <None Include="..\..\simhub\StarWarsSquadrons.simdef" Link="simhub\StarWarsSquadrons.simdef" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\simhub\Sync-SimHubDefinition.ps1" Link="simhub\Sync-SimHubDefinition.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\simhub\icon.jpg" Link="simhub\icon.jpg" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Run-With-Diagnostics.bat" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

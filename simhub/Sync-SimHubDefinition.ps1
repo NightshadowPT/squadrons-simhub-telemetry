@@ -30,6 +30,7 @@ $manifest.TelemetryBehaviour.GameFamily = $inputDef.TelemetryBehaviour.GameFamil
 $manifest.TelemetryBehaviour.DefaultMaxSpeed = [double]$inputDef.TelemetryBehaviour.DefaultMaxSpeed
 $manifest.TelemetryBehaviour.HasRumbleStripsContactSurface = [bool]$inputDef.TelemetryBehaviour.HasRumbleStripsContactSurface
 $manifest.ManagerVersion = if ($inputDef.ManagerVersion) { [int]$inputDef.ManagerVersion } else { 3 }
+if ($inputDef.IconPath) { $manifest.IconPath = $inputDef.IconPath }
 $manifest.TelemetryDefinition.LayoutMajorVersion = [int]$inputDef.TelemetryDefinition.LayoutMajorVersion
 $manifest.TelemetryDefinition.LayoutMinorVersion = [int]$inputDef.TelemetryDefinition.LayoutMinorVersion
 
@@ -74,6 +75,13 @@ if ($InstallToSimHub) {
 
     $installedDefPath = Join-Path $defInstallDir "StarWarsSquadrons.simdef"
     Copy-Item -LiteralPath $DefinitionPath -Destination $installedDefPath -Force
+
+    if ($manifest.IconPath) {
+        $srcIconPath = Join-Path (Split-Path -Parent $DefinitionPath) $manifest.IconPath
+        if (Test-Path -LiteralPath $srcIconPath) {
+            Copy-Item -LiteralPath $srcIconPath -Destination (Join-Path $defInstallDir $manifest.IconPath) -Force
+        }
+    }
 
     $shlinkPath = Join-Path $regInstallDir ("{0}.shlink" -f $manifest.UniqueId.ToString())
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
