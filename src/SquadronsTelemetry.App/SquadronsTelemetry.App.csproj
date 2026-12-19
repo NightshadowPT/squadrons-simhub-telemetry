@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SquadronsTelemetry.App</RootNamespace>
+    <AssemblyName>SquadronsSimHubBridge</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SquadronsTelemetry.Core\SquadronsTelemetry.Core.csproj" />
+    <ProjectReference Include="..\SquadronsTelemetry.Windows\SquadronsTelemetry.Windows.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\simhub\StarWarsSquadrons.simdef" Link="simhub\StarWarsSquadrons.simdef" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\simhub\Sync-SimHubDefinition.ps1" Link="simhub\Sync-SimHubDefinition.ps1" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

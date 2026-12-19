@@ -1,0 +1,395 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Numerics;
+using SquadronsTelemetry.Core;
+using SquadronsTelemetry.Core.Math;
+using SquadronsTelemetry.Core.Models;
+using SquadronsTelemetry.Core.Protocol;
+using SquadronsTelemetry.Core.Sources;
+using Xunit;
+
+namespace SquadronsTelemetry.Core.Tests;
+
+public sealed class TelemetryCoreTests
+{
+    [Fact]
+    public unsafe void SimHubPacket_Size_MustBeExactly568Bytes()
+    {
+        Assert.Equal(568, sizeof(SimHubTelemetryPacket));
+        Assert.Equal(SimHubTelemetryPacket.ExpectedByteLength, sizeof(SimHubTelemetryPacket));
+    }
+
+    [Fact]
+    public unsafe void SimHubPacket_RoundTrip_PreservesAllFieldsAndStrings()
+    {
+        var settings = new SimHubOutputSettings
+        {
+            GameSignature = 0xDEADBEEF,
+            TelemetrySignature = 0x12345678,
+            LayoutMajorVersion = 1,
+            LayoutMinorVersion = 0
+        };
+
+        var frame = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.HotasFlightModel,
+            IsSessionRunning = true,
+            IsSessionPaused = false,
+            IsDataValid = true,
+            YawDegrees = 135.5f,
+            PitchDegrees = -12.25f,
+            RollDegrees = 41.75f,
+            YawRateDegPerSec = 30f,
+            PitchRateDegPerSec = -15f,
+            RollRateDegPerSec = 88f,
+            LocalSurgeMs2 = 19.6f,
+            LocalSwayMs2 = -4.9f,
+            LocalHeaveMs2 = 9.8f,
+            LocalVelocityForwardMps = 62f,
+            SpeedKmh = 223.2f,
+            PositionNorth = 1200.5,
+            PositionEast = -340.25,
+            PositionUp = 510.0,
+            Throttle = 0.85f,
+            BoostLevel = 0.6f,
+            BoostActive = true,
+            DriftActive = true,
+            WeaponsFiring = true,
+            EngineRpm = 9400f,
+            EngineMaxRpm = 10000f,
+            Gear = "2",
+            VehicleName = "T-65B X-Wing",
+            VehicleId = "sws_xwing",
+            AbsPulse = true,
+            SuspVelFL = 0.75f,
+            SuspVelFR = 0.25f,
+            SuspVelRL = 0.65f,
+            SuspVelRR = 0.65f
+        };
+
+        var pkt = SimHubTelemetryPacket.FromFrame(frame, settings, 999UL, 777UL, 42UL, 12.345, 3u);
+        byte[] bytes = pkt.ToBytes();
+        Assert.Equal(568, bytes.Length);
+
+        var decoded = SimHubTelemetryPacket.FromBytes(bytes);
+
+        Assert.Equal(0xDEADBEEFu, decoded.GameSignature);
+        Assert.Equal(0x12345678u, decoded.TelemetrySignature);
+        Assert.Equal(999UL, decoded.EmitterInstanceId);
+        Assert.Equal(777UL, decoded.SessionId);
+        Assert.Equal(42UL, decoded.PacketsCounter);
+        Assert.Equal(3u, decoded.PhysicsDiscontinuityCounter);
+        Assert.Equal(1, decoded.IsSessionRunning);
+        Assert.Equal(135.5f, decoded.YawDegrees, 3);
+        Assert.Equal(-12.25f, decoded.PitchDegrees, 3);
+        Assert.Equal(41.75f, decoded.RollDegrees, 3);
+        Assert.Equal(19.6f, decoded.LocalSurgeMs2, 3);
+        Assert.Equal(9400f, decoded.EngineRpm, 2);
+        Assert.Equal(1, decoded.AbsActive);
+        Assert.Equal(1, decoded.BoostActive);
+        Assert.Equal(1, decoded.DriftActive);
+        Assert.Equal(1, decoded.WeaponsFiring);
+        Assert.Equal(0.6f, decoded.BoostLevel, 3);
+        Assert.Equal((byte)TelemetrySourceMode.HotasFlightModel, decoded.DataSourceMode);
+
+        Assert.Equal("T-65B X-Wing", SimHubTelemetryPacket.ReadUtf8Z(decoded.VehicleName, 256));
+        Assert.Equal("sws_xwing", SimHubTelemetryPacket.ReadUtf8Z(decoded.VehicleId, 128));
+        Assert.Equal("2", SimHubTelemetryPacket.ReadUtf8Z(decoded.Gear, 8));
+    }
+
+    [Fact]
+    public void SimHubDefReader_ParsesShippedSimDef()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "StarWarsSquadrons.simdef");
+        Assert.True(File.Exists(path), $"Missing test asset: {path}");
+
+        var info = SimHubDefReader.TryRead(path);
+        Assert.NotNull(info);
+        Assert.Equal("STAR WARS: Squadrons (Telemetry Bridge)", info!.Name);
+        Assert.Equal(20780, info.DefaultUdpPort);
+        Assert.Equal(34, info.FieldCount);
+    }
+
+    [Fact]
+    public void TransformKinematics_ComputesForwardVelocityAndRejectsTeleportSpikes()
+    {
+        var kin = new TransformKinematics();
+        var profile = new PointerChainProfile { SwapFrostbiteXZAxes = false };
+
+        var m0 = Matrix4x4.CreateTranslation(0f, 100f, 0f);
+        var f0 = kin.Compute(m0, 0.01f, profile, 40f);
+        Assert.True(f0.DiscontinuityTriggered);
+
+        // Move +0.5m along +Z in 0.01s -> 50 m/s = 180 km/h
+        var m1 = Matrix4x4.CreateTranslation(0f, 100f, 0.5f);
+        var f1 = kin.Compute(m1, 0.01f, profile, 40f);
+        Assert.False(f1.DiscontinuityTriggered);
+        Assert.InRange(f1.LocalVelocityForwardMps, 49.5f, 50.5f);
+        Assert.InRange(f1.SpeedKmh, 178f, 182f);
+
+        // Teleport 500 meters in one frame -> spike guard triggers & zeros acceleration
+        var mSpike = Matrix4x4.CreateTranslation(0f, 100f, 500.5f);
+        var fSpike = kin.Compute(mSpike, 0.01f, profile, 40f);
+        Assert.True(fSpike.DiscontinuityTriggered);
+        Assert.Equal(0f, fSpike.LocalSurgeMs2);
+        Assert.Equal(0f, fSpike.LocalSwayMs2);
+        Assert.Equal(0f, fSpike.LocalHeaveMs2);
+    }
+
+    [Fact]
+    public void OrthonormalMatrixValidator_AcceptsRotationAndRejectsGarbage()
+    {
+        var valid = Matrix4x4.CreateFromYawPitchRoll(0.4f, -0.2f, 0.7f) * Matrix4x4.CreateTranslation(10f, 20f, 30f);
+        Assert.True(AngleMath.IsValidTransformMatrix(valid));
+
+        var garbage = new Matrix4x4(
+            5f, 0f, 0f, 0f,
+            0f, 0.1f, 0f, 0f,
+            0f, 0f, 9f, 0f,
+            10f, 20f, 30f, 1f);
+        Assert.False(AngleMath.IsValidTransformMatrix(garbage));
+    }
+
+    [Fact]
+    public void FlightModelSource_RespondsToThrottleBoostAndPitch()
+    {
+        var fakeInput = new StaticInputProvider(new FlightControlInput
+        {
+            Pitch = -0.8f,
+            Roll = 0.5f,
+            Yaw = 0.2f,
+            Throttle = 1.0f,
+            BoostHeld = true,
+            PrimaryFireHeld = true,
+            ActiveDeviceName = "Test HOTAS",
+            HasActiveDevice = true
+        });
+
+        var bindings = new HotasBindingSettings { ShipPresetName = "RZ-1 A-Wing" };
+        using var src = new FlightModelTelemetrySource(fakeInput, () => bindings);
+        src.Start();
+
+        TelemetryFrame last = new();
+        for (int i = 0; i < 60; i++)
+            last = src.Sample(1f / 60f);
+
+        Assert.True(last.IsSessionRunning);
+        Assert.True(last.BoostActive);
+        Assert.True(last.WeaponsFiring);
+        Assert.True(last.SpeedKmh > 120f);
+        Assert.Equal("RZ-1 A-Wing", last.VehicleName);
+        Assert.Equal("sws_awing", last.VehicleId);
+        Assert.True(last.BoostLevel < 1.0f); // Boost capacitor drains while boosting
+    }
+
+    [Fact]
+    public void TelemetryEngine_ClampsExcessiveGForcesAndTriggersHaptics()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.MaxGForceClamp = 2.0f;
+        cfg.Tuning.MaxAccelSlewGPerSec = 20.0f;
+        cfg.Tuning.SoftStartSeconds = 0.2f;
+        cfg.Tuning.SmoothingHz = 50f;
+
+        using var engine = new TelemetryEngine(cfg);
+
+        var raw = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.TestSimulator,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            LocalSurgeMs2 = 80.0f, // ~8G -> must soft-clamp strictly below 2.0G
+            BoostActive = true,
+            WeaponsFiring = true,
+            EngineRpm = 9000f,
+            EngineMaxRpm = 10000f
+        };
+
+        TelemetryFrame processed = raw;
+        for (int i = 0; i < 80; i++)
+            processed = engine.ProcessFrame(raw, 0.01f);
+
+        Assert.InRange(processed.SurgeG, 1.85f, 2.01f);
+        Assert.True(processed.SafetyLimiterEngaged);
+        Assert.Equal("2", processed.Gear);
+        Assert.True(processed.SuspVelRL > 0f);
+    }
+
+    [Fact]
+    public void SafetyPipeline_SlewRateLimiter_PreventsViolentSingleFrameKicks()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SmoothingHz = 50f;
+        cfg.Tuning.SoftStartSeconds = 0.1f;
+        cfg.Tuning.MaxAngleSlewDegPerSec = 50f;  // Max 0.5 deg per 10ms frame
+        cfg.Tuning.MaxAccelSlewGPerSec = 4.0f;   // Max 0.04 G per 10ms frame
+
+        using var engine = new TelemetryEngine(cfg);
+
+        // Warm up soft-start at neutral 0
+        var neutral = new TelemetryFrame { IsSessionRunning = true, IsDataValid = true };
+        for (int i = 0; i < 30; i++)
+            engine.ProcessFrame(neutral, 0.01f);
+
+        // Inject a violent sudden step (+85 deg pitch, +10 G surge) in one 10ms frame
+        var violentStep = new TelemetryFrame
+        {
+            IsSessionRunning = true,
+            IsDataValid = true,
+            PitchDegrees = 85f,
+            LocalSurgeMs2 = 98.0665f
+        };
+
+        var afterOneFrame = engine.ProcessFrame(violentStep, 0.01f);
+
+        Assert.InRange(MathF.Abs(afterOneFrame.PitchDegrees), 0f, 0.55f);
+        Assert.InRange(MathF.Abs(afterOneFrame.SurgeG), 0f, 0.045f);
+        Assert.True(afterOneFrame.SafetyLimiterEngaged);
+    }
+
+    [Fact]
+    public void SafetyPipeline_SpaceRollFolding_Eliminates180DegreeWrapSnap()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.UseSpaceRollFolding = true;
+        cfg.Tuning.AngleWashoutHz = 0f;
+        cfg.Tuning.SmoothingHz = 40f;
+        cfg.Tuning.SoftStartSeconds = 0.1f;
+        cfg.Tuning.MaxAngleSlewDegPerSec = 200f;
+
+        using var engine = new TelemetryEngine(cfg);
+
+        // Settle at +178 deg roll
+        TelemetryFrame prev = new();
+        for (int i = 0; i < 40; i++)
+            prev = engine.ProcessFrame(new TelemetryFrame { IsSessionRunning = true, IsDataValid = true, RollDegrees = 178f }, 0.01f);
+
+        // Cross the +/-180 deg Euler boundary to -178 deg (would be a 356 deg snap without folding!)
+        var crossed = engine.ProcessFrame(new TelemetryFrame { IsSessionRunning = true, IsDataValid = true, RollDegrees = -178f }, 0.01f);
+
+        Assert.True(MathF.Abs(crossed.RollDegrees - prev.RollDegrees) < 2.5f,
+            $"Expected smooth roll wrap across +/-180°, but jumped from {prev.RollDegrees:F2}° to {crossed.RollDegrees:F2}°");
+    }
+
+    [Fact]
+    public void SafetyPipeline_SoftEmergencyStop_GentlyParksRigToNeutral()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.1f;
+        cfg.Tuning.AngleWashoutHz = 0f;
+        cfg.Tuning.SmoothingHz = 30f;
+
+        using var engine = new TelemetryEngine(cfg);
+
+        var flying = new TelemetryFrame
+        {
+            IsSessionRunning = true,
+            IsDataValid = true,
+            PitchDegrees = 20f,
+            LocalSurgeMs2 = 14f
+        };
+
+        TelemetryFrame beforePark = flying;
+        for (int i = 0; i < 50; i++)
+            beforePark = engine.ProcessFrame(flying, 0.01f);
+        Assert.True(beforePark.PitchDegrees > 10f);
+
+        // Engage Soft E-STOP: must ramp smoothly, NOT slam straight to 0 on frame 1
+        engine.TriggerEmergencyPark();
+        var frame1 = engine.ProcessFrame(flying, 0.01f);
+        Assert.True(frame1.IsEmergencyParked);
+        Assert.True(frame1.PitchDegrees > 5f, "Soft E-STOP should ramp smoothly rather than snapping instantly to 0.");
+
+        // After ~1.2 seconds of ramp-out, all motion & haptics must be safely parked at 0
+        TelemetryFrame parked = frame1;
+        for (int i = 0; i < 150; i++)
+            parked = engine.ProcessFrame(flying, 0.01f);
+
+        Assert.InRange(MathF.Abs(parked.PitchDegrees), 0f, 0.05f);
+        Assert.InRange(MathF.Abs(parked.SurgeG), 0f, 0.02f);
+        Assert.Equal(0f, parked.EngineRpm);
+    }
+
+    [Fact]
+    public void SafetyPipeline_Watchdog_NeutralizesNaNAndInfinityMemoryGlitches()
+    {
+        var cfg = new AppConfig();
+        using var engine = new TelemetryEngine(cfg);
+
+        var corrupted = new TelemetryFrame
+        {
+            IsSessionRunning = true,
+            IsDataValid = true,
+            PitchDegrees = float.NaN,
+            RollDegrees = float.PositiveInfinity,
+            LocalSurgeMs2 = float.NegativeInfinity
+        };
+
+        var result = engine.ProcessFrame(corrupted, 0.01f);
+        Assert.True(result.SafetyLimiterEngaged);
+        Assert.True(float.IsFinite(result.PitchDegrees));
+        Assert.True(float.IsFinite(result.RollDegrees));
+        Assert.True(float.IsFinite(result.LocalSurgeMs2));
+    }
+
+    [Fact]
+    public void DefaultAppConfig_StartsInConservativeSafeStandby()
+    {
+        var cfg = new AppConfig();
+        Assert.False(cfg.SimHub.OutputEnabled);
+        Assert.True(cfg.Tuning.MasterGain <= 0.5f);
+        Assert.True(cfg.Tuning.MaxGForceClamp <= 2.0f);
+        Assert.True(cfg.Tuning.UseSpaceRollFolding);
+        Assert.True(cfg.Tuning.MaxAngleSlewDegPerSec <= 90f);
+        Assert.True(cfg.Tuning.MaxAccelSlewGPerSec <= 6f);
+    }
+
+    [Fact]
+    public void SimHubUdpSender_TransmitsExact568ByteDatagramOverLoopback()
+    {
+        using var receiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        receiver.Client.ReceiveTimeout = 2000;
+        int port = ((IPEndPoint)receiver.Client.LocalEndPoint!).Port;
+
+        var settings = new SimHubOutputSettings
+        {
+            Host = "127.0.0.1",
+            Port = port,
+            OutputEnabled = true,
+            GameSignature = 0xCAFEBABE,
+            TelemetrySignature = 0x0BADF00D
+        };
+
+        using var sender = new SimHubUdpSender();
+        var frame = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.TestSimulator,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            SpeedKmh = 215f,
+            PitchDegrees = 14.5f
+        };
+
+        Assert.True(sender.Send(frame, settings));
+
+        IPEndPoint remote = new(IPAddress.Any, 0);
+        byte[] received = receiver.Receive(ref remote);
+
+        Assert.Equal(568, received.Length);
+        var pkt = SimHubTelemetryPacket.FromBytes(received);
+        Assert.Equal(0xCAFEBABEu, pkt.GameSignature);
+        Assert.Equal(0x0BADF00Du, pkt.TelemetrySignature);
+        Assert.Equal(215f, pkt.SpeedKmh, 2);
+        Assert.Equal(14.5f, pkt.PitchDegrees, 2);
+    }
+
+    private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
+    {
+        public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;
+        public IReadOnlyList<string> EnumerateDevices() => [input.ActiveDeviceName];
+    }
+}

@@ -1,0 +1,183 @@
+{
+  "TelemetryBehaviour": {
+    "GameFamily": 1,
+    "DefaultMaxSpeed": 300.0,
+    "HasRumbleStripsContactSurface": false,
+    "AllowGimbleLockSanitizer": false
+  },
+  "TelemetryDefinition": {
+    "LayoutMajorVersion": 1,
+    "LayoutMinorVersion": 0,
+    "ProtocolVersion": 1,
+    "Fields": [
+      {
+        "FieldType": "YawDegrees",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "PitchDegrees",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "RollDegrees",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "YawRateDegreesPerSecond",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "PitchRateDegreesPerSecond",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "RollRateDegreesPerSecond",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "LocalSurgeMs2",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "LocalSwayMs2",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "LocalHeaveMs2",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "LocalVelocityForwardMps",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "LocalVelocityLateralMps",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "LocalVelocityUpMps",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "VehiclePositionNorth",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "VehiclePositionEast",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "VehiclePositionUp",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "SpeedKmh",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "GroundSpeedKmh",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "VehicleName",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "VehicleId",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "EngineRpm",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "EngineMaxRpm",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "Throttle",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "Gear",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "MaxGears",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "AbsActive",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "SuspensionVelocityFrontLeftMps",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "SuspensionVelocityFrontRightMps",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "SuspensionVelocityRearLeftMps",
+        "TypeName": "StandardField"
+      },
+      {
+        "FieldType": "SuspensionVelocityRearRightMps",
+        "TypeName": "StandardField"
+      },
+      {
+        "Name": "BoostActive",
+        "DisplayName": "Boost Active",
+        "Comment": "Starfighter boost engaged (0 or 1)",
+        "BinaryType": 2,
+        "TypeName": "CustomTelemetryField"
+      },
+      {
+        "Name": "DriftActive",
+        "DisplayName": "Drift Active",
+        "Comment": "Starfighter drift engaged (0 or 1)",
+        "BinaryType": 2,
+        "TypeName": "CustomTelemetryField"
+      },
+      {
+        "Name": "WeaponsFiring",
+        "DisplayName": "Weapons Firing",
+        "Comment": "Primary or auxiliary weapons firing (0 or 1)",
+        "BinaryType": 2,
+        "TypeName": "CustomTelemetryField"
+      },
+      {
+        "Name": "BoostLevel",
+        "DisplayName": "Boost Level",
+        "Comment": "Boost capacitor / thrust level (0 to 1)",
+        "BinaryType": 8,
+        "TypeName": "CustomTelemetryField"
+      },
+      {
+        "Name": "DataSourceMode",
+        "DisplayName": "Data Source Mode",
+        "Comment": "0=Idle, 1=MemoryReader, 2=HotasFlightModel, 3=TestSimulator",
+        "BinaryType": 2,
+        "TypeName": "CustomTelemetryField"
+      }
+    ]
+  },
+  "ManagerVersion": 3,
+  "GameSignature": 0,
+  "TelemetrySignature": 0,
+  "Name": "STAR WARS: Squadrons (Telemetry Bridge)",
+  "UniqueId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01b52",
+  "DefaultUDPPort": 20780,
+  "DetectionProcesses": [
+    {
+      "ProcessName": "starwarssquadrons",
+      "FileChecks": []
+    }
+  ],
+  "SimStartCommand": null,
+  "SimStartArguments": null,
+  "UseExtractorProcess": false,
+  "ExtractorProcessCommand": null,
+  "IconPath": null
+}
