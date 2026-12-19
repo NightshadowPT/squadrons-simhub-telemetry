@@ -6,6 +6,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <RollForward>Major</RollForward>
     <RootNamespace>SquadronsTelemetry.App</RootNamespace>
     <AssemblyName>SquadronsSimHubBridge</AssemblyName>
   </PropertyGroup>
@@ -16,5 +17,6 @@
   <ItemGroup>
     <None Include="..\..\simhub\StarWarsSquadrons.simdef" Link="simhub\StarWarsSquadrons.simdef" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\simhub\Sync-SimHubDefinition.ps1" Link="simhub\Sync-SimHubDefinition.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Run-With-Diagnostics.bat" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

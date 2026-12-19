@@ -124,15 +124,15 @@
                                 <UniformGrid Columns="3" Margin="0,8,0,0">
                                     <StackPanel HorizontalAlignment="Center">
                                         <TextBlock Text="PITCH" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
-                                        <TextBlock Text="{Binding PitchDeg, StringFormat={}{0:+0.0;-0.0;0.0}°}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" HorizontalAlignment="Center"/>
                                     </StackPanel>
                                     <StackPanel HorizontalAlignment="Center">
                                         <TextBlock Text="ROLL" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
-                                        <TextBlock Text="{Binding RollDeg, StringFormat={}{0:+0.0;-0.0;0.0}°}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentAmberBrush}" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentAmberBrush}" HorizontalAlignment="Center"/>
                                     </StackPanel>
                                     <StackPanel HorizontalAlignment="Center">
                                         <TextBlock Text="YAW" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
-                                        <TextBlock Text="{Binding YawDeg, StringFormat={}{0:000.0}°}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentGreenBrush}" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="{Binding YawDeg, StringFormat='{}{0:000.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentGreenBrush}" HorizontalAlignment="Center"/>
                                     </StackPanel>
                                 </UniformGrid>
                             </StackPanel>
@@ -145,12 +145,12 @@
                                 <UniformGrid Columns="2" Margin="0,0,0,8">
                                     <StackPanel>
                                         <TextBlock Text="SPEED (KM/H)" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding SpeedKmh, StringFormat={}{0:F1}}" FontFamily="{StaticResource MonoFont}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                                        <TextBlock Text="{Binding SpeedKmh, StringFormat='{}{0:F1}'}" FontFamily="{StaticResource MonoFont}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
                                     </StackPanel>
                                     <StackPanel>
                                         <TextBlock Text="ENGINE RPM / GEAR" Style="{StaticResource MutedLabel}"/>
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding EngineRpm, StringFormat={}{0:F0}}" FontFamily="{StaticResource MonoFont}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
+                                            <TextBlock Text="{Binding EngineRpm, StringFormat='{}{0:F0}'}" FontFamily="{StaticResource MonoFont}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
                                             <TextBlock Text="{Binding GearText, StringFormat=' [G{0}]'}" FontFamily="{StaticResource MonoFont}" FontSize="14" VerticalAlignment="Bottom" Margin="4,0,0,3" Foreground="{StaticResource TextMutedBrush}"/>
                                         </StackPanel>
                                     </StackPanel>
@@ -158,13 +158,13 @@
 
                                 <DockPanel Margin="0,2">
                                     <TextBlock Text="THROTTLE" Style="{StaticResource MutedLabel}" Width="75"/>
-                                    <TextBlock Text="{Binding ThrottlePct, StringFormat={}{0:F0}%}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
+                                    <TextBlock Text="{Binding ThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
                                     <ProgressBar Value="{Binding ThrottlePct}" Maximum="100" VerticalAlignment="Center" Margin="6,0"/>
                                 </DockPanel>
 
                                 <DockPanel Margin="0,4">
                                     <TextBlock Text="BOOST CAP" Style="{StaticResource MutedLabel}" Width="75"/>
-                                    <TextBlock Text="{Binding BoostPct, StringFormat={}{0:F0}%}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
+                                    <TextBlock Text="{Binding BoostPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
                                     <ProgressBar Value="{Binding BoostPct}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                 </DockPanel>
 
@@ -264,17 +264,17 @@
                                     <TextBlock Text="ROTATIONAL DOF (ATTITUDE &amp; RATES)" Style="{StaticResource SectionHeader}"/>
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="PITCH" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding PitchDeg, StringFormat={}{0:+00.0;-00.0; 00.0}°}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                        <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+00.0;-00.0; 00.0}°'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                         <ProgressBar Value="{Binding PitchBar}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="ROLL" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding RollDeg, StringFormat={}{0:+00.0;-00.0; 00.0}°}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                        <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+00.0;-00.0; 00.0}°'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                         <ProgressBar Value="{Binding RollBar}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="YAW RATE" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding YawRate, StringFormat={}{0:+000;-000; 000}°/s}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                        <TextBlock Text="{Binding YawRate, StringFormat='{}{0:+000;-000; 000}°/s'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                         <ProgressBar Value="{Binding YawRateBar}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                 </StackPanel>
@@ -284,17 +284,17 @@
                                     <TextBlock Text="LINEAR G-FORCES (LOCAL ACCELERATION)" Style="{StaticResource SectionHeader}"/>
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="SURGE" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding SurgeG, StringFormat={}{0:+0.00;-0.00; 0.00} G}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                        <TextBlock Text="{Binding SurgeG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                         <ProgressBar Value="{Binding SurgeBar}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="SWAY" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding SwayG, StringFormat={}{0:+0.00;-0.00; 0.00} G}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                        <TextBlock Text="{Binding SwayG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                         <ProgressBar Value="{Binding SwayBar}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="HEAVE" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding HeaveG, StringFormat={}{0:+0.00;-0.00; 0.00} G}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                        <TextBlock Text="{Binding HeaveG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                         <ProgressBar Value="{Binding HeaveBar}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                 </StackPanel>
