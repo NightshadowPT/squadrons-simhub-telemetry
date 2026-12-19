@@ -159,13 +159,13 @@
                                 <DockPanel Margin="0,2">
                                     <TextBlock Text="THROTTLE" Style="{StaticResource MutedLabel}" Width="75"/>
                                     <TextBlock Text="{Binding ThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
-                                    <ProgressBar Value="{Binding ThrottlePct}" Maximum="100" VerticalAlignment="Center" Margin="6,0"/>
+                                    <ProgressBar Value="{Binding ThrottlePct, Mode=OneWay}" Maximum="100" VerticalAlignment="Center" Margin="6,0"/>
                                 </DockPanel>
 
                                 <DockPanel Margin="0,4">
                                     <TextBlock Text="BOOST CAP" Style="{StaticResource MutedLabel}" Width="75"/>
                                     <TextBlock Text="{Binding BoostPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
-                                    <ProgressBar Value="{Binding BoostPct}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                    <ProgressBar Value="{Binding BoostPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                 </DockPanel>
 
                                 <UniformGrid Columns="3" Margin="0,8,0,0">
@@ -222,19 +222,19 @@
                                 <UniformGrid Columns="2">
                                     <StackPanel Margin="0,0,6,6">
                                         <TextBlock Text="FL CANNON (SUSP FL)" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <ProgressBar Value="{Binding ShakerFLPct}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,3,0,0"/>
+                                        <ProgressBar Value="{Binding ShakerFLPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,3,0,0"/>
                                     </StackPanel>
                                     <StackPanel Margin="6,0,0,6">
                                         <TextBlock Text="FR CANNON (SUSP FR)" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <ProgressBar Value="{Binding ShakerFRPct}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,3,0,0"/>
+                                        <ProgressBar Value="{Binding ShakerFRPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,3,0,0"/>
                                     </StackPanel>
                                     <StackPanel Margin="0,0,6,0">
                                         <TextBlock Text="RL THRUSTER (SUSP RL)" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <ProgressBar Value="{Binding ShakerRLPct}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,3,0,0"/>
+                                        <ProgressBar Value="{Binding ShakerRLPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,3,0,0"/>
                                     </StackPanel>
                                     <StackPanel Margin="6,0,0,0">
                                         <TextBlock Text="RR THRUSTER (SUSP RR)" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <ProgressBar Value="{Binding ShakerRRPct}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,3,0,0"/>
+                                        <ProgressBar Value="{Binding ShakerRRPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </UniformGrid>
                             </StackPanel>
@@ -265,17 +265,17 @@
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="PITCH" Width="62" Style="{StaticResource MutedLabel}"/>
                                         <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+00.0;-00.0; 00.0}°'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding PitchBar}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        <ProgressBar Value="{Binding PitchBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="ROLL" Width="62" Style="{StaticResource MutedLabel}"/>
                                         <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+00.0;-00.0; 00.0}°'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding RollBar}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        <ProgressBar Value="{Binding RollBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="YAW RATE" Width="62" Style="{StaticResource MutedLabel}"/>
                                         <TextBlock Text="{Binding YawRate, StringFormat='{}{0:+000;-000; 000}°/s'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding YawRateBar}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        <ProgressBar Value="{Binding YawRateBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                 </StackPanel>
 
@@ -285,17 +285,17 @@
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="SURGE" Width="62" Style="{StaticResource MutedLabel}"/>
                                         <TextBlock Text="{Binding SurgeG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding SurgeBar}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        <ProgressBar Value="{Binding SurgeBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="SWAY" Width="62" Style="{StaticResource MutedLabel}"/>
                                         <TextBlock Text="{Binding SwayG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding SwayBar}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        <ProgressBar Value="{Binding SwayBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,3">
                                         <TextBlock Text="HEAVE" Width="62" Style="{StaticResource MutedLabel}"/>
                                         <TextBlock Text="{Binding HeaveG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding HeaveBar}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        <ProgressBar Value="{Binding HeaveBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
                                 </StackPanel>
                             </Grid>
@@ -552,7 +552,7 @@
                                     <Button Content="2. Filter Moving" Command="{Binding FilterMemoryCommand}" Margin="0,0,8,0"/>
                                     <Button Content="3. Lock Selected Address" Command="{Binding LockCandidateCommand}"/>
                                 </StackPanel>
-                                <ProgressBar Value="{Binding ScanProgress}" Maximum="100" Margin="0,0,0,6"/>
+                                <ProgressBar Value="{Binding ScanProgress, Mode=OneWay}" Maximum="100" Margin="0,0,0,6"/>
                                 <TextBlock Text="{Binding ScannerStatus}" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" TextWrapping="Wrap"/>
                             </StackPanel>
 
@@ -676,16 +676,16 @@
                                 <TextBlock Text="{Binding RawInputDeviceName, StringFormat='Active: {0}'}" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" Margin="0,0,0,8"/>
 
                                 <TextBlock Text="Pitch Input" Style="{StaticResource MutedLabel}"/>
-                                <ProgressBar Value="{Binding RawInputPitchBar}" Maximum="100" Margin="0,2,0,8"/>
+                                <ProgressBar Value="{Binding RawInputPitchBar, Mode=OneWay}" Maximum="100" Margin="0,2,0,8"/>
 
                                 <TextBlock Text="Roll Input" Style="{StaticResource MutedLabel}"/>
-                                <ProgressBar Value="{Binding RawInputRollBar}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" Margin="0,2,0,8"/>
+                                <ProgressBar Value="{Binding RawInputRollBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" Margin="0,2,0,8"/>
 
                                 <TextBlock Text="Yaw Input" Style="{StaticResource MutedLabel}"/>
-                                <ProgressBar Value="{Binding RawInputYawBar}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Margin="0,2,0,8"/>
+                                <ProgressBar Value="{Binding RawInputYawBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Margin="0,2,0,8"/>
 
                                 <TextBlock Text="Throttle Input" Style="{StaticResource MutedLabel}"/>
-                                <ProgressBar Value="{Binding RawInputThrottlePct}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,2,0,0"/>
+                                <ProgressBar Value="{Binding RawInputThrottlePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,2,0,0"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
