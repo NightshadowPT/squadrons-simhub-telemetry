@@ -7,9 +7,12 @@ namespace SquadronsTelemetry.Core.Sources;
 /// <summary>
 /// Online-safe multi-genre vehicle physics synthesizer driven directly by hardware inputs
 /// (HOTAS, joystick, steering wheel &amp; pedals, Xbox/XInput gamepad, or keyboard):
-///   - SpaceFlight (STAR WARS: Squadrons, Rebel Galaxy Outlaw, Wing Commander): 6DOF inertial space flight + boost &amp; drift
-///   - CombatJet (Ace Combat 7 &amp; 8): supersonic high-G jet dynamics + afterburner + high-G stall buffet
-///   - ArcadeRacing (OutRun, MAME, Cannonball): steering cornering roll/sway, braking dive, launch squat, tire skidding, &amp; gear shifts
+///   - SpaceFlight / CombatJet Direct Stick Cueing (Recommended Default):
+///       Instant low-latency proportional pitch &amp; roll (hold stick right = stay cleanly banked right,
+///       release = smoothly level; zero 90° gimbal flip, zero 180° roll reversal!), crisp throttle push/pull
+///       Surge acceleration cues, and turn G-forces.
+///   - Optional 360° Inertial Space Model (when UseDirectStickCueing = false)
+///   - ArcadeRacing (OutRun, MAME, Cannonball): steering cornering roll/sway, braking dive, launch squat, tire skidding &amp; gear shifts
 /// </summary>
 public sealed class FlightModelTelemetrySource : ITelemetrySource
 {
@@ -17,7 +20,16 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
     private readonly Func<HotasBindingSettings> _getBindings;
     private readonly Func<GameProfile> _getGameProfile;
 
-    // Flight state
+    // Direct Stick Cueing state (low-latency, zero gimbal flip)
+    private float _directPitchDeg;
+    private float _directRollDeg;
+    private float _directHeadingDeg;
+    private float _directSpeedMps;
+    private float _smoothedThrottle;
+    private float _prevDirectPitchDeg;
+    private float _prevDirectRollDeg;
+
+    // 360° Inertial Flight state (optional legacy mode)
     private Quaternion _orientation = Quaternion.Identity;
     private Vector3 _worldVelocity = Vector3.Zero;
     private Vector3 _prevLocalVelocity = Vector3.Zero;
@@ -54,6 +66,14 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
 
     public void ResetFlightState()
     {
+        _directPitchDeg = 0f;
+        _directRollDeg = 0f;
+        _directHeadingDeg = 0f;
+        _directSpeedMps = 0f;
+        _smoothedThrottle = 0f;
+        _prevDirectPitchDeg = 0f;
+        _prevDirectRollDeg = 0f;
+
         _orientation = Quaternion.Identity;
         _worldVelocity = Vector3.Zero;
         _prevLocalVelocity = Vector3.Zero;
@@ -78,12 +98,145 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         FlightControlInput input = _inputProvider.ReadInput(bindings);
         LastInput = input;
 
-        return profile.Genre == GameGenre.ArcadeRacing
-            ? SampleArcadeRacing(dt, input, spec)
-            : SampleFlightOrJet(dt, input, spec);
+        if (profile.Genre == GameGenre.ArcadeRacing)
+            return SampleArcadeRacing(dt, input, spec);
+
+        return bindings.UseDirectStickCueing
+            ? SampleDirectStickFlight(dt, input, spec, profile, bindings)
+            : SampleInertial360Flight(dt, input, spec);
     }
 
-    private TelemetryFrame SampleFlightOrJet(float dt, FlightControlInput input, VehiclePreset spec)
+    /// <summary>
+    /// Low-latency Direct Stick Cueing for motion rigs:
+    /// - Holding stick right holds clean right bank (never rolls past 90° and flips left!)
+    /// - Pulling stick back holds clean nose-up pitch + turn Heave G (zero 90° Euler gimbal flip!)
+    /// - Releasing stick smoothly levels back to 0°
+    /// - Pushing/pulling throttle gives immediate, crisp Surge acceleration &amp; deceleration cues!
+    /// </summary>
+    private TelemetryFrame SampleDirectStickFlight(
+        float dt,
+        FlightControlInput input,
+        VehiclePreset spec,
+        GameProfile profile,
+        HotasBindingSettings bindings)
+    {
+        bool isJet = spec.Genre == GameGenre.CombatJet;
+        bool boostActive = input.BoostHeld && _boostCharge > 0.04f;
+        bool driftActive = !isJet && input.DriftHeld && (_directSpeedMps > 12f || input.Throttle > 0.15f);
+
+        if (boostActive)
+            _boostCharge = System.Math.Max(0f, _boostCharge - dt * (isJet ? 0.15f : 0.28f));
+        else
+            _boostCharge = System.Math.Min(1f, _boostCharge + dt * 0.18f);
+
+        // Ultra-responsive stick-to-attitude response (~18-45 ms depending on StickResponsiveness slider)
+        float resp = System.Math.Clamp(bindings.StickResponsiveness, 0.2f, 1.0f);
+        float stickK = 12f + resp * 38f;
+        float stickBlend = 1f - MathF.Exp(-stickK * dt);
+
+        float maxPitch = System.Math.Max(15f, profile.DefaultMaxPitchDeg);
+        float maxRoll = System.Math.Max(15f, profile.DefaultMaxRollDeg);
+        float turnMult = driftActive ? 1.25f : 1.0f;
+
+        float targetPitchDeg = System.Math.Clamp(input.Pitch * maxPitch * 1.15f * turnMult, -45f, 45f);
+        float targetRollDeg = System.Math.Clamp(input.Roll * maxRoll * 1.15f, -45f, 45f);
+
+        _prevDirectPitchDeg = _directPitchDeg;
+        _prevDirectRollDeg = _directRollDeg;
+        _directPitchDeg += (targetPitchDeg - _directPitchDeg) * stickBlend;
+        _directRollDeg += (targetRollDeg - _directRollDeg) * stickBlend;
+
+        float pitchRate = (_directPitchDeg - _prevDirectPitchDeg) / dt;
+        float rollRate = (_directRollDeg - _prevDirectRollDeg) / dt;
+
+        // Pure Yaw rate from rudder/twist (no roll/pitch contamination!)
+        float targetYawRate = input.Yaw * spec.MaxYawRateDegSec * turnMult;
+        _yawRateDeg += (targetYawRate - _yawRateDeg) * stickBlend;
+        _directHeadingDeg = AngleMath.Wrap360(_directHeadingDeg + (_yawRateDeg + _directRollDeg * 0.55f) * dt);
+
+        // Speed & crisp throttle push/pull Surge acceleration cues!
+        float effThrottle = System.Math.Clamp(input.Throttle - input.Brake * 0.65f, 0f, 1f);
+        float targetSpeedMps = boostActive
+            ? spec.MaxBoostSpeedMps
+            : effThrottle * spec.MaxNormalSpeedMps;
+
+        float speedBlend = 1f - MathF.Exp(-(boostActive ? 4.5f : 2.8f) * dt);
+        float prevSpeed = _directSpeedMps;
+        _directSpeedMps += (targetSpeedMps - _directSpeedMps) * speedBlend;
+        float speedAccelMs2 = (_directSpeedMps - prevSpeed) / dt;
+
+        // Immediate Surge pulse on throttle movement (push forward = press into seat, chop throttle = lean forward)
+        float throtChase = 1f - MathF.Exp(-2.6f * dt);
+        float throttleDelta = effThrottle - _smoothedThrottle;
+        _smoothedThrottle += throttleDelta * throtChase;
+
+        float surgeMs2 = (throttleDelta * spec.ForwardAccelMs2 * 1.35f) + (speedAccelMs2 * 0.35f);
+        if (boostActive)
+            surgeMs2 += spec.BoostAccelMs2 * 0.42f;
+        if (input.Brake > 0.05f)
+            surgeMs2 -= input.Brake * spec.ForwardAccelMs2 * 0.65f;
+
+        // Crisp proportional Turn G-forces (Heave from Pitch pull, Sway from Yaw/Bank)
+        float speedFactor = System.Math.Clamp(0.35f + (_directSpeedMps / System.Math.Max(20f, spec.MaxNormalSpeedMps)) * 0.65f, 0.35f, 1.3f);
+        float heaveMs2 = -input.Pitch * 11.5f * speedFactor * turnMult;
+        float swayMs2 = (-input.Yaw * 9.5f + input.Roll * 4.5f) * speedFactor * (driftActive ? 1.45f : 1.0f);
+
+        // High-G aerodynamic stall buffet for combat jets when pulling hard pitch
+        float buffet = isJet && MathF.Abs(input.Pitch) > 0.68f
+            ? System.Math.Clamp((MathF.Abs(input.Pitch) - 0.68f) * 3.0f, 0f, 1f)
+            : 0f;
+
+        float yawRad = _directHeadingDeg * AngleMath.DegToRad;
+        _worldPosition.Z += MathF.Cos(yawRad) * _directSpeedMps * dt;
+        _worldPosition.X += MathF.Sin(yawRad) * _directSpeedMps * dt;
+
+        float speedKmh = _directSpeedMps * 3.6f;
+        float rpm = 1400f + effThrottle * (spec.MaxRpm - 3600f) + (boostActive ? 2200f : 0f) + (driftActive ? 700f : 0f);
+        rpm = System.Math.Clamp(rpm, 1000f, spec.MaxRpm);
+
+        return new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = spec.Genre,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsSessionPaused = false,
+            IsDataValid = true,
+            StatusMessage = input.HasActiveDevice
+                ? $"Direct HOTAS ({input.ActiveDeviceName})"
+                : "Direct Physics (Keyboard / Standby)",
+            YawDegrees = _directHeadingDeg,
+            PitchDegrees = _directPitchDeg,
+            RollDegrees = _directRollDeg,
+            YawRateDegPerSec = _yawRateDeg,
+            PitchRateDegPerSec = pitchRate,
+            RollRateDegPerSec = rollRate,
+            LocalSurgeMs2 = surgeMs2,
+            LocalSwayMs2 = swayMs2,
+            LocalHeaveMs2 = heaveMs2,
+            LocalVelocityForwardMps = _directSpeedMps,
+            LocalVelocityLateralMps = driftActive ? input.Roll * _directSpeedMps * 0.25f : 0f,
+            LocalVelocityUpMps = 0f,
+            PositionNorth = _worldPosition.Z,
+            PositionEast = _worldPosition.X,
+            PositionUp = _worldPosition.Y,
+            SpeedKmh = speedKmh,
+            Throttle = effThrottle,
+            Brake = input.Brake,
+            BoostActive = boostActive,
+            DriftActive = driftActive,
+            OffRoadIntensity = buffet,
+            WeaponsFiring = input.PrimaryFireHeld || input.AuxFireHeld,
+            BoostLevel = _boostCharge,
+            EngineRpm = rpm,
+            EngineMaxRpm = spec.MaxRpm,
+            Gear = boostActive ? "2" : "1",
+            VehicleName = spec.Name,
+            VehicleId = spec.VehicleId
+        };
+    }
+
+    private TelemetryFrame SampleInertial360Flight(float dt, FlightControlInput input, VehiclePreset spec)
     {
         bool isJet = spec.Genre == GameGenre.CombatJet;
 
@@ -139,14 +292,13 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         float fwdSpeed = localVel.Z;
         float pitchRadSec = _pitchRateDeg * AngleMath.DegToRad;
         float yawRadSec = _yawRateDeg * AngleMath.DegToRad;
-        float gScale = isJet ? 0.14f : 0.65f; // Normalize supersonic jet m/s to comfortable G cues
+        float gScale = isJet ? 0.14f : 0.65f;
         localAccel.Y += -pitchRadSec * fwdSpeed * gScale;
         localAccel.X += -yawRadSec * fwdSpeed * (gScale * 0.85f);
 
         if (boostActive)
             localAccel.Z += spec.BoostAccelMs2 * 0.35f;
 
-        // High-G aerodynamic stall buffet for combat jets when pulling hard pitch turns
         float buffet = isJet && MathF.Abs(_pitchRateDeg) > spec.MaxPitchRateDegSec * 0.65f
             ? System.Math.Clamp((MathF.Abs(_pitchRateDeg) / spec.MaxPitchRateDegSec - 0.65f) * 2.5f, 0f, 1f)
             : 0f;
@@ -161,12 +313,13 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         {
             SourceMode = TelemetrySourceMode.ControllerPhysics,
             Genre = spec.Genre,
+            DirectStickAngles = false,
             IsSessionRunning = true,
             IsSessionPaused = false,
             IsDataValid = true,
             StatusMessage = input.HasActiveDevice
-                ? $"{(isJet ? "Jet" : "Flight")} Physics ({input.ActiveDeviceName})"
-                : $"{(isJet ? "Jet" : "Flight")} Physics (Keyboard / Standby)",
+                ? $"360° Inertial Physics ({input.ActiveDeviceName})"
+                : "360° Inertial Physics (Keyboard / Standby)",
             YawDegrees = yawDeg,
             PitchDegrees = pitchDeg,
             RollDegrees = rollDeg,
@@ -202,14 +355,12 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
     {
         _carSimTime += dt;
 
-        // Steering comes from Roll axis (X axis on wheel/stick); throttle/brake from pedals or triggers
         float steer = System.Math.Clamp(input.Roll, -1f, 1f);
         float gas = System.Math.Clamp(input.Throttle, 0f, 1f);
         float brake = System.Math.Clamp(input.Brake, 0f, 1f);
         bool nitro = input.BoostHeld;
         bool handbrakeOrHighGear = input.DriftHeld;
 
-        // Manual gear shifting (or automatic speed-based 2..N gear box)
         if (input.PrimaryFireHeld && !_prevShiftUp)
             _carGear = System.Math.Min(spec.MaxGears, _carGear + 1);
         if (input.AuxFireHeld && !_prevShiftDown)
@@ -230,12 +381,10 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         float speedKmh = _carSpeedMps * 3.6f;
         float speedNorm = System.Math.Clamp(_carSpeedMps / System.Math.Max(20f, spec.MaxNormalSpeedMps), 0f, 1.2f);
 
-        // Auto-select gear cleanly for OutRun (Low/High) or multi-gear racers when not shifting manually
         int autoGear = System.Math.Clamp(1 + (int)(speedNorm * (spec.MaxGears - 0.05f)), 1, spec.MaxGears);
         int activeGear = spec.MaxGears == 2 ? (handbrakeOrHighGear || speedNorm > 0.48f ? 2 : 1) : autoGear;
         if (_carGear > 1 && spec.MaxGears > 2) activeGear = _carGear;
 
-        // Skid / tire slip when turning hard at speed or pulling drift/handbrake
         float cornerDemand = MathF.Abs(steer) * speedNorm;
         float skid = handbrakeOrHighGear && speedNorm > 0.3f && MathF.Abs(steer) > 0.2f
             ? System.Math.Clamp(0.65f + MathF.Abs(steer) * 0.35f, 0f, 1f)
@@ -247,14 +396,10 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         float yawRate = steer * speedNorm * spec.MaxYawRateDegSec + (isSkidding ? MathF.Sign(steer) * skid * 38f : 0f);
         _carHeadingDeg = AngleMath.Wrap360(_carHeadingDeg + yawRate * dt);
 
-        // Pitch: nose dives down (+Pitch) on braking, squats back (-Pitch) on acceleration
         float pitchDeg = System.Math.Clamp(-actualSurgeMs2 * 0.52f, -12f, 14f);
-        // Roll: chassis leans outward on turns
         float rollDeg = System.Math.Clamp(-steer * speedNorm * speedNorm * 12.5f, -16f, 16f);
-        // Subtle road surface heave scaling with speed
         float heaveMs2 = speedNorm * 0.9f * MathF.Sin(_carSimTime * (15f + speedNorm * 30f));
 
-        // RPM curve per gear (drops nicely on shift, screams near redline!)
         float gearSpan = 1f / System.Math.Max(1, spec.MaxGears);
         float gearLocal = System.Math.Clamp((speedNorm - (activeGear - 1) * gearSpan * 0.85f) / gearSpan, 0f, 1f);
         float rpm = 1200f + gearLocal * (spec.MaxRpm - 1800f) + (isSkidding ? 850f * skid : 0f);
@@ -268,6 +413,7 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         {
             SourceMode = TelemetrySourceMode.ControllerPhysics,
             Genre = GameGenre.ArcadeRacing,
+            DirectStickAngles = true,
             IsSessionRunning = true,
             IsSessionPaused = false,
             IsDataValid = true,

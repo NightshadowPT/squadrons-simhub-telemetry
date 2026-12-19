@@ -446,8 +446,9 @@ public sealed class TelemetryCoreTests
         Assert.True(cfg.Tuning.MasterGain <= 0.5f);
         Assert.True(cfg.Tuning.MaxGForceClamp <= 2.0f);
         Assert.True(cfg.Tuning.UseSpaceRollFolding);
-        Assert.True(cfg.Tuning.MaxAngleSlewDegPerSec <= 90f);
-        Assert.True(cfg.Tuning.MaxAccelSlewGPerSec <= 6f);
+        Assert.True(cfg.Tuning.MaxAngleSlewDegPerSec <= 150f);
+        Assert.True(cfg.Tuning.MaxAccelSlewGPerSec <= 10f);
+        Assert.True(cfg.Hotas.UseDirectStickCueing);
     }
 
     [Fact]
@@ -655,6 +656,105 @@ public sealed class TelemetryCoreTests
 
         Assert.True(playerCorr > 0.95f, $"Expected high player correlation, got {playerCorr:F3}");
         Assert.True(aiCorr < 0.35f, $"Expected low AI correlation, got {aiCorr:F3}");
+    }
+
+    [Fact]
+    public void DirectStickCueing_HoldsCleanTiltWithoutRollReversalOrGimbalFlip()
+    {
+        var holdRightInput = new FlightControlInput
+        {
+            Roll = 1.0f,
+            Pitch = 0.0f,
+            Yaw = 0.0f,
+            Throttle = 0.7f,
+            ActiveDeviceName = "Test HOTAS",
+            HasActiveDevice = true
+        };
+
+        var bindings = new HotasBindingSettings { UseDirectStickCueing = true, StickResponsiveness = 0.9f };
+        var rgo = GameProfileCatalog.GetById("rebel_galaxy_outlaw");
+        using var src = new FlightModelTelemetrySource(new StaticInputProvider(holdRightInput), () => bindings, () => rgo);
+        src.Start();
+
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.1f;
+        cfg.Tuning.EnableFlightAmbientRumble = false;
+        using var engine = new TelemetryEngine(cfg);
+        engine.EngageOutput();
+
+        // Hold stick 100% right for 3 full seconds (180 frames) — must stay steadily banked right with zero reversal or pitch bleed!
+        TelemetryFrame last = new();
+        for (int i = 0; i < 180; i++)
+        {
+            last = engine.ProcessFrame(src.Sample(1f / 60f), 1f / 60f);
+            if (i > 40)
+            {
+                Assert.True(last.RollDegrees > 15f, $"Roll reversed or washed out at frame {i}: {last.RollDegrees:F2}°");
+                Assert.InRange(MathF.Abs(last.PitchDegrees), 0f, 0.25f);
+            }
+        }
+    }
+
+    [Fact]
+    public void AmbientFlightRumble_RespectsGameFocusGate_AndGunFireInjectsSurgeRecoil()
+    {
+        bool focused = false;
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.1f;
+        cfg.Tuning.EnableFlightAmbientRumble = true;
+        cfg.Tuning.FlightRumbleGate = FlightRumbleGateMode.GameFocusedAndActive;
+        cfg.Tuning.FlightRumbleButtKickerStrength = 0.8f;
+        cfg.Tuning.FlightRumbleMotionStrength = 0.6f;
+        cfg.Tuning.WeaponRecoilMotionStrength = 1.0f;
+
+        using var engine = new TelemetryEngine(cfg, () => focused);
+        engine.EngageOutput();
+
+        var cruising = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            Throttle = 0.6f,
+            SpeedKmh = 140f
+        };
+
+        // 1. Game NOT focused -> rumble must remain silent!
+        TelemetryFrame unfocused = cruising;
+        for (int i = 0; i < 60; i++)
+            unfocused = engine.ProcessFrame(cruising, 1f / 60f);
+
+        Assert.False(unfocused.IsFlightRumbleActive);
+        Assert.Equal(0f, unfocused.SuspVelRL, 3);
+
+        // 2. Game focused + throttle > 10% -> rumble smoothly turns ON for both ButtKicker & subtle Heave micro-vibration!
+        focused = true;
+        float maxHeaveAbs = 0f;
+        TelemetryFrame inFlight = cruising;
+        for (int i = 0; i < 80; i++)
+        {
+            inFlight = engine.ProcessFrame(cruising, 1f / 60f);
+            maxHeaveAbs = System.Math.Max(maxHeaveAbs, MathF.Abs(inFlight.LocalHeaveMs2));
+        }
+
+        Assert.True(inFlight.IsFlightRumbleActive);
+        Assert.True(inFlight.SuspVelRL > 0.10f, "Expected ambient ButtKicker low hum while focused & flying.");
+        Assert.True(maxHeaveAbs > 0.05f, "Expected subtle motion-rig micro-vibration while focused & flying.");
+
+        // 3. Firing guns -> must inject a negative Surge recoil kick!
+        var firing = cruising with { WeaponsFiring = true };
+        float minSurge = 0f;
+        for (int i = 0; i < 30; i++)
+        {
+            var f = engine.ProcessFrame(firing, 1f / 60f);
+            minSurge = System.Math.Min(minSurge, f.LocalSurgeMs2);
+        }
+
+        Assert.True(minSurge < -0.5f, $"Expected negative Surge recoil kick while firing guns, got {minSurge:F3} m/s²");
     }
 
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider

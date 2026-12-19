@@ -1,4 +1,4 @@
-# Universal SimHub Telemetry Bridge (v2.2.0) — Flight, Space & MAME Arcade Motion
+# Universal SimHub Telemetry Bridge (v2.3.0) — Flight, Space & MAME Arcade Motion
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, game-hook suite, and live cockpit HUD that extracts 6DOF motion, wind, and ButtKicker/ShakeIt haptics telemetry from **games without native telemetry** and streams it into **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline**.
 

@@ -63,9 +63,16 @@ public sealed class PointerChainProfile
     }
 }
 
+public enum FlightRumbleGateMode
+{
+    GameFocusedAndActive = 0, // Game focused + Throttle > 10% or stick active (silent in stations/menus/desktop)
+    GameFocusedOnly = 1,      // Game focused (even at 0% throttle)
+    AlwaysWhenEngaged = 2     // Always active whenever UDP output is engaged
+}
+
 public sealed class MotionTuningSettings
 {
-    // Safe first-run defaults: start gentle (50% gain, 2.0G max, 25° max tilt) and ramp up gradually.
+    // Safe yet responsive defaults: 50% gain, 2.0G max, 25° max tilt, snappy 16 Hz filter & 135°/s slew cap.
     public float MasterGain { get; set; } = 0.50f;
     public float PitchGain { get; set; } = 1.0f;
     public float RollGain { get; set; } = 1.0f;
@@ -75,17 +82,18 @@ public sealed class MotionTuningSettings
     public float HeaveGain { get; set; } = 1.0f;
 
     /// <summary>
-    /// Low-pass filter cutoff frequency in Hz (higher = snappier, lower = smoother).
+    /// Low-pass filter cutoff frequency in Hz (higher = lower lag &amp; snappier, lower = smoother).
     /// </summary>
-    public float SmoothingHz { get; set; } = 8.0f;
+    public float SmoothingHz { get; set; } = 16.0f;
 
     /// <summary>
-    /// High-pass washout cutoff frequency in Hz for space-flight continuous angles (0 = disabled).
+    /// Optional high-pass washout cutoff frequency in Hz for continuous angles (0 = hold tilt cleanly while stick is held).
     /// </summary>
-    public float AngleWashoutHz { get; set; } = 0.20f;
+    public float AngleWashoutHz { get; set; } = 0.0f;
 
     /// <summary>
-    /// Smoothly folds 360-degree space barrel rolls via sin(roll) to eliminate violent +/-180 deg wrap snaps.
+    /// Smoothly folds 360-degree space barrel rolls via sin(roll) to eliminate violent +/-180 deg wrap snaps
+    /// (automatically bypassed in Direct Stick Cueing where roll is already bounded linearly).
     /// </summary>
     public bool UseSpaceRollFolding { get; set; } = true;
 
@@ -102,12 +110,12 @@ public sealed class MotionTuningSettings
     /// <summary>
     /// Maximum allowed angular rate sent to SimHub (deg/s).
     /// </summary>
-    public float MaxAngularRateDegPerSec { get; set; } = 140.0f;
+    public float MaxAngularRateDegPerSec { get; set; } = 160.0f;
 
     /// <summary>
     /// Slew-rate limit on pitch and roll output (deg/s) so memory glitches or sudden steps can never jerk the rig.
     /// </summary>
-    public float MaxAngleSlewDegPerSec { get; set; } = 75.0f;
+    public float MaxAngleSlewDegPerSec { get; set; } = 135.0f;
 
     /// <summary>
     /// Safety clamp on linear acceleration sent to SimHub (in G).
@@ -117,12 +125,12 @@ public sealed class MotionTuningSettings
     /// <summary>
     /// Slew-rate limit on linear G-force output (G/s) preventing abrupt impact spikes.
     /// </summary>
-    public float MaxAccelSlewGPerSec { get; set; } = 5.0f;
+    public float MaxAccelSlewGPerSec { get; set; } = 9.0f;
 
     /// <summary>
     /// Smooth fade-in duration (seconds) when engaging output or switching telemetry sources.
     /// </summary>
-    public float SoftStartSeconds { get; set; } = 1.5f;
+    public float SoftStartSeconds { get; set; } = 1.2f;
 
     /// <summary>
     /// Teleport / menu-transition spike guard threshold (meters per frame).
@@ -138,6 +146,13 @@ public sealed class MotionTuningSettings
     public float HapticsStrength { get; set; } = 0.75f;
     public float RoadRumbleStrength { get; set; } = 0.70f;
     public float SkidMotionStrength { get; set; } = 1.0f;
+
+    // Ambient low flight rumble (ButtKicker + subtle rig micro-vibration) & weapon recoil kick
+    public bool EnableFlightAmbientRumble { get; set; } = true;
+    public FlightRumbleGateMode FlightRumbleGate { get; set; } = FlightRumbleGateMode.GameFocusedAndActive;
+    public float FlightRumbleButtKickerStrength { get; set; } = 0.35f;
+    public float FlightRumbleMotionStrength { get; set; } = 0.25f;
+    public float WeaponRecoilMotionStrength { get; set; } = 0.60f;
 }
 
 public sealed class HotasBindingSettings
@@ -145,6 +160,17 @@ public sealed class HotasBindingSettings
     public int JoystickIndex { get; set; } = 0;
     public bool UseXInputGamepad { get; set; } = true;
     public bool UseKeyboardFallback { get; set; } = true;
+
+    /// <summary>
+    /// When true (Recommended), holding the flight stick holds a clean proportional pitch/roll tilt
+    /// with zero laggy double-integration and zero 90°/180° gimbal flips or roll reversals.
+    /// </summary>
+    public bool UseDirectStickCueing { get; set; } = true;
+
+    /// <summary>
+    /// Stick response snappiness in Direct Stick Cueing mode (0.2 = silky smooth, 1.0 = instant).
+    /// </summary>
+    public float StickResponsiveness { get; set; } = 0.85f;
 
     // Axis slots: 0=X, 1=Y, 2=Z, 3=R(Rz), 4=U, 5=V
     public int PitchAxis { get; set; } = 1;

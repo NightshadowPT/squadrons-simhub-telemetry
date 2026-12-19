@@ -94,7 +94,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (_selectedGameProfile.Genre == GameGenre.ArcadeRacing)
             _simSource.ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
 
-        _engine = new TelemetryEngine(Config);
+        _engine = new TelemetryEngine(Config, IsSelectedGameFocusedCached);
         _engine.RegisterSource(_memorySource);
         _engine.RegisterSource(_flightModelSource);
         _engine.RegisterSource(_simSource);
@@ -486,12 +486,53 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public double SwayBar => ToCenterBar(_liveFrame.SwayG, 3.0f);
     public double HeaveBar => ToCenterBar(_liveFrame.HeaveG, 3.0f);
 
+    public Array FlightRumbleGateModes { get; } = Enum.GetValues(typeof(FlightRumbleGateMode));
+
     public double RawInputPitchBar => ToCenterBar(_liveInput.Pitch, 1f);
     public double RawInputRollBar => ToCenterBar(_liveInput.Roll, 1f);
     public double RawInputYawBar => ToCenterBar(_liveInput.Yaw, 1f);
     public double RawInputThrottlePct => _liveInput.Throttle * 100.0;
     public double RawInputBrakePct => _liveInput.Brake * 100.0;
     public string RawInputDeviceName => _liveInput.ActiveDeviceName;
+    public bool RawPrimaryFireHeld => _liveInput.PrimaryFireHeld;
+    public bool RawBoostHeld => _liveInput.BoostHeld;
+    public bool RawDriftHeld => _liveInput.DriftHeld;
+    public bool RawAuxFireHeld => _liveInput.AuxFireHeld;
+    public string RawPressedButtonsText => _liveInput.PressedButtonsText;
+
+    public bool IsFlightRumbleActive => _liveFrame.IsFlightRumbleActive;
+    public string FlightRumbleStatusText
+    {
+        get
+        {
+            if (!Config.Tuning.EnableFlightAmbientRumble)
+                return "DISABLED";
+            if (!OutputEnabled)
+                return "STANDBY (Engage UDP first)";
+            if (_liveFrame.IsFlightRumbleActive)
+                return "ACTIVE — Low Engine Rumble Running";
+            return Config.Tuning.FlightRumbleGate switch
+            {
+                FlightRumbleGateMode.GameFocusedOnly => $"WAITING — Focus {_selectedGameProfile.DisplayName} window",
+                FlightRumbleGateMode.GameFocusedAndActive => $"WAITING — Focus {_selectedGameProfile.DisplayName} & push throttle / stick",
+                _ => "STANDBY"
+            };
+        }
+    }
+
+    private DateTime _lastFocusCheckUtc = DateTime.MinValue;
+    private bool _cachedGameFocused;
+
+    private bool IsSelectedGameFocusedCached()
+    {
+        DateTime now = DateTime.UtcNow;
+        if ((now - _lastFocusCheckUtc).TotalMilliseconds >= 250)
+        {
+            _lastFocusCheckUtc = now;
+            _cachedGameFocused = GameWindowMonitor.IsAnyGameProcessFocused(_selectedGameProfile.ProcessNames);
+        }
+        return _cachedGameFocused;
+    }
 
     // Hook Live Statuses
     public string MameHookStatusText => _mameSource.IsMameConnected
@@ -666,6 +707,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(RawInputThrottlePct));
         OnPropertyChanged(nameof(RawInputBrakePct));
         OnPropertyChanged(nameof(RawInputDeviceName));
+        OnPropertyChanged(nameof(RawPrimaryFireHeld));
+        OnPropertyChanged(nameof(RawBoostHeld));
+        OnPropertyChanged(nameof(RawDriftHeld));
+        OnPropertyChanged(nameof(RawAuxFireHeld));
+        OnPropertyChanged(nameof(RawPressedButtonsText));
+        OnPropertyChanged(nameof(IsFlightRumbleActive));
+        OnPropertyChanged(nameof(FlightRumbleStatusText));
         OnPropertyChanged(nameof(MameHookStatusText));
         OnPropertyChanged(nameof(ExternalHookStatusText));
         OnPropertyChanged(nameof(UdpRateText));
@@ -830,6 +878,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.Tuning.EnableSpeedRoadRumble = safe.EnableSpeedRoadRumble;
         Config.Tuning.RoadRumbleStrength = safe.RoadRumbleStrength;
         Config.Tuning.SkidMotionStrength = safe.SkidMotionStrength;
+        Config.Tuning.EnableFlightAmbientRumble = safe.EnableFlightAmbientRumble;
+        Config.Tuning.FlightRumbleGate = safe.FlightRumbleGate;
+        Config.Tuning.FlightRumbleButtKickerStrength = safe.FlightRumbleButtKickerStrength;
+        Config.Tuning.FlightRumbleMotionStrength = safe.FlightRumbleMotionStrength;
+        Config.Tuning.WeaponRecoilMotionStrength = safe.WeaponRecoilMotionStrength;
         OnPropertyChanged(nameof(Config));
         SaveConfig();
         SaveBanner = $"Conservative safe defaults restored for {_selectedGameProfile.DisplayName}";

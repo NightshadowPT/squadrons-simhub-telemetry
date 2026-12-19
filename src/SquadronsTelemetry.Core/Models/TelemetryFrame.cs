@@ -93,6 +93,8 @@ public sealed record TelemetryFrame
     public float SuspVelRR { get; init; }
 
     // Diagnostics & Safety
+    public bool DirectStickAngles { get; init; }
+    public bool IsFlightRumbleActive { get; init; }
     public bool DiscontinuityTriggered { get; init; }
     public bool SafetyLimiterEngaged { get; init; }
     public bool IsEmergencyParked { get; init; }
@@ -116,6 +118,7 @@ public sealed record FlightControlInput
     public bool DriftHeld { get; init; }         // Space Drift / Handbrake / High Gear toggle
     public bool PrimaryFireHeld { get; init; }   // Primary weapon / Shift Up
     public bool AuxFireHeld { get; init; }       // Aux weapon / Shift Down
+    public string PressedButtonsText { get; init; } = "None";
     public string ActiveDeviceName { get; init; } = "None";
     public bool HasActiveDevice { get; init; }
 }

@@ -203,6 +203,22 @@ public sealed class WindowsInputReader : IFlightInputProvider
                 bool drift = IsJoyButtonDown(joy.dwButtons, bindings.DriftButton);
                 bool fire2 = IsJoyButtonDown(joy.dwButtons, bindings.AuxFireButton);
 
+                var pressedList = new List<string>();
+                for (int b = 1; b <= 32; b++)
+                {
+                    if (IsJoyButtonDown(joy.dwButtons, b))
+                        pressedList.Add($"Btn #{b}");
+                }
+
+                // Also allow mixing keyboard action keys (Space/Shift/C/F) while flying with a HOTAS!
+                if (bindings.UseKeyboardFallback)
+                {
+                    if (IsKeyDown(0x20)) { fire1 = true; pressedList.Add("Space"); }
+                    if (IsKeyDown(0xA0) || IsKeyDown(0x10)) { boost = true; pressedList.Add("Shift"); }
+                    if (IsKeyDown(0x43)) { drift = true; pressedList.Add("C"); }
+                    if (IsKeyDown(0x46) || IsKeyDown(0xA3)) { fire2 = true; pressedList.Add("AuxKey"); }
+                }
+
                 return new FlightControlInput
                 {
                     Pitch = pitch,
@@ -214,6 +230,7 @@ public sealed class WindowsInputReader : IFlightInputProvider
                     AuxFireHeld = fire2,
                     BoostHeld = boost,
                     DriftHeld = drift,
+                    PressedButtonsText = pressedList.Count > 0 ? string.Join(", ", pressedList) : "None",
                     ActiveDeviceName = devName,
                     HasActiveDevice = true
                 };
@@ -249,6 +266,12 @@ public sealed class WindowsInputReader : IFlightInputProvider
                         bool fire = rt > 0.3f || (gp.wButtons & 0x4000) != 0;                  // RT or X
                         bool aux = (gp.wButtons & 0x0100) != 0 || (gp.wButtons & 0x0200) != 0; // LB/RB
 
+                        var gpBtns = new List<string>();
+                        if (fire) gpBtns.Add("Fire(RT/X)");
+                        if (boost) gpBtns.Add("Boost(A/L3)");
+                        if (drift) gpBtns.Add("Drift(B/LT)");
+                        if (aux) gpBtns.Add("Aux(LB/RB)");
+
                         return new FlightControlInput
                         {
                             Pitch = pitch,
@@ -260,6 +283,7 @@ public sealed class WindowsInputReader : IFlightInputProvider
                             DriftHeld = drift,
                             PrimaryFireHeld = fire,
                             AuxFireHeld = aux,
+                            PressedButtonsText = gpBtns.Count > 0 ? string.Join(", ", gpBtns) : "None",
                             ActiveDeviceName = $"XInput Gamepad #{i}",
                             HasActiveDevice = true
                         };
@@ -289,6 +313,13 @@ public sealed class WindowsInputReader : IFlightInputProvider
                 bool boost = IsKeyDown(0xA0) || IsKeyDown(0x10); // Left Shift
                 bool drift = IsKeyDown(0x43);                     // C
                 bool fire = IsKeyDown(0x20) || IsKeyDown(0x01);  // Space or Left Mouse
+                bool aux = IsKeyDown(0x46) || IsKeyDown(0x02);   // F or Right Mouse
+
+                var keys = new List<string>();
+                if (fire) keys.Add("Fire(Space/LMB)");
+                if (boost) keys.Add("Boost(Shift)");
+                if (drift) keys.Add("Drift(C)");
+                if (aux) keys.Add("Aux(F/RMB)");
 
                 return new FlightControlInput
                 {
@@ -300,6 +331,8 @@ public sealed class WindowsInputReader : IFlightInputProvider
                     BoostHeld = boost,
                     DriftHeld = drift,
                     PrimaryFireHeld = fire,
+                    AuxFireHeld = aux,
+                    PressedButtonsText = keys.Count > 0 ? string.Join(", ", keys) : "None",
                     ActiveDeviceName = "Keyboard / Mouse",
                     HasActiveDevice = false
                 };

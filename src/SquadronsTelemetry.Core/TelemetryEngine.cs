@@ -71,13 +71,18 @@ public sealed class TelemetryEngine : IDisposable
     private float _boostKickTimer;
     private float _activeFade;
     private float _flatSettleTimer;
+    private float _ambientRumbleFade;
+    private float _recentActivityTimer;
+    private float _prevThrottle;
+    private readonly Func<bool> _isGameFocused;
     private volatile bool _emergencyParked;
     private volatile TelemetryOutputState _outputState;
     private long _safetyInterventionCount;
 
-    public TelemetryEngine(AppConfig config)
+    public TelemetryEngine(AppConfig config, Func<bool>? isGameFocused = null)
     {
         Config = config;
+        _isGameFocused = isGameFocused ?? (() => true);
         _activeMode = config.ActiveSource;
         _outputState = config.SimHub.OutputEnabled
             ? TelemetryOutputState.Transmitting
@@ -335,13 +340,15 @@ public sealed class TelemetryEngine : IDisposable
         float cutoff = System.Math.Clamp(tuning.SmoothingHz, 1.0f, 50.0f);
         float gain = System.Math.Clamp(tuning.MasterGain, 0f, 2.0f) * smoothFade;
 
-        // Layer 2: Space-flight roll folding (eliminates +/-180 deg wrap snaps during barrel rolls)
+        // Layer 2: Space-flight roll folding (eliminates +/-180 deg wrap snaps during 360° barrel rolls).
+        // Bypassed automatically in Direct Stick Cueing where angles are already bounded linearly to stick deflection!
         float maxPitchDeg = System.Math.Clamp(tuning.MaxPitchAngleDeg, 5f, 60f);
         float maxRollDeg = System.Math.Clamp(tuning.MaxRollAngleDeg, 5f, 60f);
+        bool applyRollFold = tuning.UseSpaceRollFolding && !raw.DirectStickAngles;
 
         float rawPitch = finiteInputs ? raw.PitchDegrees : 0f;
         float rawRoll = finiteInputs
-            ? (tuning.UseSpaceRollFolding
+            ? (applyRollFold
                 ? MathF.Sin(raw.RollDegrees * AngleMath.DegToRad) * maxRollDeg
                 : raw.RollDegrees)
             : 0f;
@@ -350,11 +357,78 @@ public sealed class TelemetryEngine : IDisposable
         float pitchSmoothed = _pitchLp.Update(rawPitch, dt, cutoff);
         float rollSmoothed = _rollLp.Update(rawRoll, dt, cutoff);
 
-        if (tuning.AngleWashoutHz > 0.001f)
+        if (tuning.AngleWashoutHz > 0.001f && !raw.DirectStickAngles)
         {
             pitchSmoothed = _pitchWashout.Update(pitchSmoothed, dt, tuning.AngleWashoutHz);
             rollSmoothed = _rollWashout.Update(rollSmoothed, dt, tuning.AngleWashoutHz);
         }
+
+        // Advance haptics clock & weapon firing pulse BEFORE final Surge/Heave clamping so gun recoil & ambient micro-rumble stay 100% safety-clamped!
+        _hapticClock += dt;
+        bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
+
+        // Track recent pilot activity (stick movement, throttle change, boost, fire) for smart in-flight rumble gating
+        bool stickOrActionActive =
+            MathF.Abs(raw.PitchDegrees) > 1.5f ||
+            MathF.Abs(raw.RollDegrees) > 1.5f ||
+            MathF.Abs(raw.YawRateDegPerSec) > 4f ||
+            MathF.Abs(raw.Throttle - _prevThrottle) > 0.015f ||
+            raw.BoostActive ||
+            raw.DriftActive ||
+            raw.WeaponsFiring;
+        _prevThrottle = raw.Throttle;
+
+        if (stickOrActionActive)
+            _recentActivityTimer = 4.5f;
+        else if (_recentActivityTimer > 0f)
+            _recentActivityTimer = System.Math.Max(0f, _recentActivityTimer - dt);
+
+        bool gameFocused = false;
+        try { gameFocused = _isGameFocused(); } catch { gameFocused = true; }
+
+        bool flightRumbleGateMet = !isRacing && tuning.EnableFlightAmbientRumble && active && tuning.FlightRumbleGate switch
+        {
+            FlightRumbleGateMode.AlwaysWhenEngaged => true,
+            FlightRumbleGateMode.GameFocusedOnly => gameFocused,
+            _ => gameFocused && (raw.Throttle > 0.10f || raw.SpeedKmh > 25f || _recentActivityTimer > 0f)
+        };
+
+        float rumbleFadeTarget = flightRumbleGateMet ? 1f : 0f;
+        float rumbleRate = 1.0f / 0.6f; // Smooth 0.6s purr-in / fade-out
+        _ambientRumbleFade += System.Math.Clamp(rumbleFadeTarget - _ambientRumbleFade, -rumbleRate * dt, rumbleRate * dt);
+        _ambientRumbleFade = System.Math.Clamp(_ambientRumbleFade, 0f, 1f);
+        float rumbleSmooth = _ambientRumbleFade * _ambientRumbleFade * (3f - 2f * _ambientRumbleFade);
+        float throttleRumbleScale = 0.65f + 0.35f * System.Math.Clamp(raw.Throttle, 0f, 1f);
+
+        bool weaponFirePulse = false;
+        if (!isRacing && raw.WeaponsFiring && active)
+        {
+            _weaponPulseTimer += dt;
+            if (_weaponPulseTimer >= 0.11f)
+            {
+                _weaponPulseTimer = 0f;
+                _weaponSideToggle = !_weaponSideToggle;
+            }
+            if (_weaponPulseTimer < 0.038f)
+                weaponFirePulse = true;
+        }
+        else if (!isRacing)
+        {
+            _weaponPulseTimer = 0.11f;
+        }
+
+        // Subtle safety-bounded Surge recoil kick on gun fire & gentle hull micro-vibration on Heave/Sway
+        float gunRecoilSurgeMs2 = weaponFirePulse && tuning.WeaponRecoilMotionStrength > 0.01f
+            ? -3.8f * System.Math.Clamp(tuning.WeaponRecoilMotionStrength, 0f, 2f)
+            : 0f;
+
+        float rigRumbleStr = System.Math.Clamp(tuning.FlightRumbleMotionStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale;
+        float rumbleHeaveMs2 = rigRumbleStr > 0.001f
+            ? (MathF.Sin(_hapticClock * 23f) * 0.32f + MathF.Sin(_hapticClock * 37f) * 0.16f) * rigRumbleStr * 2.2f
+            : 0f;
+        float rumbleSwayMs2 = rigRumbleStr > 0.001f
+            ? (MathF.Cos(_hapticClock * 17f) * 0.22f) * rigRumbleStr * 1.6f
+            : 0f;
 
         // Layer 4: Asymptotic soft-knee tanh clamps (angles, angular rates, linear G-forces)
         float pitchTarget = SlewRateLimiter.SoftClamp(pitchSmoothed * tuning.PitchGain * gain, maxPitchDeg, out bool pClamp);
@@ -372,11 +446,11 @@ public sealed class TelemetryEngine : IDisposable
 
         float maxAccelMs2 = System.Math.Clamp(tuning.MaxGForceClamp, 0.3f, 6.0f) * GravityMs2;
         float surgeTarget = SlewRateLimiter.SoftClamp(
-            _surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
+            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
         float swayTarget = SlewRateLimiter.SoftClamp(
-            _swayLp.Update(raw.LocalSwayMs2, dt, cutoff) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
+            (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + rumbleSwayMs2) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
         float heaveTarget = SlewRateLimiter.SoftClamp(
-            _heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
+            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + rumbleHeaveMs2) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
         safetyEngaged |= sClamp || wClamp || hClamp;
 
         // Layer 5: Hard per-axis slew-rate limiters (mathematically prevents violent kicks!)
@@ -429,7 +503,6 @@ public sealed class TelemetryEngine : IDisposable
         }
 
         // ── Cockpit Haptics / ButtKicker / ShakeIt Synthesis ──────────────────
-        _hapticClock += dt;
         float hScale = System.Math.Clamp(tuning.HapticsStrength, 0f, 2f) * smoothFade;
         float roadScale = System.Math.Clamp(tuning.RoadRumbleStrength, 0f, 2f) * smoothFade;
 
@@ -441,7 +514,6 @@ public sealed class TelemetryEngine : IDisposable
 
         bool absPulse = false;
         float suspFL = 0f, suspFR = 0f, suspRL = 0f, suspRR = 0f;
-        bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
 
         if (isRacing && active)
         {
@@ -497,28 +569,14 @@ public sealed class TelemetryEngine : IDisposable
         else
         {
             // Flight / Space / Combat Jet haptics
-            if (raw.WeaponsFiring && active)
+            if (weaponFirePulse)
             {
-                _weaponPulseTimer += dt;
-                if (_weaponPulseTimer >= 0.11f)
+                absPulse = tuning.EnableWeaponAbsHaptics;
+                if (tuning.EnableSuspensionHaptics)
                 {
-                    _weaponPulseTimer = 0f;
-                    _weaponSideToggle = !_weaponSideToggle;
+                    if (_weaponSideToggle) suspFL = 0.75f * hScale;
+                    else suspFR = 0.75f * hScale;
                 }
-
-                if (_weaponPulseTimer < 0.035f)
-                {
-                    absPulse = tuning.EnableWeaponAbsHaptics;
-                    if (tuning.EnableSuspensionHaptics)
-                    {
-                        if (_weaponSideToggle) suspFL = 0.75f * hScale;
-                        else suspFR = 0.75f * hScale;
-                    }
-                }
-            }
-            else
-            {
-                _weaponPulseTimer = 0.11f;
             }
 
             if (tuning.EnableSuspensionHaptics && active)
@@ -526,10 +584,17 @@ public sealed class TelemetryEngine : IDisposable
                 float boostRumble = raw.BoostActive ? 0.65f : 0f;
                 float kick = _boostKickTimer > 0f ? 0.9f : 0f;
                 float driftRumble = raw.DriftActive ? 0.45f : 0f;
-                float jetBuffet = raw.OffRoadIntensity * 0.6f; // High-G aerodynamic stall buffet in jets
-                float rearMag = (boostRumble + kick + driftRumble + jetBuffet) * hScale;
-                suspFL += jetBuffet * 0.5f * hScale;
-                suspFR += jetBuffet * 0.5f * hScale;
+                float jetBuffet = raw.OffRoadIntensity * 0.6f;
+
+                // Low ambient reactor/engine hum while actively flying
+                float bkRumbleStr = System.Math.Clamp(tuning.FlightRumbleButtKickerStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale;
+                float ambientHum = bkRumbleStr > 0.001f
+                    ? bkRumbleStr * 0.40f * (0.72f + 0.28f * MathF.Sin(_hapticClock * 26f))
+                    : 0f;
+
+                float rearMag = (boostRumble + kick + driftRumble + jetBuffet) * hScale + ambientHum;
+                suspFL += (jetBuffet * 0.5f * hScale) + (ambientHum * 0.45f);
+                suspFR += (jetBuffet * 0.5f * hScale) + (ambientHum * 0.45f);
                 suspRL += rearMag;
                 suspRR += rearMag;
             }
@@ -568,6 +633,7 @@ public sealed class TelemetryEngine : IDisposable
             SuspVelFR = suspFR,
             SuspVelRL = suspRL,
             SuspVelRR = suspRR,
+            IsFlightRumbleActive = rumbleSmooth > 0.05f,
             SafetyLimiterEngaged = safetyEngaged,
             IsEmergencyParked = _emergencyParked
         };

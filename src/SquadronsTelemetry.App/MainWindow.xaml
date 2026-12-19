@@ -268,42 +268,78 @@
                                     </DockPanel>
 
                                     <UniformGrid Columns="3" Margin="0,8,0,0">
-                                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="0,0,4,0">
+                                        <Border BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="0,0,4,0">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#0B1018"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsBoostActive}" Value="True">
+                                                            <Setter Property="Background" Value="#9A3412"/>
+                                                            <Setter Property="BorderBrush" Value="{StaticResource AccentOrangeBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
                                             <TextBlock Text="{Binding BoostOrNitroLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="#475569"/>
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsBoostActive}" Value="True">
-                                                                <Setter Property="Foreground" Value="{StaticResource AccentOrangeBrush}"/>
+                                                                <Setter Property="Foreground" Value="#FFFFFF"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
                                                 </TextBlock.Style>
                                             </TextBlock>
                                         </Border>
-                                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="2,0">
+                                        <Border BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="2,0">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#0B1018"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsDriftOrSkidActive}" Value="True">
+                                                            <Setter Property="Background" Value="#155E75"/>
+                                                            <Setter Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
                                             <TextBlock Text="{Binding DriftOrSkidLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="#475569"/>
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsDriftOrSkidActive}" Value="True">
-                                                                <Setter Property="Foreground" Value="{StaticResource AccentCyanBrush}"/>
+                                                                <Setter Property="Foreground" Value="#FFFFFF"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
                                                 </TextBlock.Style>
                                             </TextBlock>
                                         </Border>
-                                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="4,0,0,0">
+                                        <Border BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="4,0,0,0">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#0B1018"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsWeaponOrOffRoadActive}" Value="True">
+                                                            <Setter Property="Background" Value="#7F1D1D"/>
+                                                            <Setter Property="BorderBrush" Value="{StaticResource AccentRedBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
                                             <TextBlock Text="{Binding WeaponOrOffRoadLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="#475569"/>
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsWeaponOrOffRoadActive}" Value="True">
-                                                                <Setter Property="Foreground" Value="{StaticResource AccentRedBrush}"/>
+                                                                <Setter Property="Foreground" Value="#FFFFFF"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
@@ -758,10 +794,23 @@
                                 <StackPanel>
                                     <TextBlock Text="VEHICLE PRESET &amp; CONTROLLER AXIS MAPPING" Style="{StaticResource SectionHeader}"/>
 
-                                    <DockPanel Margin="0,0,0,10">
+                                    <DockPanel Margin="0,0,0,8">
                                         <TextBlock Text="{Binding VehiclePresetLabel}" Style="{StaticResource MutedLabel}" Width="270"/>
                                         <ComboBox ItemsSource="{Binding VehiclePresetNames}" SelectedItem="{Binding SelectedVehiclePresetName}"/>
                                     </DockPanel>
+
+                                    <!-- Low-Latency Direct Stick Cueing Controls (shown for Flight & Combat Jet) -->
+                                    <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10"
+                                            Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                        <StackPanel>
+                                            <CheckBox Content="Direct Stick Cueing (Recommended — holds tilt cleanly, low lag &amp; zero 90°/180° flip)"
+                                                      IsChecked="{Binding Config.Hotas.UseDirectStickCueing}"
+                                                      FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Config.Hotas.StickResponsiveness, StringFormat='Stick Responsiveness: {0:P0} (higher = snappier, lower lag)'}"
+                                                       Style="{StaticResource MutedLabel}" Margin="0,4,0,0"/>
+                                            <Slider Minimum="0.2" Maximum="1.0" Value="{Binding Config.Hotas.StickResponsiveness}" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                    </Border>
 
                                     <UniformGrid Columns="2" Margin="0,0,0,8">
                                         <StackPanel Margin="0,0,10,8">
@@ -824,7 +873,7 @@
                                     </UniformGrid>
 
                                     <CheckBox Content="Allow XInput Gamepad Fallback (RT=Gas/Boost, LT=Brake/Drift, Left Stick=Pitch/Steer)" IsChecked="{Binding Config.Hotas.UseXInputGamepad}"/>
-                                    <CheckBox Content="Allow Keyboard Fallback (Arrows/WASD, S/Down=Brake, Shift=Boost, C=Drift, Space=Fire)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
+                                    <CheckBox Content="Allow Keyboard Action Keys &amp; Fallback (Space=Fire, Shift=Boost, C=Drift, F=Aux)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
 
                                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                                         <Button Style="{StaticResource PrimaryButton}" Content="Save Controller Config" Command="{Binding SaveConfigCommand}" Margin="0,0,8,0"/>
@@ -833,7 +882,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Detected Devices + Live Raw Bars -->
+                            <!-- Detected Devices + Live Raw Bars + Visual Button Lights -->
                             <StackPanel Grid.Column="2">
                                 <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
                                     <StackPanel>
@@ -841,7 +890,7 @@
                                             <TextBlock Text="DETECTED CONTROLLERS" Style="{StaticResource SectionHeader}" Margin="0"/>
                                             <Button Content="Refresh" Command="{Binding RefreshDevicesCommand}" Padding="8,2" FontSize="11" HorizontalAlignment="Right"/>
                                         </DockPanel>
-                                        <ListBox Height="120" Background="#0A0F18" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderBrushSubtle}"
+                                        <ListBox Height="100" Background="#0A0F18" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderBrushSubtle}"
                                                  FontFamily="{StaticResource MonoFont}" FontSize="11"
                                                  ItemsSource="{Binding DetectedDevices}"/>
                                     </StackPanel>
@@ -849,7 +898,7 @@
 
                                 <Border Style="{StaticResource HudCard}">
                                     <StackPanel>
-                                        <TextBlock Text="LIVE RAW CONTROLLER INPUT" Style="{StaticResource SectionHeader}"/>
+                                        <TextBlock Text="LIVE RAW CONTROLLER INPUT &amp; BUTTON TEST" Style="{StaticResource SectionHeader}"/>
                                         <TextBlock Text="{Binding RawInputDeviceName, StringFormat='Active: {0}'}" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" Margin="0,0,0,8"/>
 
                                         <StackPanel Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
@@ -870,8 +919,128 @@
 
                                         <StackPanel Visibility="{Binding ShowBrakeAxis, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="{Binding BrakeOrAirbrakeLabel}" Style="{StaticResource MutedLabel}"/>
-                                            <ProgressBar Value="{Binding RawInputBrakePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,2,0,0"/>
+                                            <ProgressBar Value="{Binding RawInputBrakePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,2,0,8"/>
                                         </StackPanel>
+
+                                        <!-- Live Glowing Action Button Indicators -->
+                                        <TextBlock Text="LIVE ACTION CONFIRMATION (PRESS FIRE / BOOST / DRIFT / AUX)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,6"/>
+                                        <UniformGrid Columns="2" Margin="0,0,0,8">
+                                            <Border CornerRadius="5" Padding="8,5" Margin="0,0,4,4" BorderThickness="1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#0B1018"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding RawPrimaryFireHeld}" Value="True">
+                                                                <Setter Property="Background" Value="#7F1D1D"/>
+                                                                <Setter Property="BorderBrush" Value="{StaticResource AccentRedBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding Btn1Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#64748B"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding RawPrimaryFireHeld}" Value="True">
+                                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+
+                                            <Border CornerRadius="5" Padding="8,5" Margin="4,0,0,4" BorderThickness="1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#0B1018"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding RawBoostHeld}" Value="True">
+                                                                <Setter Property="Background" Value="#9A3412"/>
+                                                                <Setter Property="BorderBrush" Value="{StaticResource AccentOrangeBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding Btn2Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#64748B"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding RawBoostHeld}" Value="True">
+                                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+
+                                            <Border CornerRadius="5" Padding="8,5" Margin="0,4,4,0" BorderThickness="1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#0B1018"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding RawDriftHeld}" Value="True">
+                                                                <Setter Property="Background" Value="#155E75"/>
+                                                                <Setter Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding Btn3Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#64748B"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding RawDriftHeld}" Value="True">
+                                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+
+                                            <Border CornerRadius="5" Padding="8,5" Margin="4,4,0,0" BorderThickness="1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#0B1018"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding RawAuxFireHeld}" Value="True">
+                                                                <Setter Property="Background" Value="#92400E"/>
+                                                                <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding Btn4Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#64748B"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding RawAuxFireHeld}" Value="True">
+                                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+                                        </UniformGrid>
+
+                                        <!-- Live Raw Button Number Detector -->
+                                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="8,5">
+                                            <DockPanel>
+                                                <TextBlock Text="DETECTED BUTTONS: " FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding RawPressedButtonsText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
+                                            </DockPanel>
+                                        </Border>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -892,41 +1061,93 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
 
-                        <Border Grid.Column="0" Style="{StaticResource HudCard}">
-                            <StackPanel>
-                                <TextBlock Text="MOTION GAINS &amp; AXIS SCALING" Style="{StaticResource SectionHeader}"/>
+                        <StackPanel Grid.Column="0">
+                            <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="MOTION GAINS &amp; AXIS SCALING" Style="{StaticResource SectionHeader}"/>
 
-                                <TextBlock Text="{Binding Config.Tuning.MasterGain, StringFormat='Master Gain: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="0.1" Maximum="2.0" Value="{Binding Config.Tuning.MasterGain}" Margin="0,2,0,10"/>
+                                    <TextBlock Text="{Binding Config.Tuning.MasterGain, StringFormat='Master Gain: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                    <Slider Minimum="0.1" Maximum="2.0" Value="{Binding Config.Tuning.MasterGain}" Margin="0,2,0,8"/>
 
-                                <TextBlock Text="{Binding Config.Tuning.PitchGain, StringFormat='Pitch Gain: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="0" Maximum="2.0" Value="{Binding Config.Tuning.PitchGain}" Margin="0,2,0,8"/>
+                                    <UniformGrid Columns="2">
+                                        <StackPanel Margin="0,0,8,6">
+                                            <TextBlock Text="{Binding Config.Tuning.PitchGain, StringFormat='Pitch Gain: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0" Maximum="2.0" Value="{Binding Config.Tuning.PitchGain}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="8,0,0,6">
+                                            <TextBlock Text="{Binding Config.Tuning.RollGain, StringFormat='Roll Gain: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0" Maximum="2.0" Value="{Binding Config.Tuning.RollGain}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,6">
+                                            <TextBlock Text="{Binding Config.Tuning.YawGain, StringFormat='Yaw / Traction-Loss: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0" Maximum="2.0" Value="{Binding Config.Tuning.YawGain}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="8,0,0,6">
+                                            <TextBlock Text="{Binding Config.Tuning.SurgeGain, StringFormat='Surge (Accel/Brake): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0" Maximum="2.5" Value="{Binding Config.Tuning.SurgeGain}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock Text="{Binding Config.Tuning.SwayGain, StringFormat='Sway (Corner/Skid): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0" Maximum="2.5" Value="{Binding Config.Tuning.SwayGain}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="8,0,0,0">
+                                            <TextBlock Text="{Binding Config.Tuning.HeaveGain, StringFormat='Heave (Turns/Bumps): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0" Maximum="2.5" Value="{Binding Config.Tuning.HeaveGain}"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
 
-                                <TextBlock Text="{Binding Config.Tuning.RollGain, StringFormat='Roll Gain: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="0" Maximum="2.0" Value="{Binding Config.Tuning.RollGain}" Margin="0,2,0,8"/>
+                            <!-- Ambient Flight Engine Rumble & Gun Recoil Kick -->
+                            <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="AMBIENT FLIGHT RUMBLE &amp; GUN RECOIL" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding FlightRumbleStatusText}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsFlightRumbleActive}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource AccentGreenBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DockPanel>
 
-                                <TextBlock Text="{Binding Config.Tuning.YawGain, StringFormat='Yaw Rate / Traction-Loss Gain: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="0" Maximum="2.0" Value="{Binding Config.Tuning.YawGain}" Margin="0,2,0,10"/>
+                                    <CheckBox Content="Enable Low Ambient Engine Rumble While Flying" IsChecked="{Binding Config.Tuning.EnableFlightAmbientRumble}" Margin="0,0,0,6"/>
 
-                                <TextBlock Text="{Binding Config.Tuning.SurgeGain, StringFormat='Surge G Gain (Accel / Braking): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="0" Maximum="2.5" Value="{Binding Config.Tuning.SurgeGain}" Margin="0,2,0,8"/>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock Text="When to Rumble:" Style="{StaticResource MutedLabel}" Width="110"/>
+                                        <ComboBox ItemsSource="{Binding FlightRumbleGateModes}" SelectedItem="{Binding Config.Tuning.FlightRumbleGate}"/>
+                                    </DockPanel>
 
-                                <TextBlock Text="{Binding Config.Tuning.SwayGain, StringFormat='Sway G Gain (Cornering / Skid): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="0" Maximum="2.5" Value="{Binding Config.Tuning.SwayGain}" Margin="0,2,0,8"/>
+                                    <TextBlock Text="{Binding Config.Tuning.FlightRumbleButtKickerStrength, StringFormat='ButtKicker Low Flight Hum: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                    <Slider Minimum="0.0" Maximum="1.5" Value="{Binding Config.Tuning.FlightRumbleButtKickerStrength}" Margin="0,2,0,8"/>
 
-                                <TextBlock Text="{Binding Config.Tuning.HeaveGain, StringFormat='Heave G Gain (Bumps / Turbulence): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="0" Maximum="2.5" Value="{Binding Config.Tuning.HeaveGain}" Margin="0,2,0,12"/>
+                                    <TextBlock Text="{Binding Config.Tuning.FlightRumbleMotionStrength, StringFormat='Motion Rig Subtle Micro-Vibration: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                    <Slider Minimum="0.0" Maximum="1.5" Value="{Binding Config.Tuning.FlightRumbleMotionStrength}" Margin="0,2,0,8"/>
 
-                                <TextBlock Text="ARCADE RACING SKID &amp; BUTTKICKER ROAD TEXTURE" Style="{StaticResource SectionHeader}"/>
-                                <CheckBox Content="Speed-Proportional ButtKicker Road Rumble (MAME / OutRun &amp; Racers)" IsChecked="{Binding Config.Tuning.EnableSpeedRoadRumble}"/>
+                                    <TextBlock Text="{Binding Config.Tuning.WeaponRecoilMotionStrength, StringFormat='Gun Fire Recoil Kick (Motion Rig Surge): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                    <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.WeaponRecoilMotionStrength}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
 
-                                <TextBlock Text="{Binding Config.Tuning.RoadRumbleStrength, StringFormat='Speed / Off-Road ButtKicker Strength: {0:F2}x'}" Style="{StaticResource MutedLabel}" Margin="0,8,0,0"/>
-                                <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.RoadRumbleStrength}" Margin="0,2,0,8"/>
+                            <Border Style="{StaticResource HudCard}">
+                                <StackPanel>
+                                    <TextBlock Text="ARCADE RACING SKID &amp; BUTTKICKER ROAD TEXTURE" Style="{StaticResource SectionHeader}"/>
+                                    <CheckBox Content="Speed-Proportional ButtKicker Road Rumble (MAME / OutRun &amp; Racers)" IsChecked="{Binding Config.Tuning.EnableSpeedRoadRumble}"/>
 
-                                <TextBlock Text="{Binding Config.Tuning.SkidMotionStrength, StringFormat='Car Skid / Traction-Loss Motion &amp; Shaker Intensity: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.SkidMotionStrength}" Margin="0,2,0,8"/>
-                            </StackPanel>
-                        </Border>
+                                    <TextBlock Text="{Binding Config.Tuning.RoadRumbleStrength, StringFormat='Speed / Off-Road ButtKicker Strength: {0:F2}x'}" Style="{StaticResource MutedLabel}" Margin="0,6,0,0"/>
+                                    <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.RoadRumbleStrength}" Margin="0,2,0,8"/>
+
+                                    <TextBlock Text="{Binding Config.Tuning.SkidMotionStrength, StringFormat='Car Skid / Traction-Loss Motion &amp; Shaker Intensity: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                    <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.SkidMotionStrength}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
 
                         <StackPanel Grid.Column="2">
                             <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
