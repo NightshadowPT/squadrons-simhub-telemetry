@@ -4,7 +4,7 @@
         xmlns:controls="clr-namespace:SquadronsTelemetry.App.Controls"
         Title="Universal SimHub Telemetry Bridge — Flight &amp; Arcade Motion"
         Icon="pack://application:,,,/Assets/AppIcon.ico"
-        Width="1260" Height="850" MinWidth="1060" MinHeight="700"
+        Width="1260" Height="860" MinWidth="1060" MinHeight="700"
         Background="{StaticResource BgDeepBrush}"
         Foreground="{StaticResource TextPrimaryBrush}"
         FontFamily="{StaticResource UiFont}"
@@ -28,7 +28,7 @@
         <!-- ═══ TOP COMMAND BAR ══════════════════════════════════════════════════ -->
         <Border Grid.Row="0" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="14,10">
             <StackPanel>
-                <!-- Row 1: Brand, Telemetry Pills, Engage & E-STOP -->
+                <!-- Row 1: Brand, Health Pills, Engage & E-STOP -->
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -46,7 +46,7 @@
                         <TextBlock Text="{Binding SourceStatusText}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
 
-                    <!-- UDP Rate, Safety Guard & Signature Pill -->
+                    <!-- UDP Rate, Safety Guard & SimHub Health Pill -->
                     <Border Grid.Column="1" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="10,0" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
                             <StackPanel Margin="0,0,12,0">
@@ -59,9 +59,19 @@
                                            Foreground="{StaticResource AccentGreenBrush}"/>
                             </StackPanel>
                             <StackPanel>
-                                <TextBlock Text="SIMHUB" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
-                                <TextBlock Text="{Binding SignatureStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold"
-                                           Foreground="{StaticResource AccentAmberBrush}"/>
+                                <TextBlock Text="SIMHUB CONFIG" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock Text="{Binding SimHubHealthBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSimHubReady}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentGreenBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -85,328 +95,770 @@
                             MinWidth="145"/>
                 </Grid>
 
-                <!-- Row 2: Active Game Profile & Source Selectors -->
+                <!-- Row 2: 1:1 Game Picker + Dedicated Test Rig Mode Toggle -->
                 <Grid Margin="0,10,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
-                        <TextBlock Text="GAME PROFILE:" Style="{StaticResource MutedLabel}" FontWeight="Bold" Margin="0,0,8,0"/>
-                        <ComboBox Width="300"
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="GAME:" Style="{StaticResource MutedLabel}" FontWeight="Bold" Margin="0,0,8,0"/>
+                        <ComboBox Width="320"
                                   ItemsSource="{Binding GameProfiles}"
                                   DisplayMemberPath="DisplayName"
                                   SelectedItem="{Binding SelectedGameProfile}"/>
                     </StackPanel>
 
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                        <TextBlock Text="SOURCE:" Style="{StaticResource MutedLabel}" FontWeight="Bold" Margin="0,0,8,0"/>
-                        <ComboBox Width="180"
-                                  ItemsSource="{Binding SourceModes}"
-                                  SelectedItem="{Binding ActiveSource}"/>
-                    </StackPanel>
+                    <!-- Dedicated Test Rig Mode Toggle -->
+                    <Button Grid.Column="1"
+                            Content="{Binding TestRigButtonText}"
+                            Command="{Binding ToggleTestRigModeCommand}"
+                            MinWidth="135"
+                            Margin="0,0,14,0"
+                            VerticalAlignment="Center">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                <Setter Property="Background" Value="#1B2A3E"/>
+                                <Setter Property="BorderBrush" Value="#2F4663"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsTestRigMode}" Value="True">
+                                        <Setter Property="Background" Value="#B45309"/>
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
 
-                    <Button Grid.Column="2"
-                            Content="{Binding ActiveGameRecommendedSourceText}"
-                            Command="{Binding ApplyRecommendedSourceCommand}"
+                    <!-- Active 1:1 Hook Summary -->
+                    <Border Grid.Column="2" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="10,4" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ActiveConnectionSummary}"
+                                   Foreground="{StaticResource AccentCyanBrush}"
+                                   FontFamily="{StaticResource MonoFont}"
+                                   FontSize="11"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                    </Border>
+
+                    <Button Grid.Column="3"
+                            Content="Game Hook Setup"
+                            Command="{Binding OpenGameSetupTabCommand}"
                             Padding="10,4"
                             FontSize="11"
-                            Margin="0,0,12,0"
+                            Margin="10,0,0,0"
                             VerticalAlignment="Center"/>
-
-                    <TextBlock Grid.Column="3"
-                               Text="{Binding ActiveGameHookNotes}"
-                               Foreground="{StaticResource TextMutedBrush}"
-                               FontSize="11"
-                               VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis"
-                               ToolTip="{Binding ActiveGameHookNotes}"/>
                 </Grid>
             </StackPanel>
         </Border>
 
-        <!-- ═══ MAIN WORKSPACE TABS ══════════════════════════════════════════════ -->
-        <TabControl Grid.Row="1">
+        <!-- ═══ STREAMLINED 4-TAB WORKSPACE ══════════════════════════════════════ -->
+        <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex}">
 
             <!-- ─────────────────────────────────────────────────────────────────── -->
-            <!-- TAB 1: LIVE TELEMETRY HUD                                           -->
+            <!-- TAB 1: LIVE HUD                                                     -->
             <!-- ─────────────────────────────────────────────────────────────────── -->
-            <TabItem Header="LIVE TELEMETRY HUD">
+            <TabItem Header="1. LIVE HUD">
                 <Grid Margin="0,10,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="350"/>
-                        <ColumnDefinition Width="12"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
 
-                    <!-- LEFT COLUMN: Artificial Horizon + Instruments + ButtKicker Haptics -->
-                    <StackPanel Grid.Column="0">
-                        <Border Style="{StaticResource HudCard}" Margin="0,0,0,10">
-                            <StackPanel>
-                                <DockPanel>
-                                    <TextBlock Text="ATTITUDE INDICATOR &amp; G-BALL" Style="{StaticResource SectionHeader}"/>
-                                    <TextBlock Text="{Binding VehicleName}" HorizontalAlignment="Right" Foreground="{StaticResource AccentAmberBrush}" FontFamily="{StaticResource MonoFont}" FontSize="11"/>
-                                </DockPanel>
-                                <controls:ArtificialHorizonControl x:Name="HorizonControl"
-                                                                   Height="220"
-                                                                   PitchDegrees="{Binding PitchDeg}"
-                                                                   RollDegrees="{Binding RollDeg}"
-                                                                   YawDegrees="{Binding YawDeg}"
-                                                                   SwayG="{Binding SwayG}"
-                                                                   HeaveG="{Binding HeaveG}"/>
-                                <UniformGrid Columns="3" Margin="0,8,0,0">
-                                    <StackPanel HorizontalAlignment="Center">
-                                        <TextBlock Text="PITCH" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
-                                        <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" HorizontalAlignment="Center"/>
-                                    </StackPanel>
-                                    <StackPanel HorizontalAlignment="Center">
-                                        <TextBlock Text="ROLL" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
-                                        <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentAmberBrush}" HorizontalAlignment="Center"/>
-                                    </StackPanel>
-                                    <StackPanel HorizontalAlignment="Center">
-                                        <TextBlock Text="YAW" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
-                                        <TextBlock Text="{Binding YawDeg, StringFormat='{}{0:000.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentGreenBrush}" HorizontalAlignment="Center"/>
-                                    </StackPanel>
-                                </UniformGrid>
+                    <!-- SimHub Health Attention Banner (auto-hidden once verified) -->
+                    <Border Grid.Row="0"
+                            Visibility="{Binding ShowSimHubAttentionBanner, Converter={StaticResource BoolToVis}}"
+                            Background="#2A1D0A"
+                            BorderBrush="{StaticResource AccentAmberBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="12,8"
+                            Margin="0,0,0,10">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right"
+                                    Style="{StaticResource PrimaryButton}"
+                                    Content="Open SimHub &amp; Health Check"
+                                    Command="{Binding OpenSimHubTabCommand}"
+                                    Padding="12,4"
+                                    FontSize="11"
+                                    Margin="12,0,0,0"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SimHubHealthBadgeText, StringFormat='SIMHUB ACTION NEEDED: {0}'}"
+                                           Foreground="{StaticResource AccentAmberBrush}"
+                                           FontWeight="Bold"
+                                           FontSize="11"/>
+                                <TextBlock Text="{Binding SimHubHealthSummaryDetail}"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"/>
                             </StackPanel>
-                        </Border>
+                        </DockPanel>
+                    </Border>
 
-                        <!-- Speed / Throttle / Boost or Skid / RPM -->
-                        <Border Style="{StaticResource HudCard}" Margin="0,0,0,10">
-                            <StackPanel>
-                                <TextBlock Text="PROPULSION, SPEED &amp; WIND SIM" Style="{StaticResource SectionHeader}"/>
-                                <UniformGrid Columns="2" Margin="0,0,0,8">
-                                    <StackPanel>
-                                        <TextBlock Text="SPEED (KM/H)" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding SpeedKmh, StringFormat='{}{0:F1}'}" FontFamily="{StaticResource MonoFont}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
-                                    </StackPanel>
-                                    <StackPanel>
-                                        <TextBlock Text="ENGINE RPM / GEAR" Style="{StaticResource MutedLabel}"/>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding EngineRpm, StringFormat='{}{0:F0}'}" FontFamily="{StaticResource MonoFont}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
-                                            <TextBlock Text="{Binding GearText, StringFormat=' [G{0}]'}" FontFamily="{StaticResource MonoFont}" FontSize="14" VerticalAlignment="Bottom" Margin="4,0,0,3" Foreground="{StaticResource TextMutedBrush}"/>
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="350"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- LEFT COLUMN: Artificial Horizon + Instruments + ButtKicker Haptics -->
+                        <StackPanel Grid.Column="0">
+                            <Border Style="{StaticResource HudCard}" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <TextBlock Text="ATTITUDE INDICATOR &amp; G-BALL" Style="{StaticResource SectionHeader}"/>
+                                        <TextBlock Text="{Binding VehicleName}" HorizontalAlignment="Right" Foreground="{StaticResource AccentAmberBrush}" FontFamily="{StaticResource MonoFont}" FontSize="11"/>
+                                    </DockPanel>
+                                    <controls:ArtificialHorizonControl x:Name="HorizonControl"
+                                                                       Height="215"
+                                                                       PitchDegrees="{Binding PitchDeg}"
+                                                                       RollDegrees="{Binding RollDeg}"
+                                                                       YawDegrees="{Binding YawDeg}"
+                                                                       SwayG="{Binding SwayG}"
+                                                                       HeaveG="{Binding HeaveG}"/>
+                                    <UniformGrid Columns="3" Margin="0,8,0,0">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <TextBlock Text="PITCH" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" HorizontalAlignment="Center"/>
                                         </StackPanel>
-                                    </StackPanel>
-                                </UniformGrid>
-
-                                <DockPanel Margin="0,2">
-                                    <TextBlock Text="THROTTLE" Style="{StaticResource MutedLabel}" Width="78"/>
-                                    <TextBlock Text="{Binding ThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
-                                    <ProgressBar Value="{Binding ThrottlePct, Mode=OneWay}" Maximum="100" VerticalAlignment="Center" Margin="6,0"/>
-                                </DockPanel>
-
-                                <DockPanel Margin="0,4">
-                                    <TextBlock Text="{Binding BoostBarLabel}" Style="{StaticResource MutedLabel}" Width="78"/>
-                                    <TextBlock Text="{Binding BoostOrSkidPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
-                                    <ProgressBar Value="{Binding BoostOrSkidPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" VerticalAlignment="Center" Margin="6,0"/>
-                                </DockPanel>
-
-                                <UniformGrid Columns="3" Margin="0,8,0,0">
-                                    <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="0,0,4,0">
-                                        <TextBlock Text="{Binding BoostOrNitroLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="#475569"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsBoostActive}" Value="True">
-                                                            <Setter Property="Foreground" Value="{StaticResource AccentOrangeBrush}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Border>
-                                    <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="2,0">
-                                        <TextBlock Text="{Binding DriftOrSkidLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="#475569"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsDriftOrSkidActive}" Value="True">
-                                                            <Setter Property="Foreground" Value="{StaticResource AccentCyanBrush}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Border>
-                                    <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="4,0,0,0">
-                                        <TextBlock Text="{Binding WeaponOrOffRoadLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="#475569"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsWeaponOrOffRoadActive}" Value="True">
-                                                            <Setter Property="Foreground" Value="{StaticResource AccentRedBrush}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Border>
-                                </UniformGrid>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Cockpit / ButtKicker ShakeIt Haptics -->
-                        <Border Style="{StaticResource HudCard}">
-                            <StackPanel>
-                                <TextBlock Text="BUTTKICKER / SHAKEIT 4-CORNER OUTPUT" Style="{StaticResource SectionHeader}"/>
-                                <UniformGrid Columns="2">
-                                    <StackPanel Margin="0,0,6,6">
-                                        <TextBlock Text="{Binding ShakerFLLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <ProgressBar Value="{Binding ShakerFLPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="6,0,0,6">
-                                        <TextBlock Text="{Binding ShakerFRLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <ProgressBar Value="{Binding ShakerFRPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,6,0">
-                                        <TextBlock Text="{Binding ShakerRLLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <ProgressBar Value="{Binding ShakerRLPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="6,0,0,0">
-                                        <TextBlock Text="{Binding ShakerRRLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <ProgressBar Value="{Binding ShakerRRPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                </UniformGrid>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-
-                    <!-- RIGHT COLUMN: 6DOF Live Readouts + Real-Time Waveforms + Simulator Controls -->
-                    <Grid Grid.Column="2">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-
-                        <!-- 6DOF Telemetry Bars -->
-                        <Border Grid.Row="0" Style="{StaticResource HudCard}" Margin="0,0,0,10">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="18"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-
-                                <!-- Rotational DOF -->
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="ROTATIONAL DOF (ATTITUDE &amp; RATES)" Style="{StaticResource SectionHeader}"/>
-                                    <DockPanel Margin="0,3">
-                                        <TextBlock Text="PITCH" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+00.0;-00.0; 00.0}°'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding PitchBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
-                                    </DockPanel>
-                                    <DockPanel Margin="0,3">
-                                        <TextBlock Text="ROLL" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+00.0;-00.0; 00.0}°'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding RollBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
-                                    </DockPanel>
-                                    <DockPanel Margin="0,3">
-                                        <TextBlock Text="YAW RATE" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding YawRate, StringFormat='{}{0:+000;-000; 000}°/s'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding YawRateBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
-                                    </DockPanel>
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <TextBlock Text="ROLL" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentAmberBrush}" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <TextBlock Text="YAW" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="{Binding YawDeg, StringFormat='{}{0:000.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentGreenBrush}" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                    </UniformGrid>
                                 </StackPanel>
+                            </Border>
 
-                                <!-- Linear G-Force DOF -->
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="LINEAR G-FORCES (LOCAL ACCELERATION)" Style="{StaticResource SectionHeader}"/>
-                                    <DockPanel Margin="0,3">
-                                        <TextBlock Text="SURGE" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding SurgeG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding SurgeBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                            <!-- Speed / Throttle / Boost or Skid / RPM -->
+                            <Border Style="{StaticResource HudCard}" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <TextBlock Text="PROPULSION, SPEED &amp; WIND SIM" Style="{StaticResource SectionHeader}"/>
+                                    <UniformGrid Columns="2" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <TextBlock Text="SPEED (KM/H)" Style="{StaticResource MutedLabel}"/>
+                                            <TextBlock Text="{Binding SpeedKmh, StringFormat='{}{0:F1}'}" FontFamily="{StaticResource MonoFont}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <TextBlock Text="ENGINE RPM / GEAR" Style="{StaticResource MutedLabel}"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding EngineRpm, StringFormat='{}{0:F0}'}" FontFamily="{StaticResource MonoFont}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
+                                                <TextBlock Text="{Binding GearText, StringFormat=' [G{0}]'}" FontFamily="{StaticResource MonoFont}" FontSize="14" VerticalAlignment="Bottom" Margin="4,0,0,3" Foreground="{StaticResource TextMutedBrush}"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </UniformGrid>
+
+                                    <DockPanel Margin="0,2">
+                                        <TextBlock Text="THROTTLE" Style="{StaticResource MutedLabel}" Width="78"/>
+                                        <TextBlock Text="{Binding ThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
+                                        <ProgressBar Value="{Binding ThrottlePct, Mode=OneWay}" Maximum="100" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
-                                    <DockPanel Margin="0,3">
-                                        <TextBlock Text="SWAY" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding SwayG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding SwayBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
+
+                                    <DockPanel Margin="0,4">
+                                        <TextBlock Text="{Binding BoostBarLabel}" Style="{StaticResource MutedLabel}" Width="78"/>
+                                        <TextBlock Text="{Binding BoostOrSkidPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
+                                        <ProgressBar Value="{Binding BoostOrSkidPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
-                                    <DockPanel Margin="0,3">
-                                        <TextBlock Text="HEAVE" Width="62" Style="{StaticResource MutedLabel}"/>
-                                        <TextBlock Text="{Binding HeaveG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                        <ProgressBar Value="{Binding HeaveBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
-                                    </DockPanel>
+
+                                    <UniformGrid Columns="3" Margin="0,8,0,0">
+                                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="0,0,4,0">
+                                            <TextBlock Text="{Binding BoostOrNitroLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#475569"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsBoostActive}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource AccentOrangeBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="2,0">
+                                            <TextBlock Text="{Binding DriftOrSkidLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#475569"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsDriftOrSkidActive}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource AccentCyanBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="6,4" Margin="4,0,0,0">
+                                            <TextBlock Text="{Binding WeaponOrOffRoadLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#475569"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsWeaponOrOffRoadActive}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource AccentRedBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                    </UniformGrid>
                                 </StackPanel>
-                            </Grid>
-                        </Border>
+                            </Border>
 
-                        <!-- Waveform 1: Linear Forces -->
-                        <Border Grid.Row="1" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="10">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Text="LIVE G-FORCE TELEMETRY STREAM (SURGE / SWAY / HEAVE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
-                                <controls:TelemetryWaveformControl x:Name="ForcesWaveform" Grid.Row="1" Mode="Forces" MinHeight="115"/>
-                            </Grid>
-                        </Border>
+                            <!-- Cockpit / ButtKicker ShakeIt Haptics -->
+                            <Border Style="{StaticResource HudCard}">
+                                <StackPanel>
+                                    <TextBlock Text="BUTTKICKER / SHAKEIT 4-CORNER OUTPUT" Style="{StaticResource SectionHeader}"/>
+                                    <UniformGrid Columns="2">
+                                        <StackPanel Margin="0,0,6,6">
+                                            <TextBlock Text="{Binding ShakerFLLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                            <ProgressBar Value="{Binding ShakerFLPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="6,0,0,6">
+                                            <TextBlock Text="{Binding ShakerFRLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                            <ProgressBar Value="{Binding ShakerFRPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,6,0">
+                                            <TextBlock Text="{Binding ShakerRLLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                            <ProgressBar Value="{Binding ShakerRLPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="6,0,0,0">
+                                            <TextBlock Text="{Binding ShakerRRLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                            <ProgressBar Value="{Binding ShakerRRPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
 
-                        <!-- Waveform 2: Angles -->
-                        <Border Grid.Row="2" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="10">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Text="LIVE ORIENTATION TELEMETRY STREAM (PITCH / ROLL / YAW RATE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
-                                <controls:TelemetryWaveformControl x:Name="AnglesWaveform" Grid.Row="1" Mode="Angles" MinHeight="115"/>
-                            </Grid>
-                        </Border>
+                        <!-- RIGHT COLUMN: 6DOF Readouts + Waveforms + Test Rig Panel -->
+                        <Grid Grid.Column="2">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
 
-                        <!-- Quick Simulator Controls (visible only when TestSimulator active) -->
-                        <Border Grid.Row="3" Style="{StaticResource HudCard}" Visibility="{Binding IsSimulatorMode, Converter={StaticResource BoolToVis}}">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,6">
-                                    <TextBlock Text="TEST SIMULATOR MANEUVER" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
-                                    <ComboBox Width="195" Margin="14,0,0,0" ItemsSource="{Binding SimulatorManeuvers}" SelectedItem="{Binding ActiveManeuver}"/>
-                                    <TextBlock Text="Flight &amp; Racing test maneuvers crossfade smoothly from flat."
-                                               Style="{StaticResource MutedLabel}" HorizontalAlignment="Right"/>
-                                </DockPanel>
+                            <!-- 6DOF Telemetry Bars -->
+                            <Border Grid.Row="0" Style="{StaticResource HudCard}" Margin="0,0,0,10">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="18"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
 
-                                <UniformGrid Columns="3" Visibility="{Binding IsManualSimMode, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
-                                    <StackPanel Margin="0,0,10,4">
-                                        <TextBlock Text="{Binding ManualPitch, StringFormat='Pitch: {0:+0;-0;0}°'}" Style="{StaticResource MutedLabel}"/>
-                                        <Slider Minimum="-60" Maximum="60" Value="{Binding ManualPitch}"/>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="ROTATIONAL DOF (ATTITUDE &amp; RATES)" Style="{StaticResource SectionHeader}"/>
+                                        <DockPanel Margin="0,3">
+                                            <TextBlock Text="PITCH" Width="62" Style="{StaticResource MutedLabel}"/>
+                                            <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+00.0;-00.0; 00.0}°'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                            <ProgressBar Value="{Binding PitchBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,3">
+                                            <TextBlock Text="ROLL" Width="62" Style="{StaticResource MutedLabel}"/>
+                                            <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+00.0;-00.0; 00.0}°'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                            <ProgressBar Value="{Binding RollBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,3">
+                                            <TextBlock Text="YAW RATE" Width="62" Style="{StaticResource MutedLabel}"/>
+                                            <TextBlock Text="{Binding YawRate, StringFormat='{}{0:+000;-000; 000}°/s'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                            <ProgressBar Value="{Binding YawRateBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        </DockPanel>
                                     </StackPanel>
-                                    <StackPanel Margin="0,0,10,4">
-                                        <TextBlock Text="{Binding ManualRoll, StringFormat='Roll: {0:+0;-0;0}°'}" Style="{StaticResource MutedLabel}"/>
-                                        <Slider Minimum="-80" Maximum="80" Value="{Binding ManualRoll}"/>
+
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="LINEAR G-FORCES (LOCAL ACCELERATION)" Style="{StaticResource SectionHeader}"/>
+                                        <DockPanel Margin="0,3">
+                                            <TextBlock Text="SURGE" Width="62" Style="{StaticResource MutedLabel}"/>
+                                            <TextBlock Text="{Binding SurgeG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                            <ProgressBar Value="{Binding SurgeBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,3">
+                                            <TextBlock Text="SWAY" Width="62" Style="{StaticResource MutedLabel}"/>
+                                            <TextBlock Text="{Binding SwayG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                            <ProgressBar Value="{Binding SwayBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,3">
+                                            <TextBlock Text="HEAVE" Width="62" Style="{StaticResource MutedLabel}"/>
+                                            <TextBlock Text="{Binding HeaveG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                            <ProgressBar Value="{Binding HeaveBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                        </DockPanel>
                                     </StackPanel>
-                                    <StackPanel Margin="0,0,0,4">
-                                        <TextBlock Text="{Binding ManualSurgeG, StringFormat='Surge: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
-                                        <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualSurgeG}"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,10,0">
-                                        <TextBlock Text="{Binding ManualSwayG, StringFormat='Sway: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
-                                        <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualSwayG}"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,10,0">
-                                        <TextBlock Text="{Binding ManualHeaveG, StringFormat='Heave: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
-                                        <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualHeaveG}"/>
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <CheckBox Content="Boost" IsChecked="{Binding ManualBoost}" Margin="0,0,14,0"/>
-                                        <CheckBox Content="Weapons" IsChecked="{Binding ManualWeapons}"/>
-                                    </StackPanel>
-                                </UniformGrid>
-                            </StackPanel>
-                        </Border>
+                                </Grid>
+                            </Border>
+
+                            <!-- Waveform 1: Linear Forces -->
+                            <Border Grid.Row="1" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="10">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Text="LIVE G-FORCE TELEMETRY STREAM (SURGE / SWAY / HEAVE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
+                                    <controls:TelemetryWaveformControl x:Name="ForcesWaveform" Grid.Row="1" Mode="Forces" MinHeight="110"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- Waveform 2: Angles -->
+                            <Border Grid.Row="2" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="10">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Text="LIVE ORIENTATION TELEMETRY STREAM (PITCH / ROLL / YAW RATE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
+                                    <controls:TelemetryWaveformControl x:Name="AnglesWaveform" Grid.Row="1" Mode="Angles" MinHeight="110"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- Test Rig Controls (visible ONLY when Test Rig Mode is toggled ON) -->
+                            <Border Grid.Row="3" Style="{StaticResource HudCard}" BorderBrush="{StaticResource AccentAmberBrush}" Visibility="{Binding IsTestRigMode, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="TEST RIG MODE MANEUVER" Foreground="{StaticResource AccentAmberBrush}" FontWeight="Bold" FontSize="11" VerticalAlignment="Center"/>
+                                        <ComboBox Width="195" Margin="14,0,0,0" ItemsSource="{Binding SimulatorManeuvers}" SelectedItem="{Binding ActiveManeuver}"/>
+                                        <Button DockPanel.Dock="Right" Content="Exit Test Rig Mode" Command="{Binding ToggleTestRigModeCommand}" Padding="10,4" FontSize="11" Margin="10,0,0,0"/>
+                                        <TextBlock Text="Starts strictly flat and crossfades smoothly between maneuvers."
+                                                   Style="{StaticResource MutedLabel}" HorizontalAlignment="Right"/>
+                                    </DockPanel>
+
+                                    <UniformGrid Columns="3" Visibility="{Binding IsManualSimMode, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
+                                        <StackPanel Margin="0,0,10,4">
+                                            <TextBlock Text="{Binding ManualPitch, StringFormat='Pitch: {0:+0;-0;0}°'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="-60" Maximum="60" Value="{Binding ManualPitch}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,4">
+                                            <TextBlock Text="{Binding ManualRoll, StringFormat='Roll: {0:+0;-0;0}°'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="-80" Maximum="80" Value="{Binding ManualRoll}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,0,4">
+                                            <TextBlock Text="{Binding ManualSurgeG, StringFormat='Surge: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualSurgeG}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,0">
+                                            <TextBlock Text="{Binding ManualSwayG, StringFormat='Sway: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualSwayG}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,0">
+                                            <TextBlock Text="{Binding ManualHeaveG, StringFormat='Heave: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualHeaveG}"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <CheckBox Content="Boost" IsChecked="{Binding ManualBoost}" Margin="0,0,14,0"/>
+                                            <CheckBox Content="Weapons" IsChecked="{Binding ManualWeapons}"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
                     </Grid>
                 </Grid>
             </TabItem>
 
             <!-- ─────────────────────────────────────────────────────────────────── -->
-            <!-- TAB 2: MOTION TUNING & BUTTKICKER HAPTICS                           -->
+            <!-- TAB 2: GAME SETUP & CONTROLS (100% FILTERED TO ACTIVE GAME!)        -->
             <!-- ─────────────────────────────────────────────────────────────────── -->
-            <TabItem Header="MOTION TUNING &amp; BUTTKICKER">
+            <TabItem Header="2. GAME SETUP &amp; CONTROLS">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
+                    <StackPanel>
+                        <!-- Active Game Connection Method Selector (ONLY shows valid options for THIS game) -->
+                        <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <TextBlock Text="{Binding SelectedGameProfile.DisplayName}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <Border Background="#0E2A3A" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding SelectedGameProfile.GenreDisplayName}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding SelectedConnectionOption.Description}" Foreground="{StaticResource TextMutedBrush}" FontSize="12" TextWrapping="Wrap"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0">
+                                    <TextBlock Text="TELEMETRY HOOK METHOD FOR THIS GAME" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,4"/>
+                                    <ComboBox Width="340"
+                                              ItemsSource="{Binding GameConnectionOptions}"
+                                              DisplayMemberPath="DisplayName"
+                                              SelectedItem="{Binding SelectedConnectionOption}"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- PANEL A: MAME LUA PLUGIN (Visible ONLY for MAME Arcade Racing + MameTcpHook) -->
+                        <Border Style="{StaticResource HudCard}" Visibility="{Binding ShowMameHookPanel, Converter={StaticResource BoolToVis}}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="420"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="MAME LUA PLUGIN — OUTRUN, DAYTONA, SEGA RALLY &amp; ARCADE RACERS" Style="{StaticResource SectionHeader}"/>
+                                    <TextBlock TextWrapping="Wrap" Style="{StaticResource MutedLabel}" Margin="0,0,0,12"
+                                               Text="Works with stock MAME (no patched binary needed). Streams real OutRun game state, speed, steering, Low/High gear, tire skidding, off-road gravel, and cabinet FFB motors at 60 Hz over local TCP."/>
+
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="12"/>
+                                            <ColumnDefinition Width="120"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="MAME Installation Folder (contains mame.exe)" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding Config.Hooks.MameInstallPath}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="TCP Bridge Port" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding Config.Hooks.MameTcpPort}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <TextBlock Text="LIVE MAME CONNECTION" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                            <TextBlock Text="{Binding MameHookStatusText}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                        <Button Style="{StaticResource PrimaryButton}" Content="1-Click Install MAME Plugin" Command="{Binding InstallMamePluginCommand}" Padding="16,8" Margin="0,0,10,0"/>
+                                        <Button Content="Open Hooks Folder" Command="{Binding OpenHooksFolderCommand}" Margin="0,0,10,0"/>
+                                        <Button Content="Save Settings" Command="{Binding SaveConfigCommand}"/>
+                                    </StackPanel>
+
+                                    <TextBlock Text="{Binding MameInstallMessage}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"/>
+                                </StackPanel>
+
+                                <Border Grid.Column="2" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                                    <StackPanel>
+                                        <TextBlock Text="QUICK START FOR OUTRUN &amp; MAME" Style="{StaticResource SectionHeader}"/>
+                                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="20">
+                                            <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="1."/>
+                                            <Run Text=" Set your MAME folder and click '1-Click Install MAME Plugin'."/>
+                                            <LineBreak/><LineBreak/>
+                                            <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="2."/>
+                                            <Run Text=" Launch MAME with:"/>
+                                            <LineBreak/>
+                                            <Run FontFamily="Consolas" Foreground="{StaticResource AccentCyanBrush}" Text="   mame.exe -plugin simhub_bridge outrun"/>
+                                            <LineBreak/>
+                                            <Run Text="   (Or enable 'SimHub Telemetry Bridge' in MAME's Plugins menu.)"/>
+                                            <LineBreak/><LineBreak/>
+                                            <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="3."/>
+                                            <Run Text=" Supported automatically: OutRun, Turbo OutRun, Daytona USA, Sega Rally, Power Drift, Super Hang-On, Pole Position, Ridge Racer, Cruis'n &amp; Chase HQ."/>
+                                            <LineBreak/><LineBreak/>
+                                            <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Tip:"/>
+                                            <Run Text=" Adjust Car Skid Motion and Speed ButtKicker Road Rumble on Tab 3 (Motion &amp; ButtKicker)."/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- PANEL B: ACE COMBAT 7 / 8 UE4SS HOOK (Visible ONLY for AC7 or AC8 + ExternalHookUdp) -->
+                        <Border Style="{StaticResource HudCard}" Visibility="{Binding ShowAceCombatHookPanel, Converter={StaticResource BoolToVis}}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="420"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="{Binding AceCombatHookHeader}" Style="{StaticResource SectionHeader}"/>
+                                    <TextBlock Text="{Binding AceCombatHookSteps}" TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="21" Margin="0,0,0,12"/>
+
+                                    <DockPanel Margin="0,0,0,12">
+                                        <TextBlock Text="External Hook UDP Port:" Style="{StaticResource MutedLabel}" Width="155"/>
+                                        <TextBox Text="{Binding Config.Hooks.ExternalUdpPort}" Width="100" HorizontalAlignment="Left"/>
+                                    </DockPanel>
+
+                                    <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <TextBlock Text="LIVE UNREAL HOOK STATUS" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                            <TextBlock Text="{Binding ExternalHookStatusText}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Style="{StaticResource PrimaryButton}" Content="Open Hooks Folder" Command="{Binding OpenHooksFolderCommand}" Padding="16,8" Margin="0,0,10,0"/>
+                                        <Button Content="Save Port Settings" Command="{Binding SaveConfigCommand}"/>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <Border Grid.Column="2" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                                    <StackPanel>
+                                        <TextBlock Text="ONLINE MULTIPLAYER / NO-MOD OPTION" Style="{StaticResource SectionHeader}"/>
+                                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="20"
+                                                   Text="Prefer zero modding or flying online multiplayer? Switch the 'Telemetry Hook Method' dropdown above to 'HOTAS / Gamepad Jet Physics' — it immediately switches to supersonic jet dynamics, afterburner thrust, and high-G stall buffet driven straight from your HOTAS or gamepad."/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- PANEL C: WING COMMANDER SAGA FS2OPEN HOOK (Visible ONLY for Wing Commander + ExternalHookUdp) -->
+                        <Border Style="{StaticResource HudCard}" Visibility="{Binding ShowWingCommanderSagaPanel, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="WING COMMANDER SAGA (FREESPACE 2 OPEN) DIRECT HOOK" Style="{StaticResource SectionHeader}"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="21" Margin="0,0,0,12"
+                                           Text="1. Click 'Open Hooks Folder' below and open hooks\wingcommander\.&#x0a;2. Copy wc_telemetry-sct.tbm into &lt;Wing Commander Saga&gt;\data\tables\.&#x0a;3. Launch Wing Commander Saga — live 6DOF pitch, roll, yaw, velocity, and afterburner stream automatically over UDP 20791!"/>
+
+                                <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="LIVE WING COMMANDER SAGA HOOK STATUS" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding ExternalHookStatusText}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Style="{StaticResource PrimaryButton}" Content="Open Hooks Folder" Command="{Binding OpenHooksFolderCommand}" Padding="16,8" Margin="0,0,10,0"/>
+                                    <TextBlock Text="Playing classic DOSBox Wing Commander 1–4 / Privateer / Prophecy? Switch the dropdown above to 'DOSBox / GOG HOTAS Physics'."
+                                               Style="{StaticResource MutedLabel}" Margin="8,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- PANEL D: OFFLINE MEMORY READER & 4x4 MATRIX SCANNER (Visible ONLY when MemoryReader selected) -->
+                        <Grid Visibility="{Binding ShowMemoryReaderPanel, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="420"/>
+                                <ColumnDefinition Width="14"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Style="{StaticResource HudCard}">
+                                <StackPanel>
+                                    <TextBlock Text="DIRECT PROCESS MEMORY READER" Style="{StaticResource SectionHeader}"/>
+                                    <TextBlock TextWrapping="Wrap" Foreground="{StaticResource AccentAmberBrush}" FontSize="11" Margin="0,0,0,10"
+                                               Text="Single-player / offline only (Easy Anti-Cheat blocks external reads in Squadrons online). Rebel Galaxy Outlaw has no anti-cheat and works directly with the Matrix Scanner."/>
+
+                                    <TextBlock Text="Target Process Name (without .exe)" Style="{StaticResource MutedLabel}"/>
+                                    <TextBox Text="{Binding Config.MemoryProfile.ProcessName}" Margin="0,3,0,8"/>
+
+                                    <TextBlock Text="Main Module Base Offset (Hex)" Style="{StaticResource MutedLabel}"/>
+                                    <TextBox Text="{Binding Config.MemoryProfile.BaseOffsetHex}" Margin="0,3,0,8"/>
+
+                                    <TextBlock Text="Pointer Chain Offsets (comma-separated Hex)" Style="{StaticResource MutedLabel}"/>
+                                    <TextBox Text="{Binding Config.MemoryProfile.PointerOffsetsHex}" Margin="0,3,0,8"/>
+
+                                    <TextBlock Text="Direct Matrix Address Override (from Scanner)" Style="{StaticResource MutedLabel}"/>
+                                    <DockPanel Margin="0,3,0,10">
+                                        <Button Content="Clear" Command="{Binding ClearDirectAddressCommand}" DockPanel.Dock="Right" Margin="6,0,0,0"/>
+                                        <TextBox Text="{Binding Config.MemoryProfile.DirectMatrixAddressHex}"/>
+                                    </DockPanel>
+
+                                    <CheckBox Content="Swap Frostbite X/Z Axes (checked for Squadrons, unchecked for RGO)" IsChecked="{Binding Config.MemoryProfile.SwapFrostbiteXZAxes}"/>
+                                    <CheckBox Content="Invert Pitch" IsChecked="{Binding Config.MemoryProfile.InvertPitch}"/>
+                                    <CheckBox Content="Invert Roll" IsChecked="{Binding Config.MemoryProfile.InvertRoll}"/>
+                                    <CheckBox Content="Invert Yaw" IsChecked="{Binding Config.MemoryProfile.InvertYaw}"/>
+
+                                    <Border Background="#0B1018" CornerRadius="5" Padding="8" Margin="0,10,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="LIVE ATTACHMENT" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                            <TextBlock Text="{Binding MemoryAttachedInfo}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Style="{StaticResource PrimaryButton}" Content="Force Re-Resolve" Command="{Binding ForceReResolveCommand}" Margin="0,0,8,0"/>
+                                        <Button Content="Save Profile" Command="{Binding SaveConfigCommand}"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Column="2" Style="{StaticResource HudCard}">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="260"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Text="INTERACTIVE 4x4 TRANSFORM MATRIX SCANNER" Style="{StaticResource SectionHeader}"/>
+                                    <TextBlock Grid.Row="1" TextWrapping="Wrap" Style="{StaticResource MutedLabel}" Margin="0,0,0,10"
+                                               Text="1) Enter space flight and fly straight, click '1. Scan Orthonormal Matrices'. 2) Pitch, roll, and fly for 2 seconds, then click '2. Filter Moving'. 3) Select your ship matrix and click '3. Lock Selected Address'."/>
+
+                                    <StackPanel Grid.Row="2" Margin="0,0,0,8">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <Button Style="{StaticResource PrimaryButton}" Content="1. Scan Orthonormal Matrices" Command="{Binding ScanMemoryCommand}" Margin="0,0,8,0"/>
+                                            <Button Content="2. Filter Moving" Command="{Binding FilterMemoryCommand}" Margin="0,0,8,0"/>
+                                            <Button Content="3. Lock Selected Address" Command="{Binding LockCandidateCommand}"/>
+                                        </StackPanel>
+                                        <ProgressBar Value="{Binding ScanProgress, Mode=OneWay}" Maximum="100" Margin="0,0,0,6"/>
+                                        <TextBlock Text="{Binding ScannerStatus}" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" TextWrapping="Wrap"/>
+                                    </StackPanel>
+
+                                    <ListBox Grid.Row="3"
+                                             Background="#0A0F18"
+                                             Foreground="{StaticResource TextPrimaryBrush}"
+                                             BorderBrush="{StaticResource BorderBrushSubtle}"
+                                             FontFamily="{StaticResource MonoFont}"
+                                             FontSize="11"
+                                             ItemsSource="{Binding ScannerCandidates}"
+                                             SelectedItem="{Binding SelectedCandidate}"
+                                             DisplayMemberPath="Summary"/>
+
+                                    <TextBlock Grid.Row="4" Text="Tip: Run this app as Administrator if OpenProcess fails in offline mode." Style="{StaticResource MutedLabel}" Margin="0,8,0,0"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
+
+                        <!-- PANEL E: CONTROLLER / HOTAS / WHEEL PHYSICS (Visible ONLY when ControllerPhysics selected) -->
+                        <Grid Visibility="{Binding ShowControllerPhysicsPanel, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="14"/>
+                                <ColumnDefinition Width="380"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Style="{StaticResource HudCard}">
+                                <StackPanel>
+                                    <TextBlock Text="VEHICLE PRESET &amp; CONTROLLER AXIS MAPPING" Style="{StaticResource SectionHeader}"/>
+
+                                    <DockPanel Margin="0,0,0,10">
+                                        <TextBlock Text="{Binding VehiclePresetLabel}" Style="{StaticResource MutedLabel}" Width="270"/>
+                                        <ComboBox ItemsSource="{Binding VehiclePresetNames}" SelectedItem="{Binding SelectedVehiclePresetName}"/>
+                                    </DockPanel>
+
+                                    <UniformGrid Columns="2" Margin="0,0,0,8">
+                                        <StackPanel Margin="0,0,10,8">
+                                            <TextBlock Text="WinMM Joystick / Wheel Device Index (0..15)" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding Config.Hotas.JoystickIndex}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="10,0,0,8">
+                                            <TextBlock Text="{Binding Config.Hotas.Deadzone, StringFormat='Stick / Wheel Deadzone: {0:P0}'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0.0" Maximum="0.25" Value="{Binding Config.Hotas.Deadzone}" Margin="0,6,0,0"/>
+                                        </StackPanel>
+
+                                        <StackPanel Margin="0,0,10,8" Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Pitch Axis Slot" Style="{StaticResource MutedLabel}"/>
+                                            <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.PitchAxis}" Margin="0,3,0,2"/>
+                                            <CheckBox Content="Invert Pitch" IsChecked="{Binding Config.Hotas.InvertPitchAxis}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Margin="10,0,0,8">
+                                            <TextBlock Text="{Binding RollOrSteerAxisLabel}" Style="{StaticResource MutedLabel}"/>
+                                            <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.RollAxis}" Margin="0,3,0,2"/>
+                                            <CheckBox Content="{Binding RollOrSteerInvertLabel}" IsChecked="{Binding Config.Hotas.InvertRollAxis}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Margin="0,0,10,8" Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Yaw / Rudder Axis Slot" Style="{StaticResource MutedLabel}"/>
+                                            <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.YawAxis}" Margin="0,3,0,2"/>
+                                            <CheckBox Content="Invert Yaw" IsChecked="{Binding Config.Hotas.InvertYawAxis}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Margin="10,0,0,8">
+                                            <TextBlock Text="{Binding ThrottleOrGasAxisLabel}" Style="{StaticResource MutedLabel}"/>
+                                            <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.ThrottleAxis}" Margin="0,3,0,2"/>
+                                            <CheckBox Content="{Binding ThrottleOrGasInvertLabel}" IsChecked="{Binding Config.Hotas.InvertThrottleAxis}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Margin="0,0,10,8" Visibility="{Binding ShowBrakeAxis, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="{Binding BrakeOrAirbrakeLabel}" Style="{StaticResource MutedLabel}"/>
+                                            <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.BrakeAxis}" Margin="0,3,0,2"/>
+                                            <CheckBox Content="Invert Brake" IsChecked="{Binding Config.Hotas.InvertBrakeAxis}"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+
+                                    <UniformGrid Columns="4" Margin="0,0,0,10">
+                                        <StackPanel Margin="0,0,6,0">
+                                            <TextBlock Text="{Binding Btn1Label}" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding Config.Hotas.PrimaryFireButton}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="3,0">
+                                            <TextBlock Text="{Binding Btn2Label}" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding Config.Hotas.BoostButton}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="3,0">
+                                            <TextBlock Text="{Binding Btn3Label}" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding Config.Hotas.DriftButton}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="6,0,0,0">
+                                            <TextBlock Text="{Binding Btn4Label}" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding Config.Hotas.AuxFireButton}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+
+                                    <CheckBox Content="Allow XInput Gamepad Fallback (RT=Gas/Boost, LT=Brake/Drift, Left Stick=Pitch/Steer)" IsChecked="{Binding Config.Hotas.UseXInputGamepad}"/>
+                                    <CheckBox Content="Allow Keyboard Fallback (Arrows/WASD, S/Down=Brake, Shift=Boost, C=Drift, Space=Fire)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                        <Button Style="{StaticResource PrimaryButton}" Content="Save Controller Config" Command="{Binding SaveConfigCommand}" Margin="0,0,8,0"/>
+                                        <Button Content="Reset Vehicle Attitude" Command="{Binding ResetFlightAttitudeCommand}"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Detected Devices + Live Raw Bars -->
+                            <StackPanel Grid.Column="2">
+                                <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,6">
+                                            <TextBlock Text="DETECTED CONTROLLERS" Style="{StaticResource SectionHeader}" Margin="0"/>
+                                            <Button Content="Refresh" Command="{Binding RefreshDevicesCommand}" Padding="8,2" FontSize="11" HorizontalAlignment="Right"/>
+                                        </DockPanel>
+                                        <ListBox Height="120" Background="#0A0F18" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderBrushSubtle}"
+                                                 FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                                 ItemsSource="{Binding DetectedDevices}"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource HudCard}">
+                                    <StackPanel>
+                                        <TextBlock Text="LIVE RAW CONTROLLER INPUT" Style="{StaticResource SectionHeader}"/>
+                                        <TextBlock Text="{Binding RawInputDeviceName, StringFormat='Active: {0}'}" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" Margin="0,0,0,8"/>
+
+                                        <StackPanel Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Pitch Input" Style="{StaticResource MutedLabel}"/>
+                                            <ProgressBar Value="{Binding RawInputPitchBar, Mode=OneWay}" Maximum="100" Margin="0,2,0,7"/>
+                                        </StackPanel>
+
+                                        <TextBlock Text="{Binding RollOrSteerAxisLabel}" Style="{StaticResource MutedLabel}"/>
+                                        <ProgressBar Value="{Binding RawInputRollBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" Margin="0,2,0,7"/>
+
+                                        <StackPanel Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Yaw / Rudder Input" Style="{StaticResource MutedLabel}"/>
+                                            <ProgressBar Value="{Binding RawInputYawBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Margin="0,2,0,7"/>
+                                        </StackPanel>
+
+                                        <TextBlock Text="{Binding ThrottleOrGasAxisLabel}" Style="{StaticResource MutedLabel}"/>
+                                        <ProgressBar Value="{Binding RawInputThrottlePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,2,0,7"/>
+
+                                        <StackPanel Visibility="{Binding ShowBrakeAxis, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="{Binding BrakeOrAirbrakeLabel}" Style="{StaticResource MutedLabel}"/>
+                                            <ProgressBar Value="{Binding RawInputBrakePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ─────────────────────────────────────────────────────────────────── -->
+            <!-- TAB 3: MOTION & BUTTKICKER                                          -->
+            <!-- ─────────────────────────────────────────────────────────────────── -->
+            <TabItem Header="3. MOTION &amp; BUTTKICKER">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -506,7 +958,7 @@
                                 <StackPanel>
                                     <TextBlock Text="SHAKEIT / BUTTKICKER HAPTICS MAPPING" Style="{StaticResource SectionHeader}"/>
                                     <CheckBox Content="Engine RPM Vibration (maps throttle / car speed &amp; RPM to SimHub Engine RPM)" IsChecked="{Binding Config.Tuning.EnableEngineRpmVibration}"/>
-                                    <CheckBox Content="Gear-Shift &amp; Boost Kick (sends Low/High gears for OutRun, or Boost shift for flight)" IsChecked="{Binding Config.Tuning.EnableBoostGearKick}"/>
+                                    <CheckBox Content="Gear-Shift &amp; Boost Kick (Low/High gears for OutRun, or Boost shift for flight)" IsChecked="{Binding Config.Tuning.EnableBoostGearKick}"/>
                                     <CheckBox Content="Weapon Fire / Tire Skid ABS Pulses (SimHub ABS channel on lasers or car skid)" IsChecked="{Binding Config.Tuning.EnableWeaponAbsHaptics}"/>
                                     <CheckBox Content="4-Corner Suspension Shakers (Cannons/Thrusters OR Road/Skid/Off-Road ButtKicker)" IsChecked="{Binding Config.Tuning.EnableSuspensionHaptics}"/>
 
@@ -525,398 +977,165 @@
             </TabItem>
 
             <!-- ─────────────────────────────────────────────────────────────────── -->
-            <!-- TAB 3: GAME HOOKS (MAME / AC7 / AC8 / WC) & MEMORY SCANNER          -->
+            <!-- TAB 4: SIMHUB & HEALTH CHECK                                        -->
             <!-- ─────────────────────────────────────────────────────────────────── -->
-            <TabItem Header="GAME HOOKS &amp; MEMORY SCANNER">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
-                    <StackPanel>
-                        <!-- TOP ROW: MAME Lua Plugin + External Game Hooks (AC7/AC8/WC Saga) -->
-                        <Grid Margin="0,0,0,12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="14"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-
-                            <!-- MAME Arcade Racing Hook -->
-                            <Border Grid.Column="0" Style="{StaticResource HudCard}">
-                                <StackPanel>
-                                    <TextBlock Text="MAME LUA PLUGIN (OUTRUN, DAYTONA, SEGA RALLY &amp; CLASSICS)" Style="{StaticResource SectionHeader}"/>
-                                    <TextBlock TextWrapping="Wrap" Style="{StaticResource MutedLabel}" Margin="0,0,0,8"
-                                               Text="Works with stock MAME (no patched binary needed). Streams real OutRun game state, speed, steering, Low/High gear, tire skidding, off-road gravel, and cabinet FFB motors at 60 Hz over local TCP."/>
-
-                                    <Grid Margin="0,0,0,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="10"/>
-                                            <ColumnDefinition Width="105"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0">
-                                            <TextBlock Text="MAME Installation Folder (contains mame.exe)" Style="{StaticResource MutedLabel}"/>
-                                            <TextBox Text="{Binding Config.Hooks.MameInstallPath}" Margin="0,3,0,0"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2">
-                                            <TextBlock Text="TCP Bridge Port" Style="{StaticResource MutedLabel}"/>
-                                            <TextBox Text="{Binding Config.Hooks.MameTcpPort}" Margin="0,3,0,0"/>
-                                        </StackPanel>
-                                    </Grid>
-
-                                    <Border Background="#0B1018" CornerRadius="5" Padding="8" Margin="0,0,0,8">
-                                        <StackPanel>
-                                            <TextBlock Text="MAME HOOK STATUS" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                            <TextBlock Text="{Binding MameHookStatusText}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                    </Border>
-
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <Button Style="{StaticResource PrimaryButton}" Content="1-Click Install MAME Plugin" Command="{Binding InstallMamePluginCommand}" Margin="0,0,8,0"/>
-                                        <Button Content="Open Hooks Folder" Command="{Binding OpenHooksFolderCommand}"/>
-                                    </StackPanel>
-
-                                    <TextBlock Text="{Binding MameInstallMessage}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"/>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- External UDP Hook (Ace Combat 7/8 & Wing Commander Saga) -->
-                            <Border Grid.Column="2" Style="{StaticResource HudCard}">
-                                <StackPanel>
-                                    <TextBlock Text="EXTERNAL GAME HOOKS (ACE COMBAT 7 / 8 &amp; WING COMMANDER SAGA)" Style="{StaticResource SectionHeader}"/>
-                                    <TextBlock TextWrapping="Wrap" Style="{StaticResource MutedLabel}" Margin="0,0,0,8"
-                                               Text="Shipped in app\hooks\: UE4SS Lua hooks for Ace Combat 7 (unreal\ac7_telemetry_hook.lua) &amp; Ace Combat 8 UE5 (unreal\ac8_telemetry_hook.lua), plus FreeSpace 2 Open scripting table for Wing Commander Saga (wingcommander\wc_telemetry-sct.tbm)."/>
-
-                                    <Grid Margin="0,0,0,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="150"/>
-                                            <ColumnDefinition Width="12"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0">
-                                            <TextBlock Text="External Hook UDP Port" Style="{StaticResource MutedLabel}"/>
-                                            <TextBox Text="{Binding Config.Hooks.ExternalUdpPort}" Margin="0,3,0,0"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
-                                            <StackPanel Orientation="Horizontal">
-                                                <Button Style="{StaticResource PrimaryButton}" Content="{Binding ActiveGameRecommendedSourceText}" Command="{Binding ApplyRecommendedSourceCommand}" Margin="0,0,8,0"/>
-                                                <Button Content="Open Hooks Folder" Command="{Binding OpenHooksFolderCommand}"/>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Grid>
-
-                                    <Border Background="#0B1018" CornerRadius="5" Padding="8" Margin="0,0,0,8">
-                                        <StackPanel>
-                                            <TextBlock Text="EXTERNAL UDP HOOK STATUS" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                            <TextBlock Text="{Binding ExternalHookStatusText}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                    </Border>
-
-                                    <TextBlock Text="ACTIVE GAME HOOK GUIDE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,2,0,3"/>
-                                    <TextBlock Text="{Binding ActiveGameHookNotes}" TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11"/>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-
-                        <!-- BOTTOM ROW: Offline Memory Reader & 2-Stage Matrix Scanner -->
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="420"/>
-                                <ColumnDefinition Width="14"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-
-                            <!-- Pointer Chain Config -->
-                            <Border Grid.Column="0" Style="{StaticResource HudCard}">
-                                <StackPanel>
-                                    <TextBlock Text="OFFLINE PROCESS MEMORY READER (SQUADRONS / RGO / SINGLE-PLAYER)" Style="{StaticResource SectionHeader}"/>
-                                    <TextBlock TextWrapping="Wrap" Foreground="{StaticResource AccentAmberBrush}" FontSize="11" Margin="0,0,0,10"
-                                               Text="Single-player / offline only: Easy Anti-Cheat blocks external memory reads online. Rebel Galaxy Outlaw has no anti-cheat and works with the 2-stage Matrix Scanner below. For online play, use ControllerPhysics."/>
-
-                                    <TextBlock Text="Target Process Name (without .exe)" Style="{StaticResource MutedLabel}"/>
-                                    <TextBox Text="{Binding Config.MemoryProfile.ProcessName}" Margin="0,3,0,8"/>
-
-                                    <TextBlock Text="Main Module Base Offset (Hex)" Style="{StaticResource MutedLabel}"/>
-                                    <TextBox Text="{Binding Config.MemoryProfile.BaseOffsetHex}" Margin="0,3,0,8"/>
-
-                                    <TextBlock Text="Pointer Chain Offsets (comma-separated Hex)" Style="{StaticResource MutedLabel}"/>
-                                    <TextBox Text="{Binding Config.MemoryProfile.PointerOffsetsHex}" Margin="0,3,0,8"/>
-
-                                    <TextBlock Text="Direct Matrix Address Override (from Scanner, optional)" Style="{StaticResource MutedLabel}"/>
-                                    <DockPanel Margin="0,3,0,10">
-                                        <Button Content="Clear" Command="{Binding ClearDirectAddressCommand}" DockPanel.Dock="Right" Margin="6,0,0,0"/>
-                                        <TextBox Text="{Binding Config.MemoryProfile.DirectMatrixAddressHex}"/>
-                                    </DockPanel>
-
-                                    <CheckBox Content="Swap Frostbite X/Z Axes (checked for Squadrons, unchecked for RGO/UE)" IsChecked="{Binding Config.MemoryProfile.SwapFrostbiteXZAxes}"/>
-                                    <CheckBox Content="Invert Pitch" IsChecked="{Binding Config.MemoryProfile.InvertPitch}"/>
-                                    <CheckBox Content="Invert Roll" IsChecked="{Binding Config.MemoryProfile.InvertRoll}"/>
-                                    <CheckBox Content="Invert Yaw" IsChecked="{Binding Config.MemoryProfile.InvertYaw}"/>
-
-                                    <Border Background="#0B1018" CornerRadius="5" Padding="8" Margin="0,10,0,10">
-                                        <StackPanel>
-                                            <TextBlock Text="LIVE ATTACHMENT" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
-                                            <TextBlock Text="{Binding MemoryAttachedInfo}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}"/>
-                                        </StackPanel>
-                                    </Border>
-
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button Style="{StaticResource PrimaryButton}" Content="Force Re-Resolve" Command="{Binding ForceReResolveCommand}" Margin="0,0,8,0"/>
-                                        <Button Content="Save Profile" Command="{Binding SaveConfigCommand}"/>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- Interactive 2-Stage Matrix Scanner -->
-                            <Border Grid.Column="2" Style="{StaticResource HudCard}">
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="240"/>
-                                        <RowDefinition Height="Auto"/>
-                                    </Grid.RowDefinitions>
-
-                                    <TextBlock Grid.Row="0" Text="INTERACTIVE 4x4 TRANSFORM MATRIX SCANNER (BUILD-INDEPENDENT)" Style="{StaticResource SectionHeader}"/>
-                                    <TextBlock Grid.Row="1" TextWrapping="Wrap" Style="{StaticResource MutedLabel}" Margin="0,0,0,10"
-                                               Text="Works with Squadrons (offline), Rebel Galaxy Outlaw, or any 3D flight/space sim: 1) Enter flight and fly straight, click '1. Scan Orthonormal Matrices'. 2) Pitch/roll/fly for 2 seconds, then click '2. Filter Moving'. 3) Select the moving ship matrix and click '3. Lock Selected Address'."/>
-
-                                    <StackPanel Grid.Row="2" Margin="0,0,0,8">
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                            <Button Style="{StaticResource PrimaryButton}" Content="1. Scan Orthonormal Matrices" Command="{Binding ScanMemoryCommand}" Margin="0,0,8,0"/>
-                                            <Button Content="2. Filter Moving" Command="{Binding FilterMemoryCommand}" Margin="0,0,8,0"/>
-                                            <Button Content="3. Lock Selected Address" Command="{Binding LockCandidateCommand}"/>
-                                        </StackPanel>
-                                        <ProgressBar Value="{Binding ScanProgress, Mode=OneWay}" Maximum="100" Margin="0,0,0,6"/>
-                                        <TextBlock Text="{Binding ScannerStatus}" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" TextWrapping="Wrap"/>
-                                    </StackPanel>
-
-                                    <ListBox Grid.Row="3"
-                                             Background="#0A0F18"
-                                             Foreground="{StaticResource TextPrimaryBrush}"
-                                             BorderBrush="{StaticResource BorderBrushSubtle}"
-                                             FontFamily="{StaticResource MonoFont}"
-                                             FontSize="11"
-                                             ItemsSource="{Binding ScannerCandidates}"
-                                             SelectedItem="{Binding SelectedCandidate}"
-                                             DisplayMemberPath="Summary"/>
-
-                                    <TextBlock Grid.Row="4" Text="Tip: Run this app as Administrator if OpenProcess fails in offline mode." Style="{StaticResource MutedLabel}" Margin="0,8,0,0"/>
-                                </Grid>
-                            </Border>
-                        </Grid>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-
-            <!-- ─────────────────────────────────────────────────────────────────── -->
-            <!-- TAB 4: CONTROLLER / HOTAS / WHEEL PHYSICS (ONLINE-SAFE)             -->
-            <!-- ─────────────────────────────────────────────────────────────────── -->
-            <TabItem Header="CONTROLLER / HOTAS / WHEEL">
+            <TabItem Header="4. SIMHUB &amp; HEALTH CHECK">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="14"/>
-                            <ColumnDefinition Width="380"/>
+                            <ColumnDefinition Width="470"/>
                         </Grid.ColumnDefinitions>
 
+                        <!-- LEFT: Automated Configuration Verification Checklist -->
                         <Border Grid.Column="0" Style="{StaticResource HudCard}">
                             <StackPanel>
-                                <TextBlock Text="MULTI-GENRE VEHICLE PHYSICS &amp; CONTROLLER AXIS MAPPING" Style="{StaticResource SectionHeader}"/>
-
-                                <DockPanel Margin="0,0,0,10">
-                                    <TextBlock Text="{Binding VehiclePresetLabel}" Style="{StaticResource MutedLabel}" Width="270"/>
-                                    <ComboBox ItemsSource="{Binding VehiclePresetNames}" SelectedItem="{Binding SelectedVehiclePresetName}"/>
+                                <DockPanel Margin="0,0,0,8">
+                                    <Button DockPanel.Dock="Right" Content="Re-Check Now" Command="{Binding RecheckSimHubCommand}" Padding="10,4" FontSize="11"/>
+                                    <TextBlock Text="AUTOMATED SIMHUB CONFIGURATION VERIFICATION" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
                                 </DockPanel>
 
-                                <UniformGrid Columns="2" Margin="0,0,0,8">
-                                    <StackPanel Margin="0,0,10,8">
-                                        <TextBlock Text="WinMM Joystick / Wheel Device Index (0..15)" Style="{StaticResource MutedLabel}"/>
-                                        <TextBox Text="{Binding Config.Hotas.JoystickIndex}" Margin="0,3,0,0"/>
+                                <!-- Overall Health Summary Box -->
+                                <Border Background="#0B1018" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSimHubReady}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SimHubHealthBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSimHubReady}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource AccentGreenBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding SimHubHealthSummaryDetail}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                            <TextBlock Text="Installed in SimHub: " Style="{StaticResource MutedLabel}" FontSize="10"/>
+                                            <TextBlock Text="{Binding SimHubInstalledNameText}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentCyanBrush}"/>
+                                        </StackPanel>
                                     </StackPanel>
-                                    <StackPanel Margin="10,0,0,8">
-                                        <TextBlock Text="{Binding Config.Hotas.Deadzone, StringFormat='Stick / Wheel Deadzone: {0:P0}'}" Style="{StaticResource MutedLabel}"/>
-                                        <Slider Minimum="0.0" Maximum="0.25" Value="{Binding Config.Hotas.Deadzone}" Margin="0,6,0,0"/>
-                                    </StackPanel>
+                                </Border>
 
-                                    <StackPanel Margin="0,0,10,8">
-                                        <TextBlock Text="Pitch Axis Slot (Flight / Jet)" Style="{StaticResource MutedLabel}"/>
-                                        <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.PitchAxis}" Margin="0,3,0,2"/>
-                                        <CheckBox Content="Invert Pitch" IsChecked="{Binding Config.Hotas.InvertPitchAxis}"/>
-                                    </StackPanel>
+                                <!-- Itemized Live Checks -->
+                                <ItemsControl ItemsSource="{Binding SimHubHealthChecks}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="9,7" Margin="0,0,0,6">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="52"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
 
-                                    <StackPanel Margin="10,0,0,8">
-                                        <TextBlock Text="Roll / Steering Wheel Axis Slot" Style="{StaticResource MutedLabel}"/>
-                                        <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.RollAxis}" Margin="0,3,0,2"/>
-                                        <CheckBox Content="Invert Roll / Steering" IsChecked="{Binding Config.Hotas.InvertRollAxis}"/>
-                                    </StackPanel>
+                                                    <Border Grid.Column="0" CornerRadius="4" Padding="4,2" VerticalAlignment="Top" HorizontalAlignment="Left" MinWidth="42">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="#7F1D1D"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding StatusBadge}" Value="OK">
+                                                                        <Setter Property="Background" Value="#14532D"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusBadge}" Value="WARN">
+                                                                        <Setter Property="Background" Value="#78350F"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <TextBlock Text="{Binding StatusBadge}" HorizontalAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                                    </Border>
 
-                                    <StackPanel Margin="0,0,10,8">
-                                        <TextBlock Text="Yaw / Rudder Axis Slot" Style="{StaticResource MutedLabel}"/>
-                                        <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.YawAxis}" Margin="0,3,0,2"/>
-                                        <CheckBox Content="Invert Yaw" IsChecked="{Binding Config.Hotas.InvertYawAxis}"/>
-                                    </StackPanel>
-
-                                    <StackPanel Margin="10,0,0,8">
-                                        <TextBlock Text="Throttle / Gas Pedal Axis Slot" Style="{StaticResource MutedLabel}"/>
-                                        <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.ThrottleAxis}" Margin="0,3,0,2"/>
-                                        <CheckBox Content="Invert Throttle / Gas" IsChecked="{Binding Config.Hotas.InvertThrottleAxis}"/>
-                                    </StackPanel>
-
-                                    <StackPanel Margin="0,0,10,8">
-                                        <TextBlock Text="Brake Pedal / Airbrake Axis Slot" Style="{StaticResource MutedLabel}"/>
-                                        <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.BrakeAxis}" Margin="0,3,0,2"/>
-                                        <CheckBox Content="Invert Brake Pedal" IsChecked="{Binding Config.Hotas.InvertBrakeAxis}"/>
-                                    </StackPanel>
-                                </UniformGrid>
-
-                                <UniformGrid Columns="4" Margin="0,0,0,10">
-                                    <StackPanel Margin="0,0,6,0">
-                                        <TextBlock Text="Fire / Shift Up" Style="{StaticResource MutedLabel}"/>
-                                        <TextBox Text="{Binding Config.Hotas.PrimaryFireButton}" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="3,0">
-                                        <TextBlock Text="Boost / Nitro" Style="{StaticResource MutedLabel}"/>
-                                        <TextBox Text="{Binding Config.Hotas.BoostButton}" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="3,0">
-                                        <TextBlock Text="Drift / High Gear" Style="{StaticResource MutedLabel}"/>
-                                        <TextBox Text="{Binding Config.Hotas.DriftButton}" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="6,0,0,0">
-                                        <TextBlock Text="Aux / Shift Down" Style="{StaticResource MutedLabel}"/>
-                                        <TextBox Text="{Binding Config.Hotas.AuxFireButton}" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                </UniformGrid>
-
-                                <CheckBox Content="Allow XInput Gamepad Fallback (RT=Gas/Boost, LT=Brake/Drift, Left Stick=Pitch/Steer)" IsChecked="{Binding Config.Hotas.UseXInputGamepad}"/>
-                                <CheckBox Content="Allow Keyboard Fallback (Arrows/WASD, S/Down=Brake, Shift=Boost, C=Drift, Space=Fire)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
-
-                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                    <Button Style="{StaticResource PrimaryButton}" Content="Save Controller Config" Command="{Binding SaveConfigCommand}" Margin="0,0,8,0"/>
-                                    <Button Content="Reset Vehicle Attitude" Command="{Binding ResetFlightAttitudeCommand}"/>
-                                </StackPanel>
+                                                    <StackPanel Grid.Column="1">
+                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                        <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </StackPanel>
                         </Border>
 
-                        <!-- Detected Devices + Live Raw Bars -->
+                        <!-- RIGHT: 1-Click Sync & Connection Settings -->
                         <StackPanel Grid.Column="2">
                             <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="DETECTED CONTROLLERS" Style="{StaticResource SectionHeader}" Margin="0"/>
-                                        <Button Content="Refresh" Command="{Binding RefreshDevicesCommand}" Padding="8,2" FontSize="11" HorizontalAlignment="Right"/>
-                                    </DockPanel>
-                                    <ListBox Height="125" Background="#0A0F18" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderBrushSubtle}"
-                                             FontFamily="{StaticResource MonoFont}" FontSize="11"
-                                             ItemsSource="{Binding DetectedDevices}"/>
+                                    <TextBlock Text="1-CLICK SIMHUB SYNC &amp; INSTALL" Style="{StaticResource SectionHeader}"/>
+
+                                    <TextBlock Text="SimHub Installation Folder (contains SimHub.Plugins.dll)" Style="{StaticResource MutedLabel}"/>
+                                    <TextBox Text="{Binding Config.SimHub.SimHubInstallPath}" Margin="0,3,0,8"/>
+
+                                    <TextBlock Text="Bundled Definition File (auto-resolved to this version)" Style="{StaticResource MutedLabel}"/>
+                                    <TextBox Text="{Binding Config.SimHub.DefinitionFilePath}" IsReadOnly="True" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,10"/>
+
+                                    <UniformGrid Columns="3" Margin="0,0,0,10">
+                                        <StackPanel Margin="0,0,6,0">
+                                            <TextBlock Text="UDP Host" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding Config.SimHub.Host}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="3,0">
+                                            <TextBlock Text="UDP Port" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding Config.SimHub.Port}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="6,0,0,0">
+                                            <TextBlock Text="Rate (Hz)" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding Config.SimHub.TargetHz}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+
+                                    <UniformGrid Columns="2" Margin="0,0,0,12">
+                                        <StackPanel Margin="0,0,6,0">
+                                            <TextBlock Text="GameSignature" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding GameSignatureHex, UpdateSourceTrigger=LostFocus}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="6,0,0,0">
+                                            <TextBlock Text="TelemetrySignature" Style="{StaticResource MutedLabel}"/>
+                                            <TextBox Text="{Binding TelemetrySignatureHex, UpdateSourceTrigger=LostFocus}" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                        <Button Style="{StaticResource PrimaryButton}" Content="1-Click Sync &amp; Install to SimHub" Command="{Binding SyncSimHubCommand}" Padding="14,9" Margin="0,0,8,0"/>
+                                        <Button Content="Save" Command="{Binding SaveConfigCommand}"/>
+                                    </StackPanel>
+
+                                    <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="9">
+                                        <TextBlock Text="{Binding SimHubSyncMessage}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
+                                    </Border>
                                 </StackPanel>
                             </Border>
 
                             <Border Style="{StaticResource HudCard}">
                                 <StackPanel>
-                                    <TextBlock Text="LIVE RAW CONTROLLER INPUT" Style="{StaticResource SectionHeader}"/>
-                                    <TextBlock Text="{Binding RawInputDeviceName, StringFormat='Active: {0}'}" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" Margin="0,0,0,8"/>
-
-                                    <TextBlock Text="Pitch Input" Style="{StaticResource MutedLabel}"/>
-                                    <ProgressBar Value="{Binding RawInputPitchBar, Mode=OneWay}" Maximum="100" Margin="0,2,0,7"/>
-
-                                    <TextBlock Text="Roll / Steering Input" Style="{StaticResource MutedLabel}"/>
-                                    <ProgressBar Value="{Binding RawInputRollBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" Margin="0,2,0,7"/>
-
-                                    <TextBlock Text="Yaw / Rudder Input" Style="{StaticResource MutedLabel}"/>
-                                    <ProgressBar Value="{Binding RawInputYawBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Margin="0,2,0,7"/>
-
-                                    <TextBlock Text="Throttle / Gas Pedal Input" Style="{StaticResource MutedLabel}"/>
-                                    <ProgressBar Value="{Binding RawInputThrottlePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,2,0,7"/>
-
-                                    <TextBlock Text="Brake / Airbrake Input" Style="{StaticResource MutedLabel}"/>
-                                    <ProgressBar Value="{Binding RawInputBrakePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,2,0,0"/>
+                                    <TextBlock Text="UPGRADE &amp; FIRST-TIME CHECKLIST" Style="{StaticResource SectionHeader}"/>
+                                    <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" LineHeight="19">
+                                        <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="1."/>
+                                        <Run Text=" Close SimHub completely (right-click SimHub icon in Windows system tray → Exit)."/>
+                                        <LineBreak/><LineBreak/>
+                                        <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="2."/>
+                                        <Run Text=" Click '1-Click Sync &amp; Install to SimHub' above. Verify every health check on the left turns green (OK)."/>
+                                        <LineBreak/><LineBreak/>
+                                        <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="3."/>
+                                        <Run Text=" Reopen SimHub — your game tile will now appear as 'Universal SimHub Telemetry Bridge (Flight &amp; Arcade)' with all your existing Motion &amp; ShakeIt profiles intact!"/>
+                                    </TextBlock>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
                     </Grid>
                 </ScrollViewer>
-            </TabItem>
-
-            <!-- ─────────────────────────────────────────────────────────────────── -->
-            <!-- TAB 5: SIMHUB 9.11.5+ EXTERNAL SIM SETUP & 1-CLICK SYNC             -->
-            <!-- ─────────────────────────────────────────────────────────────────── -->
-            <TabItem Header="SIMHUB SETUP &amp; SYNC">
-                <Grid Margin="0,10,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="14"/>
-                        <ColumnDefinition Width="420"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Style="{StaticResource HudCard}">
-                        <StackPanel>
-                            <TextBlock Text="SIMHUB 9.11.5+ EXTERNAL SIM INTEGRATION" Style="{StaticResource SectionHeader}"/>
-
-                            <TextBlock Text="SimHub Installation Folder (contains SimHub.Plugins.dll)" Style="{StaticResource MutedLabel}"/>
-                            <TextBox Text="{Binding Config.SimHub.SimHubInstallPath}" Margin="0,3,0,10"/>
-
-                            <TextBlock Text="Local StarWarsSquadrons.simdef Path" Style="{StaticResource MutedLabel}"/>
-                            <TextBox Text="{Binding Config.SimHub.DefinitionFilePath}" Margin="0,3,0,10"/>
-
-                            <UniformGrid Columns="3" Margin="0,0,0,10">
-                                <StackPanel Margin="0,0,8,0">
-                                    <TextBlock Text="UDP Target Host" Style="{StaticResource MutedLabel}"/>
-                                    <TextBox Text="{Binding Config.SimHub.Host}" Margin="0,3,0,0"/>
-                                </StackPanel>
-                                <StackPanel Margin="4,0">
-                                    <TextBlock Text="UDP Port" Style="{StaticResource MutedLabel}"/>
-                                    <TextBox Text="{Binding Config.SimHub.Port}" Margin="0,3,0,0"/>
-                                </StackPanel>
-                                <StackPanel Margin="8,0,0,0">
-                                    <TextBlock Text="Send Rate (60-200 Hz)" Style="{StaticResource MutedLabel}"/>
-                                    <TextBox Text="{Binding Config.SimHub.TargetHz}" Margin="0,3,0,0"/>
-                                </StackPanel>
-                            </UniformGrid>
-
-                            <UniformGrid Columns="2" Margin="0,0,0,12">
-                                <StackPanel Margin="0,0,8,0">
-                                    <TextBlock Text="GameSignature (auto-computed by Sync)" Style="{StaticResource MutedLabel}"/>
-                                    <TextBox Text="{Binding GameSignatureHex, UpdateSourceTrigger=LostFocus}" Margin="0,3,0,0"/>
-                                </StackPanel>
-                                <StackPanel Margin="8,0,0,0">
-                                    <TextBlock Text="TelemetrySignature (auto-computed by Sync)" Style="{StaticResource MutedLabel}"/>
-                                    <TextBox Text="{Binding TelemetrySignatureHex, UpdateSourceTrigger=LostFocus}" Margin="0,3,0,0"/>
-                                </StackPanel>
-                            </UniformGrid>
-
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                <Button Style="{StaticResource PrimaryButton}" Content="1-Click Sync &amp; Install to SimHub" Command="{Binding SyncSimHubCommand}" Padding="16,9" Margin="0,0,10,0"/>
-                                <Button Content="Reload .simdef" Command="{Binding ReloadSimDefCommand}" Margin="0,0,10,0"/>
-                                <Button Content="Save Settings" Command="{Binding SaveConfigCommand}"/>
-                            </StackPanel>
-
-                            <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10">
-                                <TextBlock Text="{Binding SimHubSyncMessage}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
-                            </Border>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Quick Setup Checklist -->
-                    <Border Grid.Column="2" Style="{StaticResource HudCard}">
-                        <StackPanel>
-                            <TextBlock Text="FIRST-TIME SIMHUB SETUP GUIDE" Style="{StaticResource SectionHeader}"/>
-                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="20">
-                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Step 1."/>
-                                <Run Text=" Verify your SimHub version is 9.11.5 or newer (required for External Sim Integration)."/>
-                                <LineBreak/><LineBreak/>
-                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Step 2."/>
-                                <Run Text=" Click '1-Click Sync &amp; Install to SimHub'. This computes the exact signatures via SimHub.Plugins.dll, verifies our 568-byte layout, and registers the bridge with auto-detection for Squadrons, Rebel Galaxy Outlaw, Ace Combat 7 &amp; 8, Wing Commander, and MAME."/>
-                                <LineBreak/><LineBreak/>
-                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Step 3."/>
-                                <Run Text=" Restart SimHub and select 'Universal SimHub Telemetry Bridge (Flight &amp; Arcade)'. Each ship, jet, or arcade car sends a unique VehicleId so SimHub can save per-game Motion &amp; ShakeIt Bass Shaker profiles!"/>
-                                <LineBreak/><LineBreak/>
-                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Step 4."/>
-                                <Run Text=" Test with 'DogfightOrbit' (flight) or 'HighSpeedSkid' (arcade racing) at LOW motion gains first to confirm axes and ButtKicker road/skid rumble."/>
-                            </TextBlock>
-                        </StackPanel>
-                    </Border>
-                </Grid>
             </TabItem>
         </TabControl>
 

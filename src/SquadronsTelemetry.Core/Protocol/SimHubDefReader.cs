@@ -12,12 +12,14 @@ public sealed record SimHubDefinitionInfo
     public ushort LayoutMajorVersion { get; init; } = 1;
     public ushort LayoutMinorVersion { get; init; } = 0;
     public int FieldCount { get; init; }
+    public int DetectionProcessCount { get; init; }
+    public string IconPath { get; init; } = string.Empty;
     public bool HasValidSignatures => GameSignature != 0 && TelemetrySignature != 0;
 }
 
 /// <summary>
 /// Parses a SimHub External Sim Integration .simdef file at runtime to synchronize
-/// GameSignature, TelemetrySignature, DefaultUDPPort, and layout versions without recompiling.
+/// GameSignature, TelemetrySignature, DefaultUDPPort, game name, process list, and layout versions.
 /// </summary>
 public static class SimHubDefReader
 {
@@ -36,6 +38,11 @@ public static class SimHubDefReader
             int port = root.TryGetProperty("DefaultUDPPort", out var p) ? p.GetInt32() : 20780;
             uint gameSig = root.TryGetProperty("GameSignature", out var gs) ? gs.GetUInt32() : 0;
             uint telSig = root.TryGetProperty("TelemetrySignature", out var ts) ? ts.GetUInt32() : 0;
+            string iconPath = root.TryGetProperty("IconPath", out var ip) ? ip.GetString() ?? string.Empty : string.Empty;
+
+            int procCount = 0;
+            if (root.TryGetProperty("DetectionProcesses", out var dp) && dp.ValueKind == JsonValueKind.Array)
+                procCount = dp.GetArrayLength();
 
             ushort major = 1;
             ushort minor = 0;
@@ -58,7 +65,9 @@ public static class SimHubDefReader
                 TelemetrySignature = telSig,
                 LayoutMajorVersion = major,
                 LayoutMinorVersion = minor,
-                FieldCount = fieldCount
+                FieldCount = fieldCount,
+                DetectionProcessCount = procCount,
+                IconPath = iconPath
             };
         }
         catch

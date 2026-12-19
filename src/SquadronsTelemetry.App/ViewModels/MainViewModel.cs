@@ -51,6 +51,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private CancellationTokenSource? _scanCts;
     private List<MatrixCandidate> _rawCandidates = new();
     private GameProfile _selectedGameProfile;
+    private GameConnectionOption _selectedConnectionOption;
+    private bool _isTestRigMode;
+    private int _selectedTabIndex;
+    private DateTime? _lastSimHubSyncUtc;
+    private DateTime _lastHealthCheckUtc = DateTime.MinValue;
+    private SimHubHealthReport _simHubHealth;
 
     public MainViewModel()
     {
@@ -63,16 +69,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         // Always start in Safe Standby (platform flat) on every launch
         Config.SimHub.OutputEnabled = false;
 
-        // Resolve saved game profile without clobbering saved custom tuning on startup
+        // Always resolve the CURRENT app version's bundled .simdef so upgrading to a new folder never re-syncs an old v1.x .simdef!
+        Config.SimHub.DefinitionFilePath = SimHubInstallerService.ResolveCurrentBundledSimDefPath(Config.SimHub.DefinitionFilePath);
+        LoadSignaturesFromSimDef();
+
+        // Resolve saved game profile & its 1:1 tied connection option (without clobbering user's saved tuning on startup)
         _selectedGameProfile = GameProfileCatalog.GetById(Config.ActiveGameId);
         Config.ActiveGameId = _selectedGameProfile.Id;
         RefreshVehiclePresetsForProfile(_selectedGameProfile, preserveExistingIfValid: true);
 
-        // Auto-resolve .simdef path and load signatures if already synced
-        if (string.IsNullOrWhiteSpace(Config.SimHub.DefinitionFilePath) || !File.Exists(Config.SimHub.DefinitionFilePath))
-            Config.SimHub.DefinitionFilePath = SimHubInstallerService.FindDefaultSimDefPath();
-
-        LoadSignaturesFromSimDef();
+        TelemetrySourceMode initialGameMode = ResolveModeForGame(_selectedGameProfile);
+        _selectedConnectionOption = _selectedGameProfile.GetOptionOrDefault(initialGameMode);
+        _isTestRigMode = Config.ActiveSource == TelemetrySourceMode.TestSimulator;
+        Config.ActiveSource = _isTestRigMode ? TelemetrySourceMode.TestSimulator : _selectedConnectionOption.Mode;
 
         _inputReader = new WindowsInputReader();
         _memorySource = new SquadronsMemorySource(() => Config.MemoryProfile, () => Config.Tuning);
@@ -80,6 +89,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _simSource = new SimulatorTelemetrySource();
         _mameSource = new MameTcpBridgeSource(() => Config.Hooks);
         _externalUdpSource = new ExternalHookUdpSource(() => Config.Hooks, () => _selectedGameProfile);
+
+        // Match default test maneuver to the loaded game genre
+        if (_selectedGameProfile.Genre == GameGenre.ArcadeRacing)
+            _simSource.ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
 
         _engine = new TelemetryEngine(Config);
         _engine.RegisterSource(_memorySource);
@@ -91,9 +104,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         // Commands
         ToggleOutputCommand = new RelayCommand(ToggleOutput);
         EmergencyParkCommand = new RelayCommand(ToggleEmergencyPark);
+        ToggleTestRigModeCommand = new RelayCommand(() => IsTestRigMode = !IsTestRigMode);
+        OpenSimHubTabCommand = new RelayCommand(() => SelectedTabIndex = 3);
+        OpenGameSetupTabCommand = new RelayCommand(() => SelectedTabIndex = 1);
         RestoreSafeDefaultsCommand = new RelayCommand(RestoreSafeDefaults);
         SaveConfigCommand = new RelayCommand(SaveConfig);
         SyncSimHubCommand = new RelayCommand(async () => await SyncSimHubAsync(), () => !IsBusy);
+        RecheckSimHubCommand = new RelayCommand(RefreshSimHubHealthCheck);
         ReloadSimDefCommand = new RelayCommand(ReloadSimDef);
         ForceReResolveCommand = new RelayCommand(() => _memorySource.ForceReResolve());
         ScanMemoryCommand = new RelayCommand(async () => await ScanInitialAsync(), () => !IsScanning);
@@ -104,7 +121,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ResetFlightAttitudeCommand = new RelayCommand(() => _flightModelSource.ResetFlightState());
         InstallMamePluginCommand = new RelayCommand(InstallMamePlugin);
         OpenHooksFolderCommand = new RelayCommand(OpenHooksFolder);
-        ApplyRecommendedSourceCommand = new RelayCommand(ApplyRecommendedSource);
+
+        _simHubHealth = SimHubInstallerService.InspectSimHubInstallation(Config.SimHub, _lastSimHubSyncUtc);
+        PopulateHealthChecks(_simHubHealth);
 
         RefreshInputDevices();
         _engine.Start();
@@ -115,6 +134,22 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public AppConfig Config { get; }
     public TelemetryEngine Engine => _engine;
 
+    public int SelectedTabIndex
+    {
+        get => _selectedTabIndex;
+        set
+        {
+            if (_selectedTabIndex != value)
+            {
+                _selectedTabIndex = value;
+                OnPropertyChanged();
+                if (value == 3)
+                    RefreshSimHubHealthCheck();
+            }
+        }
+    }
+
+    // ── Game Selection (1:1 Tied to Game's Valid Hook) ───────────────────────
     public IReadOnlyList<GameProfile> GameProfiles => GameProfileCatalog.Profiles;
 
     public GameProfile SelectedGameProfile
@@ -128,7 +163,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             _selectedGameProfile = value;
             Config.ActiveGameId = value.Id;
 
-            // Update vehicle presets & default vehicle
+            // Update vehicle presets & default vehicle for this game
             RefreshVehiclePresetsForProfile(value, preserveExistingIfValid: false);
 
             // Populate memory profile defaults for this game
@@ -146,7 +181,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             Config.Tuning.MaxRollAngleDeg = value.DefaultMaxRollDeg;
             Config.Tuning.MaxGForceClamp = value.DefaultMaxGClamp;
 
-            // Match test simulator maneuver to the selected genre (smoothly crossfaded!)
+            // 1:1 tie: automatically activate this game's primary/saved hook!
+            TelemetrySourceMode gameMode = ResolveModeForGame(value);
+            _selectedConnectionOption = value.GetOptionOrDefault(gameMode);
+
+            if (!_isTestRigMode)
+                _engine.SetActiveSource(_selectedConnectionOption.Mode);
+
+            // Keep Test Rig maneuver aligned to the new game's genre (smooth cosine crossfade)
             if (value.Genre == GameGenre.ArcadeRacing &&
                 ActiveManeuver is not (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble or SimulatorManeuver.ManualSliders))
             {
@@ -161,12 +203,120 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             _flightModelSource.ResetFlightState();
 
             OnPropertyChanged();
-            NotifyGenreAndGameLabels();
+            OnPropertyChanged(nameof(GameConnectionOptions));
+            OnPropertyChanged(nameof(SelectedConnectionOption));
+            NotifyContextAwarePanelsAndLabels();
             OnPropertyChanged(nameof(Config));
-            SaveBanner = $"Loaded profile: {value.DisplayName} (recommended: {value.RecommendedSource})";
+            SaveBanner = $"Active Game: {value.DisplayName} → {_selectedConnectionOption.DisplayName}";
         }
     }
 
+    public IReadOnlyList<GameConnectionOption> GameConnectionOptions => _selectedGameProfile.ConnectionOptions;
+
+    public GameConnectionOption SelectedConnectionOption
+    {
+        get => _selectedConnectionOption;
+        set
+        {
+            if (value == null || _selectedConnectionOption.Mode == value.Mode)
+                return;
+
+            _selectedConnectionOption = value;
+            Config.PerGameConnectionModes[_selectedGameProfile.Id] = value.Mode;
+
+            // Picking a hook method applies it directly (exiting Test Rig Mode if active)
+            if (_isTestRigMode)
+            {
+                _isTestRigMode = false;
+                OnPropertyChanged(nameof(IsTestRigMode));
+                OnPropertyChanged(nameof(TestRigButtonText));
+                OnPropertyChanged(nameof(IsManualSimMode));
+            }
+
+            _engine.SetActiveSource(value.Mode);
+            OnPropertyChanged();
+            NotifyContextAwarePanelsAndLabels();
+            SaveBanner = $"Connection method: {value.DisplayName}";
+        }
+    }
+
+    // ── Dedicated Top-Bar Test Rig Mode Toggle ────────────────────────────────
+    public bool IsTestRigMode
+    {
+        get => _isTestRigMode;
+        set
+        {
+            if (_isTestRigMode == value)
+                return;
+
+            _isTestRigMode = value;
+            if (_isTestRigMode)
+            {
+                if (_selectedGameProfile.Genre == GameGenre.ArcadeRacing &&
+                    ActiveManeuver is not (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble or SimulatorManeuver.ManualSliders))
+                {
+                    _simSource.ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
+                    OnPropertyChanged(nameof(ActiveManeuver));
+                }
+                _simSource.ResetToFlat();
+                _engine.SetActiveSource(TelemetrySourceMode.TestSimulator);
+                SaveBanner = "Test Rig Mode ON — safely testing motion maneuvers from flat";
+            }
+            else
+            {
+                _engine.SetActiveSource(_selectedConnectionOption.Mode);
+                SaveBanner = $"Test Rig Mode OFF — connected to {_selectedConnectionOption.DisplayName}";
+            }
+
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TestRigButtonText));
+            OnPropertyChanged(nameof(ActiveConnectionSummary));
+            OnPropertyChanged(nameof(IsManualSimMode));
+        }
+    }
+
+    public string TestRigButtonText => IsTestRigMode ? "TEST RIG: ON" : "TEST RIG MODE";
+    public bool IsManualSimMode => IsTestRigMode && ActiveManeuver == SimulatorManeuver.ManualSliders;
+
+    public string ActiveConnectionSummary => IsTestRigMode
+        ? $"TEST RIG MODE ({ActiveManeuver}) — click 'TEST RIG: ON' to return to {_selectedGameProfile.DisplayName}"
+        : $"{_selectedGameProfile.GenreDisplayName}  •  {_selectedConnectionOption.DisplayName}";
+
+    // ── Context-Aware Tab 2 Panel Visibility (ONLY show active game's hook!) ─
+    public bool ShowMameHookPanel =>
+        _selectedGameProfile.Id == "mame_arcade_racing" &&
+        _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook;
+
+    public bool ShowAceCombatHookPanel =>
+        (_selectedGameProfile.Id == "ace_combat_7" || _selectedGameProfile.Id == "ace_combat_8") &&
+        _selectedConnectionOption.Mode == TelemetrySourceMode.ExternalHookUdp;
+
+    public bool ShowWingCommanderSagaPanel =>
+        _selectedGameProfile.Id == "wing_commander" &&
+        _selectedConnectionOption.Mode == TelemetrySourceMode.ExternalHookUdp;
+
+    public bool ShowMemoryReaderPanel =>
+        _selectedConnectionOption.Mode == TelemetrySourceMode.MemoryReader;
+
+    public bool ShowControllerPhysicsPanel =>
+        _selectedConnectionOption.Mode == TelemetrySourceMode.ControllerPhysics;
+
+    public bool ShowFlightAxes => _selectedGameProfile.Genre != GameGenre.ArcadeRacing;
+    public bool ShowBrakeAxis => _selectedGameProfile.Genre != GameGenre.SpaceFlight;
+
+    public string AceCombatHookHeader => _selectedGameProfile.Id == "ace_combat_8"
+        ? "ACE COMBAT 8: WINGS OF THEVE — UE5 DIRECT TELEMETRY HOOK"
+        : "ACE COMBAT 7: SKIES UNKNOWN — UE4SS DIRECT TELEMETRY HOOK";
+
+    public string AceCombatHookSteps => _selectedGameProfile.Id == "ace_combat_8"
+        ? "1. Install UE4SS (UE5 build) into <Steam>\\steamapps\\common\\ACE COMBAT 8\\Game\\Binaries\\Win64\\\n" +
+          "2. Click 'Open Hooks Folder' below, copy hooks\\unreal\\ac8_telemetry_hook.lua into ue4ss\\Mods\\SimHubTelemetry\\Scripts\\main.lua\n" +
+          "3. Create an empty enabled.txt file inside ue4ss\\Mods\\SimHubTelemetry\\ and launch Ace Combat 8 (single-player)."
+        : "1. Install UE4SS into <Steam>\\steamapps\\common\\ACE COMBAT 7\\Game\\Binaries\\Win64\\\n" +
+          "2. Click 'Open Hooks Folder' below, copy hooks\\unreal\\ac7_telemetry_hook.lua into ue4ss\\Mods\\SimHubTelemetry\\Scripts\\main.lua\n" +
+          "3. Create an empty enabled.txt file inside ue4ss\\Mods\\SimHubTelemetry\\ and launch Ace Combat 7.";
+
+    // ── Vehicle Presets & Controller Axis Labels ──────────────────────────────
     public ObservableCollection<string> VehiclePresetNames { get; } = new();
 
     public string SelectedVehiclePresetName
@@ -182,26 +332,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public Array SourceModes { get; } = new[]
-    {
-        TelemetrySourceMode.TestSimulator,
-        TelemetrySourceMode.ControllerPhysics,
-        TelemetrySourceMode.MameTcpHook,
-        TelemetrySourceMode.ExternalHookUdp,
-        TelemetrySourceMode.MemoryReader
-    };
-
     public Array SimulatorManeuvers { get; } = Enum.GetValues(typeof(SimulatorManeuver));
     public string[] AxisSlotNames { get; } = ["Axis 0 (X)", "Axis 1 (Y)", "Axis 2 (Z / Throttle)", "Axis 3 (Rz / Twist)", "Axis 4 (U / Brake)", "Axis 5 (V)"];
 
     public ObservableCollection<string> DetectedDevices { get; } = new();
     public ObservableCollection<MatrixCandidate> ScannerCandidates { get; } = new();
+    public ObservableCollection<SimHubHealthCheckItem> SimHubHealthChecks { get; } = new();
 
+    // ── Commands ──────────────────────────────────────────────────────────────
     public RelayCommand ToggleOutputCommand { get; }
     public RelayCommand EmergencyParkCommand { get; }
+    public RelayCommand ToggleTestRigModeCommand { get; }
+    public RelayCommand OpenSimHubTabCommand { get; }
+    public RelayCommand OpenGameSetupTabCommand { get; }
     public RelayCommand RestoreSafeDefaultsCommand { get; }
     public RelayCommand SaveConfigCommand { get; }
     public RelayCommand SyncSimHubCommand { get; }
+    public RelayCommand RecheckSimHubCommand { get; }
     public RelayCommand ReloadSimDefCommand { get; }
     public RelayCommand ForceReResolveCommand { get; }
     public RelayCommand ScanMemoryCommand { get; }
@@ -212,12 +359,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand ResetFlightAttitudeCommand { get; }
     public RelayCommand InstallMamePluginCommand { get; }
     public RelayCommand OpenHooksFolderCommand { get; }
-    public RelayCommand ApplyRecommendedSourceCommand { get; }
 
     // ── Genre-Aware Dynamic Labels ────────────────────────────────────────────
     public bool IsRacingGenre => _liveFrame.Genre == GameGenre.ArcadeRacing || _selectedGameProfile.Genre == GameGenre.ArcadeRacing;
-    public string ActiveGameHookNotes => _selectedGameProfile.HookNotes;
-    public string ActiveGameRecommendedSourceText => $"Use Recommended ({_selectedGameProfile.RecommendedSource})";
     public string BoostOrNitroLabel => IsRacingGenre ? "NITRO / TURBO" : (_selectedGameProfile.Genre == GameGenre.CombatJet ? "AFTERBURNER" : "BOOST");
     public string DriftOrSkidLabel => IsRacingGenre ? "TIRE SKID" : "DRIFT";
     public string WeaponOrOffRoadLabel => IsRacingGenre ? "OFF-ROAD" : "WEAPONS";
@@ -226,30 +370,22 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ? "Car / Bike Preset (sends VehicleId to SimHub):"
         : (_selectedGameProfile.Genre == GameGenre.CombatJet ? "Fighter Jet Preset (sends VehicleId to SimHub):" : "Starfighter Preset (sends VehicleId to SimHub):");
 
+    public string RollOrSteerAxisLabel => IsRacingGenre ? "Steering Wheel Axis Slot" : "Roll Axis Slot";
+    public string RollOrSteerInvertLabel => IsRacingGenre ? "Invert Steering" : "Invert Roll";
+    public string ThrottleOrGasAxisLabel => IsRacingGenre ? "Gas Pedal Axis Slot" : "Throttle Axis Slot";
+    public string ThrottleOrGasInvertLabel => IsRacingGenre ? "Invert Gas Pedal" : "Invert Throttle";
+    public string BrakeOrAirbrakeLabel => IsRacingGenre ? "Brake Pedal Axis Slot" : "Airbrake Axis Slot";
+    public string Btn1Label => IsRacingGenre ? "Shift Up Btn" : "Primary Fire Btn";
+    public string Btn2Label => IsRacingGenre ? "Nitro / Turbo Btn" : "Boost / AB Btn";
+    public string Btn3Label => IsRacingGenre ? "High Gear / Skid" : "Drift Btn";
+    public string Btn4Label => IsRacingGenre ? "Shift Down Btn" : "Aux Fire Btn";
+
     public string ShakerFLLabel => IsRacingGenre ? "FL ROAD / SKID (SUSP FL)" : "FL CANNON / BUFFET (SUSP FL)";
     public string ShakerFRLabel => IsRacingGenre ? "FR ROAD / SKID (SUSP FR)" : "FR CANNON / BUFFET (SUSP FR)";
     public string ShakerRLLabel => IsRacingGenre ? "RL BUTTKICKER (SUSP RL)" : "RL THRUSTER (SUSP RL)";
     public string ShakerRRLabel => IsRacingGenre ? "RR BUTTKICKER (SUSP RR)" : "RR THRUSTER (SUSP RR)";
 
-    // ── Active Source & Simulator Controls ────────────────────────────────────
-    public TelemetrySourceMode ActiveSource
-    {
-        get => Config.ActiveSource;
-        set
-        {
-            if (Config.ActiveSource != value)
-            {
-                _engine.SetActiveSource(value);
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsSimulatorMode));
-                OnPropertyChanged(nameof(IsManualSimMode));
-            }
-        }
-    }
-
-    public bool IsSimulatorMode => ActiveSource == TelemetrySourceMode.TestSimulator;
-    public bool IsManualSimMode => IsSimulatorMode && ActiveManeuver == SimulatorManeuver.ManualSliders;
-
+    // ── Simulator Controls ────────────────────────────────────────────────────
     public SimulatorManeuver ActiveManeuver
     {
         get => _simSource.ActiveManeuver;
@@ -260,6 +396,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 _simSource.ActiveManeuver = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsManualSimMode));
+                OnPropertyChanged(nameof(ActiveConnectionSummary));
             }
         }
     }
@@ -312,7 +449,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public double ShakerRLPct => System.Math.Clamp(_liveFrame.SuspVelRL * 100.0, 0, 100);
     public double ShakerRRPct => System.Math.Clamp(_liveFrame.SuspVelRR * 100.0, 0, 100);
 
-    // Normalized 0..100 progress helpers for bidirectional HUD bars (50 = zero)
     public double PitchBar => ToCenterBar(_liveFrame.PitchDegrees, 90f);
     public double RollBar => ToCenterBar(_liveFrame.RollDegrees, 90f);
     public double YawRateBar => ToCenterBar(_liveFrame.YawRateDegPerSec, 150f);
@@ -320,7 +456,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public double SwayBar => ToCenterBar(_liveFrame.SwayG, 3.0f);
     public double HeaveBar => ToCenterBar(_liveFrame.HeaveG, 3.0f);
 
-    // Live Controller / HOTAS / Wheel raw bars
     public double RawInputPitchBar => ToCenterBar(_liveInput.Pitch, 1f);
     public double RawInputRollBar => ToCenterBar(_liveInput.Roll, 1f);
     public double RawInputYawBar => ToCenterBar(_liveInput.Yaw, 1f);
@@ -331,13 +466,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     // Hook Live Statuses
     public string MameHookStatusText => _mameSource.IsMameConnected
         ? $"CONNECTED — ROM: {_mameSource.ActiveRomName} (TCP :{Config.Hooks.MameTcpPort})"
-        : $"Listening on TCP 127.0.0.1:{Config.Hooks.MameTcpPort} (launch MAME with -plugin simhub_bridge)";
+        : $"Waiting for MAME on TCP 127.0.0.1:{Config.Hooks.MameTcpPort} — launch with: mame.exe -plugin simhub_bridge outrun";
 
     public string ExternalHookStatusText => _externalUdpSource.IsHookConnected
-        ? $"CONNECTED — Receiving Live UDP on :{Config.Hooks.ExternalUdpPort}"
-        : $"Listening on UDP 127.0.0.1:{Config.Hooks.ExternalUdpPort} (AC7/AC8 UE4SS, WC Saga, or custom)";
+        ? $"CONNECTED — Receiving Live Telemetry on UDP :{Config.Hooks.ExternalUdpPort}"
+        : $"Listening on UDP 127.0.0.1:{Config.Hooks.ExternalUdpPort} — waiting for {_selectedGameProfile.DisplayName} hook";
 
-    // UDP & SimHub Stats
+    // UDP & SimHub Health Properties
     public bool OutputEnabled => _engine.OutputState != TelemetryOutputState.Standby;
 
     public string OutputButtonText => _engine.OutputState switch
@@ -359,10 +494,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string UdpRateText => $"{_udpStats.PacketsPerSecond:F1} Hz";
     public string PacketsSentText => $"{_udpStats.PacketsSent:N0}";
     public string UdpEndpointText => _udpStats.Endpoint;
-    public bool HasValidSimHubSignatures => Config.SimHub.GameSignature != 0 && Config.SimHub.TelemetrySignature != 0;
-    public string SignatureStatusText => HasValidSimHubSignatures
-        ? $"SIMHUB SYNCED (0x{Config.SimHub.GameSignature:X8})"
-        : "SIMHUB SYNC REQUIRED";
+
+    public bool IsSimHubReady => _simHubHealth.IsFullyConfigured;
+    public bool ShowSimHubAttentionBanner => !_simHubHealth.IsFullyConfigured;
+    public string SimHubHealthBadgeText => _simHubHealth.SummaryTitle;
+    public string SimHubHealthSummaryDetail => _simHubHealth.SummaryDetail;
+    public string SimHubExpectedNameText => _simHubHealth.ExpectedSimHubName;
+    public string SimHubInstalledNameText => _simHubHealth.InstalledSimHubName;
 
     public string GameSignatureHex
     {
@@ -373,8 +511,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             {
                 Config.SimHub.GameSignature = parsed;
                 OnPropertyChanged();
-                OnPropertyChanged(nameof(HasValidSimHubSignatures));
-                OnPropertyChanged(nameof(SignatureStatusText));
+                RefreshSimHubHealthCheck();
             }
         }
     }
@@ -388,8 +525,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             {
                 Config.SimHub.TelemetrySignature = parsed;
                 OnPropertyChanged();
-                OnPropertyChanged(nameof(HasValidSimHubSignatures));
-                OnPropertyChanged(nameof(SignatureStatusText));
+                RefreshSimHubHealthCheck();
             }
         }
     }
@@ -432,10 +568,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         set { _selectedCandidate = value; OnPropertyChanged(); LockCandidateCommand.RaiseCanExecuteChanged(); }
     }
 
-    private string _mameInstallMessage = "Point to your MAME folder (containing mame.exe) and click '1-Click Install MAME Plugin' to install OutRun & arcade racing telemetry.";
+    private string _mameInstallMessage = "Point to your MAME folder (containing mame.exe) and click '1-Click Install MAME Plugin'.";
     public string MameInstallMessage { get => _mameInstallMessage; set { _mameInstallMessage = value; OnPropertyChanged(); } }
 
-    private string _simHubSyncMessage = "Click '1-Click Sync & Install to SimHub' to compute exact signatures from your installed SimHub.Plugins.dll and register the bridge for all supported games.";
+    private string _simHubSyncMessage = "Click '1-Click Sync & Install to SimHub' to verify signatures and install/update your SimHub External Sim definition.";
     public string SimHubSyncMessage { get => _simHubSyncMessage; set { _simHubSyncMessage = value; OnPropertyChanged(); } }
 
     private string _saveBanner = string.Empty;
@@ -453,9 +589,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _liveInput = _flightModelSource.LastInput;
 
         if (prevRacing != IsRacingGenre)
-            NotifyGenreAndGameLabels();
+            NotifyContextAwarePanelsAndLabels();
 
-        // Notify live telemetry properties
+        // Periodically refresh SimHub config health (every 4 seconds) so restarting SimHub auto-clears the warning!
+        if ((DateTime.UtcNow - _lastHealthCheckUtc).TotalSeconds >= 4.0)
+            RefreshSimHubHealthCheck();
+
         OnPropertyChanged(nameof(PitchDeg));
         OnPropertyChanged(nameof(RollDeg));
         OnPropertyChanged(nameof(YawDeg));
@@ -510,6 +649,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         return _engine.GetHistorySnapshot();
     }
 
+    private TelemetrySourceMode ResolveModeForGame(GameProfile profile)
+    {
+        if (Config.PerGameConnectionModes.TryGetValue(profile.Id, out var saved) &&
+            profile.ConnectionOptions.Any(o => o.Mode == saved))
+        {
+            return saved;
+        }
+        return profile.RecommendedSource;
+    }
+
     private void RefreshVehiclePresetsForProfile(GameProfile profile, bool preserveExistingIfValid)
     {
         VehiclePresetNames.Clear();
@@ -525,26 +674,59 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(SelectedVehiclePresetName));
     }
 
-    private void NotifyGenreAndGameLabels()
+    private void NotifyContextAwarePanelsAndLabels()
     {
+        OnPropertyChanged(nameof(ActiveConnectionSummary));
+        OnPropertyChanged(nameof(ShowMameHookPanel));
+        OnPropertyChanged(nameof(ShowAceCombatHookPanel));
+        OnPropertyChanged(nameof(ShowWingCommanderSagaPanel));
+        OnPropertyChanged(nameof(ShowMemoryReaderPanel));
+        OnPropertyChanged(nameof(ShowControllerPhysicsPanel));
+        OnPropertyChanged(nameof(ShowFlightAxes));
+        OnPropertyChanged(nameof(ShowBrakeAxis));
+        OnPropertyChanged(nameof(AceCombatHookHeader));
+        OnPropertyChanged(nameof(AceCombatHookSteps));
         OnPropertyChanged(nameof(IsRacingGenre));
-        OnPropertyChanged(nameof(ActiveGameHookNotes));
-        OnPropertyChanged(nameof(ActiveGameRecommendedSourceText));
         OnPropertyChanged(nameof(BoostOrNitroLabel));
         OnPropertyChanged(nameof(DriftOrSkidLabel));
         OnPropertyChanged(nameof(WeaponOrOffRoadLabel));
         OnPropertyChanged(nameof(BoostBarLabel));
         OnPropertyChanged(nameof(VehiclePresetLabel));
+        OnPropertyChanged(nameof(RollOrSteerAxisLabel));
+        OnPropertyChanged(nameof(RollOrSteerInvertLabel));
+        OnPropertyChanged(nameof(ThrottleOrGasAxisLabel));
+        OnPropertyChanged(nameof(ThrottleOrGasInvertLabel));
+        OnPropertyChanged(nameof(BrakeOrAirbrakeLabel));
+        OnPropertyChanged(nameof(Btn1Label));
+        OnPropertyChanged(nameof(Btn2Label));
+        OnPropertyChanged(nameof(Btn3Label));
+        OnPropertyChanged(nameof(Btn4Label));
         OnPropertyChanged(nameof(ShakerFLLabel));
         OnPropertyChanged(nameof(ShakerFRLabel));
         OnPropertyChanged(nameof(ShakerRLLabel));
         OnPropertyChanged(nameof(ShakerRRLabel));
     }
 
-    private void ApplyRecommendedSource()
+    private void RefreshSimHubHealthCheck()
     {
-        ActiveSource = _selectedGameProfile.RecommendedSource;
-        SaveBanner = $"Switched source to {_selectedGameProfile.RecommendedSource} for {_selectedGameProfile.DisplayName}";
+        _lastHealthCheckUtc = DateTime.UtcNow;
+        var report = SimHubInstallerService.InspectSimHubInstallation(Config.SimHub, _lastSimHubSyncUtc);
+        _simHubHealth = report;
+        PopulateHealthChecks(report);
+
+        OnPropertyChanged(nameof(IsSimHubReady));
+        OnPropertyChanged(nameof(ShowSimHubAttentionBanner));
+        OnPropertyChanged(nameof(SimHubHealthBadgeText));
+        OnPropertyChanged(nameof(SimHubHealthSummaryDetail));
+        OnPropertyChanged(nameof(SimHubExpectedNameText));
+        OnPropertyChanged(nameof(SimHubInstalledNameText));
+    }
+
+    private void PopulateHealthChecks(SimHubHealthReport report)
+    {
+        SimHubHealthChecks.Clear();
+        foreach (var item in report.Checks)
+            SimHubHealthChecks.Add(item);
     }
 
     private void InstallMamePlugin()
@@ -569,13 +751,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             _engine.BeginStopToFlat();
         }
-        else if (_engine.OutputState == TelemetryOutputState.Standby)
-        {
-            _engine.EngageOutput();
-        }
         else
         {
-            // If user clicks again while StoppingToFlat, re-engage smoothly
             _engine.EngageOutput();
         }
 
@@ -635,42 +812,52 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private void LoadSignaturesFromSimDef()
     {
-        var info = SimHubDefReader.TryRead(Config.SimHub.DefinitionFilePath);
-        if (info != null && info.HasValidSignatures)
+        // Prefer reading live signatures from SimHub's installed .simdef if it matches our current bundled name, else local bundled .simdef
+        var bundled = SimHubDefReader.TryRead(Config.SimHub.DefinitionFilePath);
+        var installed = SimHubDefReader.TryRead(SimHubInstallerService.GetInstalledSimDefPath());
+
+        var chosen = (installed != null && installed.HasValidSignatures &&
+                      (bundled == null || string.Equals(installed.Name, bundled.Name, StringComparison.Ordinal)))
+            ? installed
+            : (bundled is { HasValidSignatures: true } ? bundled : installed);
+
+        if (chosen != null && chosen.HasValidSignatures)
         {
-            Config.SimHub.GameSignature = info.GameSignature;
-            Config.SimHub.TelemetrySignature = info.TelemetrySignature;
-            Config.SimHub.LayoutMajorVersion = info.LayoutMajorVersion;
-            Config.SimHub.LayoutMinorVersion = info.LayoutMinorVersion;
+            Config.SimHub.GameSignature = chosen.GameSignature;
+            Config.SimHub.TelemetrySignature = chosen.TelemetrySignature;
+            Config.SimHub.LayoutMajorVersion = chosen.LayoutMajorVersion;
+            Config.SimHub.LayoutMinorVersion = chosen.LayoutMinorVersion;
         }
     }
 
     private void ReloadSimDef()
     {
+        Config.SimHub.DefinitionFilePath = SimHubInstallerService.ResolveCurrentBundledSimDefPath(Config.SimHub.DefinitionFilePath);
         LoadSignaturesFromSimDef();
         OnPropertyChanged(nameof(GameSignatureHex));
         OnPropertyChanged(nameof(TelemetrySignatureHex));
-        OnPropertyChanged(nameof(HasValidSimHubSignatures));
-        OnPropertyChanged(nameof(SignatureStatusText));
-        SimHubSyncMessage = HasValidSimHubSignatures
-            ? $"Reloaded signatures from {Config.SimHub.DefinitionFilePath}."
-            : "Loaded .simdef, but GameSignature/TelemetrySignature are 0. Run '1-Click Sync & Install to SimHub'.";
+        OnPropertyChanged(nameof(Config));
+        RefreshSimHubHealthCheck();
+        SimHubSyncMessage = _simHubHealth.SummaryDetail;
     }
 
     private async Task SyncSimHubAsync()
     {
         IsBusy = true;
-        SimHubSyncMessage = "Running Sync-SimHubDefinition.ps1 against SimHub.Plugins.dll...";
+        SimHubSyncMessage = "Syncing current .simdef against SimHub.Plugins.dll and installing to SimHub...";
         try
         {
             var result = await SimHubInstallerService.SyncAndInstallAsync(Config.SimHub);
             SimHubSyncMessage = result.Message;
+            if (result.Success)
+            {
+                _lastSimHubSyncUtc = DateTime.UtcNow;
+                Config.Save(_configPath);
+            }
             OnPropertyChanged(nameof(GameSignatureHex));
             OnPropertyChanged(nameof(TelemetrySignatureHex));
-            OnPropertyChanged(nameof(HasValidSimHubSignatures));
-            OnPropertyChanged(nameof(SignatureStatusText));
-            if (result.Success)
-                Config.Save(_configPath);
+            OnPropertyChanged(nameof(Config));
+            RefreshSimHubHealthCheck();
         }
         finally
         {
@@ -753,7 +940,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         Config.MemoryProfile.DirectMatrixAddressHex = SelectedCandidate.AddressHex;
         OnPropertyChanged(nameof(Config));
-        ActiveSource = TelemetrySourceMode.MemoryReader;
+        var memOpt = _selectedGameProfile.ConnectionOptions.FirstOrDefault(o => o.Mode == TelemetrySourceMode.MemoryReader);
+        if (memOpt != null)
+            SelectedConnectionOption = memOpt;
         _memorySource.ForceReResolve();
         ScannerStatus = $"Locked live telemetry to {SelectedCandidate.AddressHex}!";
         SaveConfig();

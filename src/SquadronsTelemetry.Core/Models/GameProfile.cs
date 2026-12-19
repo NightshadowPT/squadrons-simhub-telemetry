@@ -1,5 +1,11 @@
 namespace SquadronsTelemetry.Core.Models;
 
+public sealed record GameConnectionOption(
+    TelemetrySourceMode Mode,
+    string DisplayName,
+    string Description,
+    bool IsRecommended = false);
+
 public sealed record VehiclePreset(
     string Name,
     string VehicleId,
@@ -29,11 +35,27 @@ public sealed record GameProfile(
     float DefaultMaxRollDeg,
     float DefaultMaxGClamp,
     string HookNotes,
-    IReadOnlyList<VehiclePreset> Vehicles);
+    IReadOnlyList<VehiclePreset> Vehicles,
+    IReadOnlyList<GameConnectionOption> ConnectionOptions)
+{
+    public string GenreDisplayName => Genre switch
+    {
+        GameGenre.SpaceFlight => "SPACE FLIGHT",
+        GameGenre.CombatJet => "COMBAT JET",
+        GameGenre.ArcadeRacing => "ARCADE RACING",
+        _ => "SIMULATION"
+    };
+
+    public GameConnectionOption GetOptionOrDefault(TelemetrySourceMode mode) =>
+        ConnectionOptions.FirstOrDefault(o => o.Mode == mode)
+        ?? ConnectionOptions.FirstOrDefault(o => o.IsRecommended)
+        ?? ConnectionOptions[0];
+}
 
 /// <summary>
 /// Built-in multi-game catalog covering STAR WARS: Squadrons, Rebel Galaxy Outlaw,
 /// Ace Combat 7 & 8, Wing Commander series, and MAME Arcade Racing (OutRun & classics).
+/// Each game is directly tied 1:1 to its own valid telemetry hook(s).
 /// </summary>
 public static class GameProfileCatalog
 {
@@ -52,7 +74,7 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 25f,
             DefaultMaxRollDeg: 25f,
             DefaultMaxGClamp: 2.0f,
-            HookNotes: "Online-safe: use ControllerPhysics (HOTAS/Gamepad). Offline single-player (without EAC): use MemoryReader + 4x4 Matrix Scanner.",
+            HookNotes: "Online-safe: HOTAS / Gamepad Flight Physics (works online & offline). For offline single-player without EAC, you can switch to the Offline Memory Reader & 4×4 Matrix Scanner.",
             Vehicles:
             [
                 new("T-65B X-Wing",       "sws_xwing",       GameGenre.SpaceFlight, 40.3f, 69.4f, 24f, 52f, 92f,  165f, 75f, 6.5f),
@@ -63,6 +85,11 @@ public static class GameProfileCatalog
                 new("TIE/in Interceptor", "sws_tieinter",    GameGenre.SpaceFlight, 47.2f, 80.5f, 34f, 68f, 125f, 220f, 98f, 8.5f),
                 new("TIE/sa Bomber",      "sws_tiebomber",   GameGenre.SpaceFlight, 34.7f, 61.1f, 19f, 42f, 74f,  132f, 62f, 5.2f),
                 new("TIE/d Defender",     "sws_tiedefender", GameGenre.SpaceFlight, 44.4f, 76.4f, 31f, 64f, 112f, 195f, 88f, 7.8f)
+            ],
+            ConnectionOptions:
+            [
+                new(TelemetrySourceMode.ControllerPhysics, "HOTAS / Gamepad Physics (Online-Safe)", "Recommended — 100% Easy Anti-Cheat safe. Drives 6DOF motion & wing-cannon shakers directly from your stick, throttle, or gamepad.", true),
+                new(TelemetrySourceMode.MemoryReader, "Offline Direct Memory Reader", "Single-player only when Easy Anti-Cheat is inactive. Reads the live Frostbite 4×4 ship transform matrix via pointer chain or scanner.")
             ]),
 
         new(
@@ -78,7 +105,7 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 25f,
             DefaultMaxRollDeg: 28f,
             DefaultMaxGClamp: 2.2f,
-            HookNotes: "Works immediately with ControllerPhysics (HOTAS/Gamepad). For direct ship memory hook (no EAC!), launch RGO into space and run the 2-stage 4x4 Matrix Scanner in the Game Hooks tab.",
+            HookNotes: "Instant plug-and-play with HOTAS / Gamepad Flight Physics. Rebel Galaxy Outlaw has no anti-cheat, so you can also use the Direct Memory Reader & 4×4 Matrix Scanner while flying in space.",
             Vehicles:
             [
                 new("Platypus",    "rgo_platypus",  GameGenre.SpaceFlight, 42f, 85f, 22f, 48f, 82f,  145f, 72f, 6.0f),
@@ -89,6 +116,11 @@ public static class GameProfileCatalog
                 new("Foxbat",      "rgo_foxbat",    GameGenre.SpaceFlight, 54f, 110f, 33f, 66f, 120f, 210f, 96f, 8.0f),
                 new("Blood Eagle", "rgo_bloodeagle",GameGenre.SpaceFlight, 50f, 102f, 29f, 60f, 106f, 185f, 88f, 7.2f),
                 new("Durston",     "rgo_durston",   GameGenre.SpaceFlight, 38f, 76f, 18f, 38f, 68f,  118f, 58f, 5.0f)
+            ],
+            ConnectionOptions:
+            [
+                new(TelemetrySourceMode.ControllerPhysics, "HOTAS / Gamepad Flight Physics", "Recommended — instant zero-setup 6DOF flight motion driven by your HOTAS or gamepad.", true),
+                new(TelemetrySourceMode.MemoryReader, "Direct Memory Reader (No Anti-Cheat)", "Launch into space and run the 2-stage 4×4 Matrix Scanner to lock directly onto your ship's transform matrix.")
             ]),
 
         new(
@@ -104,7 +136,7 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 30f,
             DefaultMaxRollDeg: 32f,
             DefaultMaxGClamp: 2.8f,
-            HookNotes: "Best telemetry: drop hooks\\unreal\\ac7_telemetry_hook.lua into UE4SS Mods and select ExternalHookUdp (UDP 20791), or use ControllerPhysics (online-safe) / MemoryReader Matrix Scanner.",
+            HookNotes: "Best fidelity: install hooks\\unreal\\ac7_telemetry_hook.lua into UE4SS Mods (streams live aircraft attitude & speed over UDP 20791). For zero modding / multiplayer, switch to HOTAS Jet Physics.",
             Vehicles:
             [
                 new("F-22A Raptor",        "ac7_f22a",   GameGenre.CombatJet, 280f, 560f, 45f, 88f, 110f, 230f, 45f, 7.2f, 12000f, 3),
@@ -113,6 +145,11 @@ public static class GameProfileCatalog
                 new("Su-57 Felon",         "ac7_su57",   GameGenre.CombatJet, 285f, 570f, 46f, 90f, 118f, 240f, 50f, 7.5f, 12000f, 3),
                 new("X-02S Strike Wyvern", "ac7_x02s",   GameGenre.CombatJet, 300f, 610f, 50f, 96f, 125f, 250f, 52f, 8.0f, 12000f, 3),
                 new("A-10C Thunderbolt II","ac7_a10c",   GameGenre.CombatJet, 185f, 290f, 26f, 45f, 82f,  160f, 46f, 5.8f, 10000f, 2)
+            ],
+            ConnectionOptions:
+            [
+                new(TelemetrySourceMode.ExternalHookUdp, "UE4SS Direct Unreal Hook (UDP 20791)", "Recommended — reads live aircraft pitch, roll, yaw, velocity & afterburner directly from Ace Combat 7 via ac7_telemetry_hook.lua.", true),
+                new(TelemetrySourceMode.ControllerPhysics, "HOTAS / Gamepad Jet Physics (No Mod / Online-Safe)", "No UE4SS install needed. Synthesizes supersonic jet G-forces, afterburner kick & high-G stall buffet from your controller.")
             ]),
 
         new(
@@ -128,7 +165,7 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 30f,
             DefaultMaxRollDeg: 32f,
             DefaultMaxGClamp: 2.8f,
-            HookNotes: "UE5: drop hooks\\unreal\\ac8_telemetry_hook.lua into Game\\Binaries\\Win64\\ue4ss\\Mods (single-player) and select ExternalHookUdp (UDP 20791), or use ControllerPhysics for online multiplayer.",
+            HookNotes: "UE5: install hooks\\unreal\\ac8_telemetry_hook.lua into Game\\Binaries\\Win64\\ue4ss\\Mods (single-player, UDP 20791), or switch to Online-Safe HOTAS Jet Physics for multiplayer.",
             Vehicles:
             [
                 new("F-15EX Eagle II",     "ac8_f15ex",  GameGenre.CombatJet, 290f, 585f, 47f, 92f, 112f, 225f, 46f, 7.3f, 12000f, 3),
@@ -136,6 +173,11 @@ public static class GameProfileCatalog
                 new("F-35C Lightning II",  "ac8_f35c",   GameGenre.CombatJet, 265f, 530f, 42f, 82f, 104f, 215f, 44f, 7.0f, 12000f, 3),
                 new("Su-57 Felon",         "ac8_su57",   GameGenre.CombatJet, 290f, 580f, 48f, 92f, 122f, 245f, 52f, 7.6f, 12000f, 3),
                 new("ASF-X Shinden II",    "ac8_asfx",   GameGenre.CombatJet, 295f, 600f, 49f, 95f, 124f, 248f, 54f, 7.8f, 12000f, 3)
+            ],
+            ConnectionOptions:
+            [
+                new(TelemetrySourceMode.ExternalHookUdp, "UE5 UE4SS Direct Hook (UDP 20791)", "Recommended (Single-Player) — reads live UE5 aircraft attitude, velocity & afterburner directly via ac8_telemetry_hook.lua.", true),
+                new(TelemetrySourceMode.ControllerPhysics, "HOTAS / Gamepad Jet Physics (No Mod / Online-Safe)", "Zero modding, 100% online multiplayer safe. Supersonic jet dynamics, afterburner thrust & high-G stall buffet.")
             ]),
 
         new(
@@ -151,7 +193,7 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 25f,
             DefaultMaxRollDeg: 26f,
             DefaultMaxGClamp: 2.0f,
-            HookNotes: "Classic DOSBox WC1–WC4 / Privateer / Prophecy: use ControllerPhysics (zero emulator patching!). For Wing Commander Saga (FS2Open): copy hooks\\wingcommander\\wc_telemetry-sct.tbm and use ExternalHookUdp (UDP 20791).",
+            HookNotes: "Classic DOSBox WC1–WC4 / Privateer / Prophecy work immediately with HOTAS Physics (zero emulator patching). For Wing Commander Saga (FS2Open), switch to the WC Saga Direct Hook (wc_telemetry-sct.tbm).",
             Vehicles:
             [
                 new("F-36 Hornet (WC1)",       "wc_hornet",    GameGenre.SpaceFlight, 38f, 78f, 22f, 50f, 95f,  175f, 80f, 6.8f),
@@ -160,6 +202,11 @@ public static class GameProfileCatalog
                 new("F-103 Excalibur (WC3/4)", "wc_excalibur", GameGenre.SpaceFlight, 52f, 108f, 34f, 70f, 122f, 215f, 95f, 8.0f),
                 new("Centurion (Privateer)",   "wc_centurion", GameGenre.SpaceFlight, 45f, 90f, 27f, 58f, 102f, 185f, 84f, 7.0f),
                 new("F-109 Vampire (Prophecy)","wc_vampire",   GameGenre.SpaceFlight, 50f, 102f, 32f, 65f, 118f, 210f, 92f, 7.8f)
+            ],
+            ConnectionOptions:
+            [
+                new(TelemetrySourceMode.ControllerPhysics, "DOSBox / GOG HOTAS Physics", "Recommended for WC1–WC4, Privateer & Prophecy — zero DOSBox patching needed.", true),
+                new(TelemetrySourceMode.ExternalHookUdp, "Wing Commander Saga (FS2Open) Hook", "Copy wc_telemetry-sct.tbm into Wing Commander Saga\\data\\tables\\ for live 6DOF ship telemetry on UDP 20791.")
             ]),
 
         new(
@@ -175,7 +222,7 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 14f,
             DefaultMaxRollDeg: 16f,
             DefaultMaxGClamp: 2.2f,
-            HookNotes: "Click 'Install MAME Telemetry Plugin' in the Game Hooks tab, launch MAME with '-plugin simhub_bridge', and select MameTcpHook (TCP 20790). Supports OutRun (speed, gear, skidding, off-road, ButtKicker rumble) + Daytona, Turbo OutRun, Power Drift, Super Hang-On, Sega Rally, and any MAME racer! Or use ControllerPhysics for Cannonball / other emulators.",
+            HookNotes: "Click '1-Click Install MAME Plugin' below and launch MAME with '-plugin simhub_bridge outrun'. Streams OutRun speed, Low/High gear, car skidding, off-road gravel & ButtKicker road rumble live!",
             Vehicles:
             [
                 new("Ferrari Testarossa (OutRun)", "mame_outrun",   GameGenre.ArcadeRacing, 81.4f, 88f,  16f, 22f, 12f, 16f, 55f, 7.0f, 8500f, 2),
@@ -185,6 +232,11 @@ public static class GameProfileCatalog
                 new("Power Drift Buggy",           "mame_pdrift",   GameGenre.ArcadeRacing, 74.0f, 80f,  18f, 23f, 16f, 22f, 72f, 7.8f, 9000f, 2),
                 new("Super Hang-On Bike",          "mame_shangon",  GameGenre.ArcadeRacing, 78.0f, 90f,  20f, 30f, 12f, 28f, 52f, 6.8f, 11000f, 2),
                 new("Generic Arcade Racer",        "mame_generic",  GameGenre.ArcadeRacing, 75.0f, 85f,  16f, 22f, 12f, 16f, 60f, 7.2f, 8500f, 4)
+            ],
+            ConnectionOptions:
+            [
+                new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Hook (Stock MAME — TCP 20790)", "Recommended — 1-click plugin install for OutRun, Daytona, Sega Rally, Turbo OutRun & classics. Live skid, off-road & speed ButtKicker rumble.", true),
+                new(TelemetrySourceMode.ControllerPhysics, "Wheel & Pedals / Gamepad Physics (Cannonball / Other)", "Use for Cannonball or other arcade racing emulators without MAME Lua. Drives cornering, braking dive, skidding & road rumble from your wheel/pedals.")
             ])
     };
 

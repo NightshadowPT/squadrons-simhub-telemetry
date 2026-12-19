@@ -1,4 +1,4 @@
-# Universal SimHub Telemetry Bridge (v2.0.0) — Flight, Space & MAME Arcade Motion
+# Universal SimHub Telemetry Bridge (v2.1.0) — Flight, Space & MAME Arcade Motion
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, game-hook suite, and live cockpit HUD that extracts 6DOF motion, wind, and ButtKicker/ShakeIt haptics telemetry from **games without native telemetry** and streams it into **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline**.
 
@@ -102,18 +102,17 @@ Before starting, make sure your Windows PC has:
 
 ---
 
-## 4. SimHub 9.11.5+ Setup & 1-Click Sync
+## 4. SimHub 9.11.5+ Setup, 1-Click Sync & Automated Health Check
 
-> **Upgrading from v1.x?** Re-run **1-Click Sync & Install to SimHub** once after extracting `v2.0.0`. The 568-byte packet layout and `UniqueId` are 100% compatible, and syncing updates SimHub with the new multi-game process auto-detection list (`starwarssquadrons`, `RebelGalaxyOutlaw`, `Ace7Game`, `AceCombat8`, `DOSBox`, `mame`, etc.).
+> **Upgrading from v1.x or v2.0.0?** The app now includes a live **Automated SimHub Configuration Verification** checklist in Tab 4 (`4. SIMHUB & HEALTH CHECK`) and always resolves the current app version's bundled `.simdef` (fixing an upgrade bug where an older folder's `.simdef` could be re-synced).
 
-1. **Close SimHub** completely (including from the system tray).
-2. In **Universal SimHub Telemetry Bridge**, click the **`SIMHUB SETUP & SYNC`** tab.
+1. **Close SimHub completely** (right-click SimHub's icon in the Windows system tray → **Exit**).
+2. In **Universal SimHub Telemetry Bridge**, click **`4. SIMHUB & HEALTH CHECK`**.
 3. Verify **SimHub Installation Folder** points to your SimHub directory (default: `C:\Program Files (x86)\SimHub`).
 4. Click **`1-Click Sync & Install to SimHub`**.
    - Computes exact `GameSignature` and `TelemetrySignature` using your local `SimHub.Plugins.dll`.
-   - Verifies the 568-byte binary packet layout.
-   - Installs `StarWarsSquadrons.simdef` + `icon.jpg` into `%LOCALAPPDATA%\SimHub\ExternalSims\`.
-   - Verify the top bar pill turns to **`SIMHUB SYNCED (0x...)`**.
+   - Verifies the 568-byte binary packet layout and installs `StarWarsSquadrons.simdef` + `icon.jpg` into `%LOCALAPPDATA%\SimHub\ExternalSims\`.
+   - Confirm every check in the **Automated SimHub Configuration Verification** list turns green (**`OK`**) and the top bar says **`SIMHUB READY`**.
 5. **Start SimHub** and select:
    **`Universal SimHub Telemetry Bridge (Flight & Arcade)`**
 
@@ -121,7 +120,7 @@ Before starting, make sure your Windows PC has:
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Games\SquadronsSimHubTelemetry\app\simhub\Sync-SimHubDefinition.ps1" -SimHubDirectory "C:\Program Files (x86)\SimHub"
 ```
-Then click **`Reload .simdef`** inside the app and restart SimHub.
+Then click **`Re-Check Now`** on Tab 4 (`4. SIMHUB & HEALTH CHECK`) and restart SimHub.
 
 ---
 
@@ -130,14 +129,14 @@ Then click **`Reload .simdef`** inside the app and restart SimHub.
 > **⚠️ WARNING:** Motion platforms move heavy hardware. Always keep your **physical hardware Emergency Stop** within arm's reach and verify axis directions at low SimHub gain first.
 
 1. **Lower your SimHub Motion Addon Master Gain to 15–25%** before your first test.
-2. Select a **GAME PROFILE** in the top bar (for example, `STAR WARS: Squadrons` or `MAME Arcade Racing (OutRun & Classics)`).
-3. Verify **SOURCE** is **`TestSimulator`** and **TEST SIMULATOR MANEUVER** is **`ManualSliders`**.
+2. Select a **GAME** in the top bar (e.g., `STAR WARS: Squadrons` or `MAME Arcade Racing (OutRun & Classics)`). Selecting a game automatically connects 1:1 to that game's primary telemetry hook.
+3. Click **`TEST RIG MODE`** in the top bar (it lights up amber **`TEST RIG: ON`**) and choose **`ManualSliders`** at the bottom of **`1. LIVE HUD`**.
 4. Click **`SAFE STANDBY (ENGAGE UDP)`** — the platform starts **strictly flat (`0° / 0 G`)** and fades in smoothly over `1.5 s`.
 5. Test each slider (`Pitch`, `Roll`, `Surge`, `Sway`, `Heave`) slowly and invert any reversed axis inside SimHub Motion.
 6. Try both flight and racing test maneuvers — switching maneuvers **smoothly crossfades** without jolting:
    - Flight: `DogfightOrbit`, `BoostAndDrift`, `BarrelRollTest`
    - Arcade Racing: `ArcadeCircuit`, `HighSpeedSkid`, `OffRoadRumble`
-7. Click **`STOP & LEVEL PLATFORM`** and verify the rig glides smoothly back to **level flat** before entering Standby. Test **`SOFT E-STOP [F12]`** as well.
+7. Click **`STOP & LEVEL PLATFORM`** and verify the rig glides smoothly back to **level flat** before entering Standby. Test **`SOFT E-STOP [F12]`** as well, then click **`TEST RIG: ON`** to exit Test Rig Mode and return directly to your selected game's live hook.
 
 ---
 
@@ -161,24 +160,22 @@ Every telemetry frame passes through **six independent hardware-grade safety lay
 Our MAME hook works with **stock MAME** (no patched MAME binary or extra Lua DLLs required!) using MAME's built-in Lua socket API (`127.0.0.1:20790`).
 
 ### 1-Click MAME Installation
-1. In the bridge app, select **`GAME PROFILE: MAME Arcade Racing (OutRun & Classics)`** in the top bar.
-2. Open the **`GAME HOOKS & MEMORY SCANNER`** tab.
-3. Set **MAME Installation Folder** to the folder containing your `mame.exe` (e.g., `C:\MAME`).
-4. Click **`1-Click Install MAME Plugin`**. This copies `hooks\mame\simhub_bridge\plugin.json` and `init.lua` into `<MAME>\plugins\simhub_bridge\`.
-5. Click **`Use Recommended (MameTcpHook)`** (sets SOURCE to `MameTcpHook` on TCP `20790`).
-6. Launch MAME with the plugin enabled:
+1. In the bridge app, select **`GAME: MAME Arcade Racing (OutRun & Classics)`** in the top bar (automatically activates the MAME Lua Plugin Hook!).
+2. Open **`2. GAME SETUP & CONTROLS`** — it shows **only** the MAME setup panel.
+3. Set **MAME Installation Folder** to the folder containing your `mame.exe` (e.g., `C:\MAME`) and click **`1-Click Install MAME Plugin`**.
+4. Launch MAME with the plugin enabled:
    ```cmd
    mame.exe -plugin simhub_bridge outrun
    ```
    *(Or enable `SimHub Telemetry Bridge` permanently inside MAME's **Plugins** menu, or add `plugin simhub_bridge` to `mame.ini`.)*
-7. Engage UDP output in the bridge app — when you start your OutRun race, the HUD immediately shows **`MAME Live: Ferrari Testarossa (OutRun) (outrun)`**, real speed, Low/High gear, tire skid intensity, and off-road gravel!
+5. Engage UDP output in the bridge app — when you start your OutRun race, the HUD immediately shows **`MAME Live: Ferrari Testarossa (OutRun) (outrun)`**, real speed, Low/High gear, tire skid intensity, and off-road gravel!
 
 ### What OutRun & MAME Racers Send to Your Rig & ButtKicker
 - **OutRun (`outrun`, `outrunra`, `outrunb`, etc.)**: Reads live 68000 game state (`0x6080D` — stays calm in attract mode, engages in active race), steering/gas/brake/Low-High gear, real speed estimate, road curve & traction-loss skid detection, off-road gravel shoulders, and native Sega Deluxe cabinet vibration motor outputs!
 - **All Other MAME Racers** (`toutrun`, `daytona`, `srallyc`, `pdrift`, `shangon`, `polepos`, `ridgerac`, `crusn`, `chasehq`, etc.): Automatically reads MAME steering/gas/brake/gear ioports + native MAME cabinet FFB/vibration outputs and sends per-ROM `VehicleId` (`mame_outrun`, `mame_daytona`, `mame_srallyc`, etc.) to SimHub!
-- **Car Skidding Motion**: When your car loses traction in a sharp high-speed corner, the rig reacts with **rear-end traction-loss Yaw Rate**, **lateral Sway tire shudder**, and **SimHub ABS + 4-corner ShakeIt skid chatter** (adjustable via **Car Skid / Traction-Loss Intensity** in Tab 2).
-- **Speed-Proportional ButtKicker Rumble**: As speed climbs toward 293 km/h in OutRun, the bridge drives **speed-scaled asphalt road texture** across all 4 ShakeIt suspension channels (`SuspVelFL/FR/RL/RR`), **Engine RPM** (`EngineRpm`), **Low/High Gear Shift kicks** (`Gear` `"1"` ↔ `"2"`), and heavy **off-road shoulder / crash thumps** (adjustable via **Speed / Off-Road ButtKicker Strength** in Tab 2).
-- **Using Cannonball (OutRun C++ engine) or another emulator?** Just switch **SOURCE** to **`ControllerPhysics`** and map your steering wheel, gas pedal, and brake pedal in Tab 4 (`CONTROLLER / HOTAS / WHEEL`) — works with every wheel/gamepad/keyboard!
+- **Car Skidding Motion**: When your car loses traction in a sharp high-speed corner, the rig reacts with **rear-end traction-loss Yaw Rate**, **lateral Sway tire shudder**, and **SimHub ABS + 4-corner ShakeIt skid chatter** (adjustable via **Car Skid / Traction-Loss Intensity** in **`3. MOTION & BUTTKICKER`**).
+- **Speed-Proportional ButtKicker Rumble**: As speed climbs toward 293 km/h in OutRun, the bridge drives **speed-scaled asphalt road texture** across all 4 ShakeIt suspension channels (`SuspVelFL/FR/RL/RR`), **Engine RPM** (`EngineRpm`), **Low/High Gear Shift kicks** (`Gear` `"1"` ↔ `"2"`), and heavy **off-road shoulder / crash thumps** (adjustable via **Speed / Off-Road ButtKicker Strength** in **`3. MOTION & BUTTKICKER`**).
+- **Using Cannonball (OutRun C++ engine) or another emulator?** On **`2. GAME SETUP & CONTROLS`**, switch the **Telemetry Hook Method** dropdown to **`Wheel & Pedals / Gamepad Physics`** and map your steering wheel, gas pedal, and brake pedal!
 
 ---
 

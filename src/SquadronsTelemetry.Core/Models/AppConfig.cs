@@ -195,7 +195,8 @@ public sealed class SimHubOutputSettings
 public sealed class AppConfig
 {
     public string ActiveGameId { get; set; } = "sw_squadrons";
-    public TelemetrySourceMode ActiveSource { get; set; } = TelemetrySourceMode.TestSimulator;
+    public TelemetrySourceMode ActiveSource { get; set; } = TelemetrySourceMode.ControllerPhysics;
+    public Dictionary<string, TelemetrySourceMode> PerGameConnectionModes { get; set; } = new();
     public SimHubOutputSettings SimHub { get; set; } = new();
     public MotionTuningSettings Tuning { get; set; } = new();
     public PointerChainProfile MemoryProfile { get; set; } = new();

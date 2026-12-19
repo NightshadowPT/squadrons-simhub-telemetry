@@ -108,6 +108,8 @@ public sealed class TelemetryCoreTests
         Assert.Equal("Universal SimHub Telemetry Bridge (Flight & Arcade)", info!.Name);
         Assert.Equal(20780, info.DefaultUdpPort);
         Assert.Equal(34, info.FieldCount);
+        Assert.Equal(13, info.DetectionProcessCount);
+        Assert.Equal("icon.jpg", info.IconPath);
     }
 
     [Fact]
@@ -344,7 +346,7 @@ public sealed class TelemetryCoreTests
     [Fact]
     public void SimulatorAndEngine_StartStrictlyFlat_WhenEngagingFromStandby()
     {
-        var cfg = new AppConfig();
+        var cfg = new AppConfig { ActiveSource = TelemetrySourceMode.TestSimulator };
         using var sim = new SimulatorTelemetrySource();
         using var engine = new TelemetryEngine(cfg);
         engine.RegisterSource(sim);
@@ -501,7 +503,15 @@ public sealed class TelemetryCoreTests
         {
             Assert.NotEmpty(profile.Vehicles);
             Assert.NotEmpty(profile.ProcessNames);
+            Assert.NotEmpty(profile.ConnectionOptions);
+            Assert.Contains(profile.ConnectionOptions, o => o.Mode == profile.RecommendedSource && o.IsRecommended);
+            Assert.DoesNotContain(profile.ConnectionOptions, o => o.Mode == TelemetrySourceMode.TestSimulator);
         }
+
+        // Only MAME Arcade Racing should expose MameTcpHook
+        Assert.Contains(GameProfileCatalog.GetById("mame_arcade_racing").ConnectionOptions, o => o.Mode == TelemetrySourceMode.MameTcpHook);
+        Assert.DoesNotContain(GameProfileCatalog.GetById("ace_combat_8").ConnectionOptions, o => o.Mode == TelemetrySourceMode.MameTcpHook);
+        Assert.DoesNotContain(GameProfileCatalog.GetById("sw_squadrons").ConnectionOptions, o => o.Mode == TelemetrySourceMode.MameTcpHook);
     }
 
     [Fact]
