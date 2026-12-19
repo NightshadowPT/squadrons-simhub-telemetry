@@ -8,14 +8,15 @@ using SquadronsTelemetry.Core.Sources;
 namespace SquadronsTelemetry.Windows.Memory;
 
 /// <summary>
-/// Read-only external memory telemetry extractor for STAR WARS: Squadrons (offline single-player only).
-/// Resolves the configurable Frostbite 4x4 ship transform pointer chain (or scanner-locked direct address)
-/// and derives 6DOF pitch/roll/yaw, angular rates, velocity, and Surge/Sway/Heave G-forces.
+/// Read-only external memory telemetry extractor for offline / no-anti-cheat flight & space games
+/// (STAR WARS: Squadrons offline, Rebel Galaxy Outlaw, etc.).
+/// Supports both Frostbite/DirectX Row-Translation 4x4 and Ogre3D Column-Translation 4x4 matrices.
 /// </summary>
 public sealed class SquadronsMemorySource : ITelemetrySource
 {
     private readonly Func<PointerChainProfile> _getProfile;
     private readonly Func<MotionTuningSettings> _getTuning;
+    private readonly Func<GameProfile>? _getGameProfile;
     private readonly TransformKinematics _kinematics = new();
 
     private readonly byte[] _matrixBuf = new byte[64];
@@ -27,20 +28,23 @@ public sealed class SquadronsMemorySource : ITelemetrySource
     private IntPtr _resolvedMatrixAddress = IntPtr.Zero;
     private int _invalidReadStreak;
     private DateTime _lastAttachAttempt = DateTime.MinValue;
-    private string _status = "Waiting for starwarssquadrons.exe";
+    private string _status = "Waiting for game process...";
 
     public SquadronsMemorySource(
         Func<PointerChainProfile> getProfile,
-        Func<MotionTuningSettings> getTuning)
+        Func<MotionTuningSettings> getTuning,
+        Func<GameProfile>? getGameProfile = null)
     {
         _getProfile = getProfile;
         _getTuning = getTuning;
+        _getGameProfile = getGameProfile;
     }
 
     public TelemetrySourceMode Mode => TelemetrySourceMode.MemoryReader;
-    public string DisplayName => "Process Memory Reader (Offline Single-Player)";
+    public string DisplayName => "Direct Process Memory Reader (Multi-Engine)";
     public IntPtr CurrentMatrixAddress => _resolvedMatrixAddress;
     public int? AttachedProcessId => _process is { HasExited: false } ? _process.Id : null;
+    public string AttachedProcessName => _process is { HasExited: false } ? _process.ProcessName : string.Empty;
     public string LastStatus => _status;
 
     public void Start()
@@ -68,6 +72,7 @@ public sealed class SquadronsMemorySource : ITelemetrySource
     {
         var profile = _getProfile();
         var tuning = _getTuning();
+        var game = _getGameProfile?.Invoke();
 
         if (_process == null || _process.HasExited || _processHandle == IntPtr.Zero)
         {
@@ -78,11 +83,11 @@ public sealed class SquadronsMemorySource : ITelemetrySource
 
             if (_processHandle == IntPtr.Zero)
             {
-                return CreateInactiveFrame(_status);
+                return CreateInactiveFrame(_status, game);
             }
         }
 
-        // Resolve target 4x4 transform matrix address (direct scanner address takes priority if set)
+        // Resolve target 4x4 transform matrix address (Auto-Detect / Scanner direct address takes priority)
         long directAddr = PointerChainProfile.ParseHex(profile.DirectMatrixAddressHex);
         if (directAddr != 0)
         {
@@ -92,38 +97,55 @@ public sealed class SquadronsMemorySource : ITelemetrySource
         {
             long baseOff = PointerChainProfile.ParseHex(profile.BaseOffsetHex);
             long[] offsets = profile.ParseOffsets();
-            IntPtr startPtr = new IntPtr(_moduleBase.ToInt64() + baseOff);
-            _resolvedMatrixAddress = Win32MemoryApi.ResolvePointerChain(_processHandle, startPtr, offsets);
+            if (baseOff != 0 && offsets.Length > 0)
+            {
+                IntPtr startPtr = new IntPtr(_moduleBase.ToInt64() + baseOff);
+                _resolvedMatrixAddress = Win32MemoryApi.ResolvePointerChain(_processHandle, startPtr, offsets);
+            }
+            else
+            {
+                _resolvedMatrixAddress = IntPtr.Zero;
+            }
             _invalidReadStreak = 0;
 
             if (_resolvedMatrixAddress == IntPtr.Zero)
             {
-                _status = "Attached to process — pointer unresolved (enter flight or run Matrix Scanner)";
-                return CreateInactiveFrame(_status);
+                _status = $"Attached to {_process?.ProcessName} — press F9 in-game (or click Auto-Detect Ship) to lock live motion";
+                return CreateInactiveFrame(_status, game);
             }
         }
 
         if (!Win32MemoryApi.ReadProcessMemory(_processHandle, _resolvedMatrixAddress, _matrixBuf, 64, out nuint read) || read != 64)
         {
             _invalidReadStreak++;
-            _status = $"Read failed at 0x{_resolvedMatrixAddress.ToInt64():X} (re-resolving...)";
-            return CreateInactiveFrame(_status);
+            _status = $"Read failed at 0x{_resolvedMatrixAddress.ToInt64():X} (press F9 in-game to re-lock)";
+            return CreateInactiveFrame(_status, game);
         }
 
         Buffer.BlockCopy(_matrixBuf, 0, _matrixFloats, 0, 64);
-        Matrix4x4 transform = TransformKinematics.FromFrostbiteFloats(_matrixFloats, profile.SwapFrostbiteXZAxes);
+        Matrix4x4 transform = TransformKinematics.FromRawFloats(_matrixFloats, profile.MatrixLayout, profile.SwapFrostbiteXZAxes);
 
         if (!AngleMath.IsValidTransformMatrix(transform))
         {
             _invalidReadStreak++;
-            _status = $"Matrix at 0x{_resolvedMatrixAddress.ToInt64():X} is non-orthonormal (in menu or outdated offset)";
-            return CreateInactiveFrame(_status);
+            _status = $"Matrix at 0x{_resolvedMatrixAddress.ToInt64():X} inactive (in menu/docked, or press F9 in space to re-lock)";
+            return CreateInactiveFrame(_status, game);
         }
 
         _invalidReadStreak = 0;
         var frame = _kinematics.Compute(transform, dt, profile, tuning.PositionSpikeThresholdMeters);
-        _status = $"{frame.StatusMessage} @ 0x{_resolvedMatrixAddress.ToInt64():X}";
-        return frame with { StatusMessage = _status };
+        _status = $"{frame.StatusMessage} ({_process?.ProcessName} @ 0x{_resolvedMatrixAddress.ToInt64():X})";
+
+        string vehName = game?.Vehicles.FirstOrDefault()?.Name ?? frame.VehicleName;
+        string vehId = game?.Vehicles.FirstOrDefault()?.VehicleId ?? frame.VehicleId;
+
+        return frame with
+        {
+            Genre = game?.Genre ?? frame.Genre,
+            VehicleName = vehName,
+            VehicleId = vehId,
+            StatusMessage = _status
+        };
     }
 
     private void TryAttach()
@@ -132,27 +154,16 @@ public sealed class SquadronsMemorySource : ITelemetrySource
         Detach();
 
         var profile = _getProfile();
-        string targetName = string.IsNullOrWhiteSpace(profile.ProcessName)
-            ? "starwarssquadrons"
-            : profile.ProcessName.Replace(".exe", "", StringComparison.OrdinalIgnoreCase).Trim();
+        var game = _getGameProfile?.Invoke();
+        string primary = string.IsNullOrWhiteSpace(profile.ProcessName)
+            ? (game?.ProcessNames.FirstOrDefault() ?? "starwarssquadrons")
+            : profile.ProcessName;
 
-        Process? found = Process.GetProcesses()
-            .FirstOrDefault(p =>
-            {
-                try
-                {
-                    return p.ProcessName.Equals(targetName, StringComparison.OrdinalIgnoreCase) &&
-                           !p.ProcessName.Contains("launcher", StringComparison.OrdinalIgnoreCase);
-                }
-                catch
-                {
-                    return false;
-                }
-            });
+        Process? found = Win32MemoryApi.FindMatchingProcess(primary, game?.ProcessNames);
 
         if (found == null)
         {
-            _status = $"Waiting for {targetName}.exe (offline mode)";
+            _status = $"Waiting for {primary}.exe (launch game into space flight, then press F9 to Auto-Detect)";
             return;
         }
 
@@ -165,7 +176,7 @@ public sealed class SquadronsMemorySource : ITelemetrySource
         {
             int err = Marshal.GetLastWin32Error();
             _status = err == 5
-                ? "Access denied (EAC active or Administrator privileges needed — use HOTAS Flight Model for online play)"
+                ? "Access denied (EAC active or Administrator privileges needed — use Controller Physics for online play)"
                 : $"OpenProcess failed (Win32 error {err})";
             found.Dispose();
             return;
@@ -185,7 +196,7 @@ public sealed class SquadronsMemorySource : ITelemetrySource
             _process = found;
             _processHandle = handle;
             _moduleBase = baseAddr;
-            _status = $"Attached to {found.ProcessName} (PID {found.Id})";
+            _status = $"Attached to {found.ProcessName} (PID {found.Id}) — press F9 in-game to Auto-Detect Ship";
         }
         catch (Exception ex)
         {
@@ -209,12 +220,15 @@ public sealed class SquadronsMemorySource : ITelemetrySource
         _resolvedMatrixAddress = IntPtr.Zero;
     }
 
-    private static TelemetryFrame CreateInactiveFrame(string status) => new()
+    private static TelemetryFrame CreateInactiveFrame(string status, GameProfile? game) => new()
     {
         SourceMode = TelemetrySourceMode.MemoryReader,
+        Genre = game?.Genre ?? GameGenre.SpaceFlight,
         IsSessionRunning = false,
         IsSessionPaused = true,
         IsDataValid = false,
+        VehicleName = game?.Vehicles.FirstOrDefault()?.Name ?? "Spacecraft",
+        VehicleId = game?.Vehicles.FirstOrDefault()?.VehicleId ?? "sws_xwing",
         StatusMessage = status
     };
 

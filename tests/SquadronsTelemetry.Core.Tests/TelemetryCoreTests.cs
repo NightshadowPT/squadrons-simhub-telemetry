@@ -608,6 +608,55 @@ public sealed class TelemetryCoreTests
         Assert.True(MathF.Abs(driving.LocalSwayMs2) > 2.0f);
     }
 
+    [Fact]
+    public void TransformKinematics_DetectsAndDecodesOgre3DColumnTranslationMatrix_ForRebelGalaxyOutlaw()
+    {
+        // Construct an Ogre3D Ogre::Matrix4 (row-major with translation in column 4: f[3]=Tx, f[7]=Ty, f[11]=Tz, bottom row [0,0,0,1])
+        var rot = Matrix4x4.CreateFromYawPitchRoll(0.5f, -0.25f, 0.35f);
+        float[] ogreFloats =
+        [
+            rot.M11, rot.M21, rot.M31,  125.5f,
+            rot.M12, rot.M22, rot.M32,  -40.0f,
+            rot.M13, rot.M23, rot.M33,  880.25f,
+            0f,      0f,      0f,       1f
+        ];
+
+        Assert.Equal(TransformMatrixLayout.ColumnTranslation4x4, TransformKinematics.DetectLayout(ogreFloats));
+
+        Matrix4x4 decoded = TransformKinematics.FromRawFloats(ogreFloats, TransformMatrixLayout.Auto, swapXZAxes: false);
+        Assert.True(AngleMath.IsValidTransformMatrix(decoded));
+        Assert.Equal(125.5f, decoded.M41, 3);
+        Assert.Equal(-40.0f, decoded.M42, 3);
+        Assert.Equal(880.25f, decoded.M43, 3);
+        Assert.Equal(rot.M11, decoded.M11, 4);
+        Assert.Equal(rot.M23, decoded.M23, 4);
+    }
+
+    [Fact]
+    public void InputCorrelation_DistinguishesPlayerShipFromIndependentAiShips()
+    {
+        int n = 60;
+        float[] playerStick = new float[n];
+        float[] playerShipInvertedRate = new float[n];
+        float[] aiWingmanRate = new float[n];
+
+        for (int i = 0; i < n; i++)
+        {
+            float t = i * 0.1f;
+            playerStick[i] = MathF.Sin(t * 1.7f) + 0.4f * MathF.Cos(t * 3.1f);
+            // Player ship responds strongly (even if axis is inverted!)
+            playerShipInvertedRate[i] = -playerStick[i] * 45.0f + 0.5f * MathF.Sin(t * 9f);
+            // AI wingman flies an unrelated trajectory
+            aiWingmanRate[i] = MathF.Cos(t * 4.3f + 1.2f) * 30.0f;
+        }
+
+        float playerCorr = TransformKinematics.ComputeAbsCorrelation(playerStick, playerShipInvertedRate);
+        float aiCorr = TransformKinematics.ComputeAbsCorrelation(playerStick, aiWingmanRate);
+
+        Assert.True(playerCorr > 0.95f, $"Expected high player correlation, got {playerCorr:F3}");
+        Assert.True(aiCorr < 0.35f, $"Expected low AI correlation, got {aiCorr:F3}");
+    }
+
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
     {
         public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;

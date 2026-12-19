@@ -30,7 +30,7 @@ public sealed class TransformKinematics
     }
 
     /// <summary>
-    /// Converts 16 raw floats read from Star Wars: Squadrons (Frostbite engine) into a standardized Matrix4x4.
+    /// Converts 16 raw floats read from Frostbite / DirectX (translation in row 4: f[12..14]) into a standardized Matrix4x4.
     /// </summary>
     public static Matrix4x4 FromFrostbiteFloats(ReadOnlySpan<float> f, bool swapXZAxes)
     {
@@ -51,6 +51,83 @@ public sealed class TransformKinematics
             f[4],  f[5],  f[6],  0f,
             f[8],  f[9],  f[10], 0f,
             f[12], f[13], f[14], 1f);
+    }
+
+    /// <summary>
+    /// Converts 16 raw floats read from Ogre3D (Rebel Galaxy Outlaw) where translation lives in column 4
+    /// (f[3]=Tx, f[7]=Ty, f[11]=Tz) and bottom row is [0, 0, 0, 1], into a standardized row-vector Matrix4x4.
+    /// </summary>
+    public static Matrix4x4 FromColumnTranslationFloats(ReadOnlySpan<float> f)
+    {
+        if (f.Length < 16)
+            return Matrix4x4.Identity;
+
+        return new Matrix4x4(
+            f[0], f[4], f[8],  0f,
+            f[1], f[5], f[9],  0f,
+            f[2], f[6], f[10], 0f,
+            f[3], f[7], f[11], 1f);
+    }
+
+    /// <summary>
+    /// Detects whether 16 raw floats represent a Frostbite/DirectX row-translation matrix
+    /// or an Ogre3D column-translation matrix.
+    /// </summary>
+    public static TransformMatrixLayout DetectLayout(ReadOnlySpan<float> f)
+    {
+        if (f.Length < 16)
+            return TransformMatrixLayout.RowTranslation4x4;
+
+        bool bottomZero = MathF.Abs(f[12]) < 1e-4f && MathF.Abs(f[13]) < 1e-4f && MathF.Abs(f[14]) < 1e-4f && MathF.Abs(f[15] - 1f) < 1e-3f;
+        bool colHasPos = MathF.Abs(f[3]) > 1e-3f || MathF.Abs(f[7]) > 1e-3f || MathF.Abs(f[11]) > 1e-3f;
+        if (bottomZero && colHasPos)
+            return TransformMatrixLayout.ColumnTranslation4x4;
+
+        return TransformMatrixLayout.RowTranslation4x4;
+    }
+
+    public static Matrix4x4 FromRawFloats(ReadOnlySpan<float> f, TransformMatrixLayout layout, bool swapXZAxes)
+    {
+        TransformMatrixLayout resolved = layout == TransformMatrixLayout.Auto ? DetectLayout(f) : layout;
+        return resolved == TransformMatrixLayout.ColumnTranslation4x4
+            ? FromColumnTranslationFloats(f)
+            : FromFrostbiteFloats(f, swapXZAxes);
+    }
+
+    /// <summary>
+    /// Computes absolute Pearson correlation |r| in [0, 1] between two equal-length series
+    /// (e.g., player HOTAS/Mouse pitch rate vs. candidate matrix pitch rate). Returns 0 if either series is flat.
+    /// </summary>
+    public static float ComputeAbsCorrelation(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+    {
+        int n = System.Math.Min(a.Length, b.Length);
+        if (n < 6)
+            return 0f;
+
+        double sumA = 0, sumB = 0;
+        for (int i = 0; i < n; i++)
+        {
+            sumA += a[i];
+            sumB += b[i];
+        }
+        double meanA = sumA / n;
+        double meanB = sumB / n;
+
+        double num = 0, denA = 0, denB = 0;
+        for (int i = 0; i < n; i++)
+        {
+            double da = a[i] - meanA;
+            double db = b[i] - meanB;
+            num += da * db;
+            denA += da * da;
+            denB += db * db;
+        }
+
+        if (denA < 1e-6 || denB < 1e-6)
+            return 0f;
+
+        double r = System.Math.Abs(num / System.Math.Sqrt(denA * denB));
+        return float.IsFinite((float)r) ? (float)System.Math.Clamp(r, 0.0, 1.0) : 0f;
     }
 
     public TelemetryFrame Compute(

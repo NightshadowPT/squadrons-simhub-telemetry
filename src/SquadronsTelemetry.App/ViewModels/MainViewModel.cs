@@ -84,7 +84,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.ActiveSource = _isTestRigMode ? TelemetrySourceMode.TestSimulator : _selectedConnectionOption.Mode;
 
         _inputReader = new WindowsInputReader();
-        _memorySource = new SquadronsMemorySource(() => Config.MemoryProfile, () => Config.Tuning);
+        _memorySource = new SquadronsMemorySource(() => Config.MemoryProfile, () => Config.Tuning, () => _selectedGameProfile);
         _flightModelSource = new FlightModelTelemetrySource(_inputReader, () => Config.Hotas, () => _selectedGameProfile);
         _simSource = new SimulatorTelemetrySource();
         _mameSource = new MameTcpBridgeSource(() => Config.Hooks);
@@ -113,6 +113,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         RecheckSimHubCommand = new RelayCommand(RefreshSimHubHealthCheck);
         ReloadSimDefCommand = new RelayCommand(ReloadSimDef);
         ForceReResolveCommand = new RelayCommand(() => _memorySource.ForceReResolve());
+        AutoDetectShipCommand = new RelayCommand(async () => await AutoDetectOrCancelAsync());
         ScanMemoryCommand = new RelayCommand(async () => await ScanInitialAsync(), () => !IsScanning);
         FilterMemoryCommand = new RelayCommand(async () => await FilterMovingAsync(), () => !IsScanning && _rawCandidates.Count > 0);
         LockCandidateCommand = new RelayCommand(LockSelectedCandidate, () => SelectedCandidate != null);
@@ -172,6 +173,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             Config.MemoryProfile.BaseOffsetHex = value.DefaultBaseOffsetHex;
             Config.MemoryProfile.PointerOffsetsHex = value.DefaultPointerOffsetsHex;
             Config.MemoryProfile.SwapFrostbiteXZAxes = value.SwapXZAxes;
+            Config.MemoryProfile.MatrixLayout = TransformMatrixLayout.Auto;
             Config.MemoryProfile.DirectMatrixAddressHex = string.Empty;
             _memorySource.ForceReResolve();
 
@@ -333,11 +335,38 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public Array SimulatorManeuvers { get; } = Enum.GetValues(typeof(SimulatorManeuver));
+    public Array MatrixLayouts { get; } = Enum.GetValues(typeof(TransformMatrixLayout));
     public string[] AxisSlotNames { get; } = ["Axis 0 (X)", "Axis 1 (Y)", "Axis 2 (Z / Throttle)", "Axis 3 (Rz / Twist)", "Axis 4 (U / Brake)", "Axis 5 (V)"];
 
     public ObservableCollection<string> DetectedDevices { get; } = new();
     public ObservableCollection<MatrixCandidate> ScannerCandidates { get; } = new();
     public ObservableCollection<SimHubHealthCheckItem> SimHubHealthChecks { get; } = new();
+
+    private string _globalHotkeyLabel = "F9";
+    public string GlobalHotkeyLabel => _globalHotkeyLabel;
+    public string AutoDetectButtonText => IsScanning
+        ? "CANCEL AUTO-DETECT"
+        : $"AUTO-DETECT SHIP (HANDS-FREE) [{_globalHotkeyLabel}]";
+
+    public void SetGlobalHotkeyLabel(string label)
+    {
+        _globalHotkeyLabel = string.IsNullOrWhiteSpace(label) ? "F9" : label;
+        OnPropertyChanged(nameof(GlobalHotkeyLabel));
+        OnPropertyChanged(nameof(AutoDetectButtonText));
+    }
+
+    public void TriggerGlobalAutoDetect()
+    {
+        if (IsScanning)
+            return;
+
+        // If the selected game supports Direct Memory Reader (e.g., Rebel Galaxy Outlaw / Squadrons), switch to it automatically!
+        var memOpt = _selectedGameProfile.ConnectionOptions.FirstOrDefault(o => o.Mode == TelemetrySourceMode.MemoryReader);
+        if (memOpt != null)
+            SelectedConnectionOption = memOpt;
+
+        _ = AutoDetectShipAsync();
+    }
 
     // ── Commands ──────────────────────────────────────────────────────────────
     public RelayCommand ToggleOutputCommand { get; }
@@ -351,6 +380,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand RecheckSimHubCommand { get; }
     public RelayCommand ReloadSimDefCommand { get; }
     public RelayCommand ForceReResolveCommand { get; }
+    public RelayCommand AutoDetectShipCommand { get; }
     public RelayCommand ScanMemoryCommand { get; }
     public RelayCommand FilterMemoryCommand { get; }
     public RelayCommand LockCandidateCommand { get; }
@@ -550,6 +580,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             _isScanning = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(AutoDetectButtonText));
             ScanMemoryCommand.RaiseCanExecuteChanged();
             FilterMemoryCommand.RaiseCanExecuteChanged();
         }
@@ -558,7 +589,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private double _scanProgress;
     public double ScanProgress { get => _scanProgress; set { _scanProgress = value; OnPropertyChanged(); } }
 
-    private string _scannerStatus = "Enter an offline flight/space mission, then click '1. Scan Orthonormal Matrices'.";
+    private string _scannerStatus = "Launch your game into space flight, then press F9 in-game (or click Auto-Detect Ship and switch to the game) and pitch/roll for ~6s!";
     public string ScannerStatus { get => _scannerStatus; set { _scannerStatus = value; OnPropertyChanged(); } }
 
     private MatrixCandidate? _selectedCandidate;
@@ -865,20 +896,97 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    private async Task AutoDetectOrCancelAsync()
+    {
+        if (IsScanning)
+        {
+            _scanCts?.Cancel();
+            ScannerStatus = "Auto-Detect canceled.";
+            return;
+        }
+
+        await AutoDetectShipAsync();
+    }
+
+    private async Task AutoDetectShipAsync()
+    {
+        _scanCts?.Cancel();
+        _scanCts = new CancellationTokenSource();
+        IsScanning = true;
+        ScanProgress = 0;
+
+        try
+        {
+            var progress = new Progress<(double ProgressPct, string Status)>(p =>
+            {
+                ScanProgress = p.ProgressPct;
+                ScannerStatus = p.Status;
+            });
+
+            var result = await _scanner.AutoDetectPlayerShipAsync(
+                Config.MemoryProfile.ProcessName,
+                _selectedGameProfile.ProcessNames,
+                Config.MemoryProfile.SwapFrostbiteXZAxes,
+                Config.MemoryProfile.MatrixLayout,
+                () => _inputReader.ReadInput(Config.Hotas),
+                Config.MemoryProfile.PlayAutoDetectChime,
+                progress,
+                _scanCts.Token);
+
+            _rawCandidates = result.RankedCandidates;
+            ScannerCandidates.Clear();
+            foreach (var c in result.RankedCandidates)
+                ScannerCandidates.Add(c);
+
+            ScannerStatus = result.Status;
+
+            if (result.Success && result.BestCandidate != null)
+            {
+                SelectedCandidate = result.BestCandidate;
+                Config.MemoryProfile.DirectMatrixAddressHex = result.BestCandidate.AddressHex;
+                Config.MemoryProfile.MatrixLayout = result.BestCandidate.Layout;
+                OnPropertyChanged(nameof(Config));
+
+                var memOpt = _selectedGameProfile.ConnectionOptions.FirstOrDefault(o => o.Mode == TelemetrySourceMode.MemoryReader);
+                if (memOpt != null)
+                    SelectedConnectionOption = memOpt;
+
+                _memorySource.ForceReResolve();
+                SaveConfig();
+                SaveBanner = $"Auto-Locked {result.BestCandidate.AddressHex} [{result.BestCandidate.LayoutTag}]";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ScannerStatus = "Auto-Detect canceled.";
+        }
+        catch (Exception ex)
+        {
+            ScannerStatus = $"Auto-Detect error: {ex.Message}";
+        }
+        finally
+        {
+            IsScanning = false;
+            FilterMemoryCommand.RaiseCanExecuteChanged();
+        }
+    }
+
     private async Task ScanInitialAsync()
     {
         _scanCts?.Cancel();
         _scanCts = new CancellationTokenSource();
         IsScanning = true;
         ScanProgress = 0;
-        ScannerStatus = $"Scanning {Config.MemoryProfile.ProcessName}.exe heap for 4x4 orthonormal transform matrices...";
+        ScannerStatus = $"Sweeping {Config.MemoryProfile.ProcessName} writable heap (Row4x4 + Ogre3D Col4x4)...";
 
         try
         {
             var progress = new Progress<double>(p => ScanProgress = p * 100.0);
             var (candidates, status) = await _scanner.ScanInitialAsync(
                 Config.MemoryProfile.ProcessName,
+                _selectedGameProfile.ProcessNames,
                 Config.MemoryProfile.SwapFrostbiteXZAxes,
+                Config.MemoryProfile.MatrixLayout,
                 progress,
                 _scanCts.Token);
 
@@ -888,6 +996,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 ScannerCandidates.Add(c);
 
             ScannerStatus = status;
+        }
+        catch (OperationCanceledException)
+        {
+            ScannerStatus = "Scan canceled.";
         }
         catch (Exception ex)
         {
@@ -905,12 +1017,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _scanCts?.Cancel();
         _scanCts = new CancellationTokenSource();
         IsScanning = true;
-        ScannerStatus = "Filtering candidates that moved smoothly with your vehicle...";
+        ScannerStatus = "Filtering candidates that moved or rotated smoothly with your ship...";
 
         try
         {
             var (filtered, status) = await _scanner.FilterMovingAsync(
                 Config.MemoryProfile.ProcessName,
+                _selectedGameProfile.ProcessNames,
                 _rawCandidates,
                 Config.MemoryProfile.SwapFrostbiteXZAxes,
                 ct: _scanCts.Token);
@@ -921,6 +1034,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 ScannerCandidates.Add(c);
 
             ScannerStatus = status;
+        }
+        catch (OperationCanceledException)
+        {
+            ScannerStatus = "Filter canceled.";
         }
         catch (Exception ex)
         {
@@ -939,12 +1056,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return;
 
         Config.MemoryProfile.DirectMatrixAddressHex = SelectedCandidate.AddressHex;
+        Config.MemoryProfile.MatrixLayout = SelectedCandidate.Layout;
         OnPropertyChanged(nameof(Config));
         var memOpt = _selectedGameProfile.ConnectionOptions.FirstOrDefault(o => o.Mode == TelemetrySourceMode.MemoryReader);
         if (memOpt != null)
             SelectedConnectionOption = memOpt;
         _memorySource.ForceReResolve();
-        ScannerStatus = $"Locked live telemetry to {SelectedCandidate.AddressHex}!";
+        ScannerStatus = $"Locked live telemetry to {SelectedCandidate.AddressHex} [{SelectedCandidate.LayoutTag}]!";
         SaveConfig();
     }
 

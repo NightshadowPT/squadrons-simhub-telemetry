@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace SquadronsTelemetry.Windows.Memory;
@@ -7,6 +8,8 @@ internal static class Win32MemoryApi
     public const uint PROCESS_VM_READ = 0x0010;
     public const uint PROCESS_QUERY_INFORMATION = 0x0400;
     public const uint MEM_COMMIT = 0x1000;
+    public const uint MEM_PRIVATE = 0x20000;
+    public const uint MEM_MAPPED = 0x40000;
     public const uint PAGE_READONLY = 0x02;
     public const uint PAGE_READWRITE = 0x04;
     public const uint PAGE_EXECUTE_READ = 0x20;
@@ -25,6 +28,13 @@ internal static class Win32MemoryApi
         public uint State;
         public uint Protect;
         public uint Type;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT
+    {
+        public int X;
+        public int Y;
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -48,17 +58,103 @@ internal static class Win32MemoryApi
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool CloseHandle(IntPtr hObject);
 
-    public static bool IsReadableProtect(uint protect)
+    [DllImport("kernel32.dll")]
+    public static extern bool Beep(uint dwFreq, uint dwDuration);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out POINT lpPoint);
+
+    public static bool IsWritableDynamicRegion(in MEMORY_BASIC_INFORMATION mbi)
     {
-        if ((protect & PAGE_GUARD) != 0 || (protect & PAGE_NOACCESS) != 0)
+        if (mbi.State != MEM_COMMIT)
+            return false;
+        if ((mbi.Protect & PAGE_GUARD) != 0 || (mbi.Protect & PAGE_NOACCESS) != 0)
             return false;
 
-        uint baseProt = protect & 0xFF;
-        return baseProt == PAGE_READWRITE ||
-               baseProt == PAGE_READONLY ||
-               baseProt == PAGE_EXECUTE_READ ||
-               baseProt == PAGE_EXECUTE_READWRITE;
+        uint baseProt = mbi.Protect & 0xFF;
+        if (baseProt != PAGE_READWRITE && baseProt != PAGE_EXECUTE_READWRITE)
+            return false;
+
+        // Live entity/ship transforms live in private heap (or mapped heap), never static read-only image sections
+        return mbi.Type == MEM_PRIVATE || mbi.Type == MEM_MAPPED;
     }
+
+    public static bool IsProcessInForeground(int processId)
+    {
+        try
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero)
+                return false;
+            _ = GetWindowThreadProcessId(fg, out uint fgPid);
+            return fgPid == (uint)processId;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static Process? FindMatchingProcess(string? primaryName, IEnumerable<string>? fallbackNames = null)
+    {
+        var targets = new List<string>();
+        if (!string.IsNullOrWhiteSpace(primaryName))
+            targets.Add(NormalizeProcName(primaryName));
+
+        if (fallbackNames != null)
+        {
+            foreach (string name in fallbackNames)
+            {
+                string norm = NormalizeProcName(name);
+                if (!string.IsNullOrEmpty(norm) && !targets.Contains(norm, StringComparer.OrdinalIgnoreCase))
+                    targets.Add(norm);
+            }
+        }
+
+        if (targets.Count == 0)
+            return null;
+
+        Process[] all = Process.GetProcesses();
+        Process? matched = null;
+        foreach (var p in all)
+        {
+            try
+            {
+                if (matched == null)
+                {
+                    string pName = p.ProcessName;
+                    if (!pName.Contains("launcher", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string pNorm = NormalizeProcName(pName);
+                        if (targets.Any(t => pNorm.Equals(t, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            matched = p;
+                            continue;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore inaccessible processes
+            }
+
+            p.Dispose();
+        }
+
+        return matched;
+    }
+
+    private static string NormalizeProcName(string name) =>
+        name.Replace(".exe", "", StringComparison.OrdinalIgnoreCase)
+            .Replace(" ", "", StringComparison.Ordinal)
+            .Trim();
 
     public static bool TryReadInt64(IntPtr handle, IntPtr address, out long value)
     {

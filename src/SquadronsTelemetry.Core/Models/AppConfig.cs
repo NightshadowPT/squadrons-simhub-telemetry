@@ -3,9 +3,16 @@ using System.Text.Json;
 
 namespace SquadronsTelemetry.Core.Models;
 
+public enum TransformMatrixLayout
+{
+    Auto = 0,
+    RowTranslation4x4 = 1,     // Frostbite / DirectX (STAR WARS: Squadrons) — translation at f[12..14]
+    ColumnTranslation4x4 = 2   // Ogre3D (Rebel Galaxy Outlaw) — translation at f[3], f[7], f[11]
+}
+
 /// <summary>
-/// Configurable memory pointer chain for locating the player ship's 4x4 Frostbite transform matrix
-/// in starwarssquadrons.exe (offline single-player only, when Easy Anti-Cheat is inactive).
+/// Configurable memory pointer chain & auto-detect profile for locating the player ship's 4x4 transform matrix
+/// in supported offline/single-player titles (STAR WARS: Squadrons, Rebel Galaxy Outlaw, etc.).
 /// </summary>
 public sealed class PointerChainProfile
 {
@@ -15,15 +22,17 @@ public sealed class PointerChainProfile
     public string PointerOffsetsHex { get; set; } = "0x40, 0xC0, 0x88, 0x68, 0x3E0";
 
     /// <summary>
-    /// Optional direct runtime address discovered via the built-in 4x4 Transform Matrix Scanner.
+    /// Optional direct runtime address discovered via the Hands-Free Auto-Detector or 4x4 Matrix Scanner.
     /// When non-zero, overrides the static pointer chain until reset.
     /// </summary>
     public string DirectMatrixAddressHex { get; set; } = string.Empty;
 
+    public TransformMatrixLayout MatrixLayout { get; set; } = TransformMatrixLayout.Auto;
     public bool SwapFrostbiteXZAxes { get; set; } = true;
     public bool InvertPitch { get; set; } = false;
     public bool InvertRoll { get; set; } = false;
     public bool InvertYaw { get; set; } = false;
+    public bool PlayAutoDetectChime { get; set; } = true;
 
     public static long ParseHex(string? hex)
     {

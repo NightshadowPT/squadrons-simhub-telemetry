@@ -1,4 +1,4 @@
-# Universal SimHub Telemetry Bridge (v2.1.0) — Flight, Space & MAME Arcade Motion
+# Universal SimHub Telemetry Bridge (v2.2.0) — Flight, Space & MAME Arcade Motion
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, game-hook suite, and live cockpit HUD that extracts 6DOF motion, wind, and ButtKicker/ShakeIt haptics telemetry from **games without native telemetry** and streams it into **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline**.
 
@@ -216,19 +216,19 @@ Both **Ace Combat 7: Skies Unknown** (UE4) and **Ace Combat 8: Wings of Theve** 
 
 ## 10. STAR WARS: Squadrons & Rebel Galaxy Outlaw Setup
 
-### Online-Safe Controller Physics (Both Games)
+### Option A: Online-Safe Controller Physics (Instant Plug-and-Play)
 1. Select **`STAR WARS: Squadrons`** or **`Rebel Galaxy Outlaw`** in the top bar.
-2. Open **`CONTROLLER / HOTAS / WHEEL`**, pick your ship preset (`T-65B X-Wing`, `TIE/in Interceptor`, `Platypus`, `Sandhawk`, `Coyote`, etc.), verify your stick/throttle/gamepad axes, set **SOURCE** to **`ControllerPhysics`**, and engage UDP.
+2. Open **`2. GAME SETUP & CONTROLS`**, pick your ship preset (`T-65B X-Wing`, `TIE/in Interceptor`, `Platypus`, `Sandhawk`, `Coyote`, etc.), verify your stick/throttle/gamepad axes, and engage UDP.
 
-### Offline Direct Memory Reader & 4×4 Transform Matrix Scanner
-- **Rebel Galaxy Outlaw** has **no anti-cheat**, so direct memory scanning works out of the box!
-- **STAR WARS: Squadrons** uses Easy Anti-Cheat online — only use `MemoryReader` in offline single-player when EAC is inactive.
-1. Run **`SquadronsSimHubBridge.exe` as Administrator**.
-2. Launch the game into space flight, select **SOURCE: `MemoryReader`**, and open **`GAME HOOKS & MEMORY SCANNER`**.
-3. If the pointer chain doesn't auto-resolve for your build:
-   1. Fly straight and click **`1. Scan Orthonormal Matrices`**.
-   2. Pitch, bank, and fly for 2–3 seconds, then click **`2. Filter Moving`**.
-   3. Select the live moving ship matrix and click **`3. Lock Selected Address`**.
+### Option B: Direct Memory Reader + Hands-Free Auto-Detector (`F9` — Zero Alt-Tabbing!)
+- **Rebel Galaxy Outlaw (Ogre3D engine)** has **no anti-cheat** — direct memory detection supports Ogre3D's Column-Translation `4×4` matrices out of the box!
+- **STAR WARS: Squadrons (Frostbite engine)** uses Easy Anti-Cheat online — only use Direct Memory Reader in offline single-player when EAC is inactive.
+1. Run **`SquadronsSimHubBridge.exe` as Administrator** and select **`Rebel Galaxy Outlaw`** (or **`STAR WARS: Squadrons`**).
+2. In **`2. GAME SETUP & CONTROLS`**, switch **Telemetry Hook Method** to **Direct Memory Reader** and launch your game into open space flight.
+3. **Press `F9` directly inside the game** (zero Alt-Tabbing! Or click **`AUTO-DETECT SHIP (HANDS-FREE) [F9]`** and switch back into the game — it waits automatically until the game is focused).
+4. When you hear the **start beep**, simply **pitch up/down and roll left/right normally for ~6 seconds**.
+   - The detector sweeps the full writable heap for both **Ogre3D (`ColumnTranslation4x4`)** and **Frostbite (`RowTranslation4x4`)** transforms, filters to live moving entities, correlates their rotations at 20 Hz against your live **HOTAS / Wheel / Gamepad / Mouse** inputs to isolate *your* ship from AI wingmen, **auto-locks**, and plays a **two-tone confirmation chime**!
+5. If a mission reload or station undock moves your ship's address, just tap **`F9`** once in space to re-lock automatically.
 
 ---
 

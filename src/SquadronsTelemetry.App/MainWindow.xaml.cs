@@ -1,6 +1,8 @@
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using SquadronsTelemetry.App.ViewModels;
+using SquadronsTelemetry.Windows.Input;
 
 namespace SquadronsTelemetry.App;
 
@@ -8,6 +10,8 @@ public partial class MainWindow : Window
 {
     private readonly MainViewModel _vm;
     private readonly DispatcherTimer _uiTimer;
+    private readonly GlobalHotkeyRegistration _globalHotkey = new();
+    private HwndSource? _hwndSource;
 
     public MainWindow()
     {
@@ -22,11 +26,36 @@ public partial class MainWindow : Window
         _uiTimer.Tick += OnUiTick;
         _uiTimer.Start();
 
+        SourceInitialized += OnSourceInitialized;
+
         Closed += (_, _) =>
         {
             _uiTimer.Stop();
+            _hwndSource?.RemoveHook(WndProc);
+            _globalHotkey.Dispose();
             _vm.Dispose();
         };
+    }
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        _hwndSource = HwndSource.FromHwnd(hwnd);
+        _hwndSource?.AddHook(WndProc);
+        if (_globalHotkey.TryRegister(hwnd))
+        {
+            _vm.SetGlobalHotkeyLabel(_globalHotkey.ActiveHotkeyLabel);
+        }
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (GlobalHotkeyRegistration.IsAutoDetectHotkeyMessage(msg, wParam))
+        {
+            handled = true;
+            _vm.TriggerGlobalAutoDetect();
+        }
+        return IntPtr.Zero;
     }
 
     private void OnUiTick(object? sender, EventArgs e)
