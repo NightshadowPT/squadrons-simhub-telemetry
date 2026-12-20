@@ -190,6 +190,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public AppConfig Config { get; }
     public TelemetryEngine Engine => _engine;
 
+    public string AppVersionText { get; } = FormatAssemblyVersion();
+    public string WindowTitleText => $"Motion Forge {AppVersionText} — Peripherals to Motion Translation Engine";
+
+    private static string FormatAssemblyVersion()
+    {
+        var v = typeof(MainViewModel).Assembly.GetName().Version;
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.11.0";
+    }
+
     public void AttachWindowHandle(IntPtr hwnd)
     {
         _inputReader.SetWindowHandle(hwnd);
@@ -670,11 +679,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if (!OutputEnabled)
                 return "STANDBY (Click START MOTION first)";
             if (_liveFrame.IsFlightRumbleActive)
-                return "ACTIVE — Low Engine Rumble Running";
+                return "ACTIVE — Jet-Turbine Rumble Running";
+            if (_liveFrame.Throttle <= 0.02f)
+                return "IDLE — Throttle at 0% (No Rumble)";
             return Config.Tuning.FlightRumbleGate switch
             {
                 FlightRumbleGateMode.GameFocusedOnly => $"WAITING — Focus {_selectedGameProfile.DisplayName} window",
-                FlightRumbleGateMode.GameFocusedAndActive => $"WAITING — Focus {_selectedGameProfile.DisplayName} & push throttle / stick",
+                FlightRumbleGateMode.GameFocusedAndActive => $"WAITING — Focus {_selectedGameProfile.DisplayName} & push throttle",
                 _ => "STANDBY"
             };
         }

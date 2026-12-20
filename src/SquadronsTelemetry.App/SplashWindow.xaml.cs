@@ -20,6 +20,9 @@ public partial class SplashWindow : Window
             Width = Math.Round(Height * (756.0 / 1344.0));
         }
 
+        var v = typeof(SplashWindow).Assembly.GetName().Version;
+        SplashVersionText.Text = v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.11.0";
+
         Loaded += (_, _) => StartLoadingAnimations();
     }
 

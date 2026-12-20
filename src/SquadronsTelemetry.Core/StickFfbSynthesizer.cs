@@ -233,20 +233,21 @@ public sealed class StickFfbSynthesizer
             cues.Add("BOOST");
         }
 
-        // 4) Ambient In-Flight Engine Hum & High-G / Drift / Skid Buffet
+        // 4) Ambient In-Flight Jet-Turbine Hum & High-G / Drift / Skid Buffet
         float engGain = System.Math.Clamp(settings.EngineAndBuffetGain, 0f, 2f);
         if (motionEnabled && engGain > 0.01f)
         {
-            if (!isRacing && processed.IsFlightRumbleActive)
+            float throttle = System.Math.Clamp(raw.Throttle, 0f, 1f);
+            if (!isRacing && processed.IsFlightRumbleActive && throttle > 0.02f)
             {
-                float throttleFactor = 0.55f + 0.45f * System.Math.Clamp(raw.Throttle, 0f, 1f);
+                float throttleFactor = 0.25f + 0.75f * throttle;
                 float hum = 0.14f * throttleFactor * engGain;
                 if (hum > eVibMag)
                 {
                     eVibMag = hum;
-                    eVibFreq = 16f + 6f * throttleFactor;
+                    eVibFreq = 22f + 12f * throttle; // Quicker 22..34 Hz jet-turbine buzz
                 }
-                cues.Add("ENGINE");
+                cues.Add("TURBINE");
             }
 
             float buffetLevel = isRacing

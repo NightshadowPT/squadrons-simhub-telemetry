@@ -76,6 +76,12 @@ public sealed class TelemetryEngine : IDisposable
     private float _ambientRumbleFade;
     private float _recentActivityTimer;
     private float _prevThrottle;
+    private float _prevThrottleForRumble;
+    private bool _hasPrevThrottleForRumble;
+    private float _throttleDynamicMod;
+    private float _turbinePhasePrimary;
+    private float _turbinePhaseHarmonic;
+    private float _turbinePhaseLateral;
     private float _missileLaunchTimer;
     private float _missileCooldownTimer;
     private readonly Func<bool> _isGameFocused;
@@ -421,11 +427,56 @@ public sealed class TelemetryEngine : IDisposable
         };
 
         float rumbleFadeTarget = flightRumbleGateMet ? 1f : 0f;
-        float rumbleRate = 1.0f / 0.6f; // Smooth 0.6s purr-in / fade-out
+        float rumbleRate = 1.0f / 0.55f; // Smooth 0.55s spool-in / fade-out
         _ambientRumbleFade += System.Math.Clamp(rumbleFadeTarget - _ambientRumbleFade, -rumbleRate * dt, rumbleRate * dt);
         _ambientRumbleFade = System.Math.Clamp(_ambientRumbleFade, 0f, 1f);
         float rumbleSmooth = _ambientRumbleFade * _ambientRumbleFade * (3f - 2f * _ambientRumbleFade);
-        float throttleRumbleScale = 0.65f + 0.35f * System.Math.Clamp(raw.Throttle, 0f, 1f);
+
+        // Throttle-mapped jet-turbine response:
+        // - Zero throttle (<= 2%): ZERO rumble
+        // - Moving throttle forward (accelerating): slight increase (+up to 45%) & higher turbine pitch
+        // - Pulling throttle back (decelerating): slight drop (-up to 38%) & lower turbine pitch
+        // - Throttle untouched: smoothly settles back to steady baseline proportional to throttle
+        float throttle = System.Math.Clamp(raw.Throttle, 0f, 1f);
+        if (!_hasPrevThrottleForRumble)
+        {
+            _prevThrottleForRumble = throttle;
+            _hasPrevThrottleForRumble = true;
+        }
+
+        float rawThrottleDelta = throttle - _prevThrottleForRumble;
+        _prevThrottleForRumble = throttle;
+
+        float rawThrottleRate = System.Math.Clamp(rawThrottleDelta / dt, -3.5f, 3.5f);
+        if (MathF.Abs(rawThrottleRate) < 0.04f)
+            rawThrottleRate = 0f; // Ignore tiny ADC/potentiometer flicker when throttle isn't being touched
+
+        float targetDynMod = rawThrottleRate > 0f
+            ? System.Math.Clamp(rawThrottleRate * 0.55f, 0f, 0.45f)
+            : (rawThrottleRate < 0f
+                ? System.Math.Clamp(rawThrottleRate * 0.48f, -0.38f, 0f)
+                : 0f);
+
+        float dynRate = MathF.Abs(targetDynMod) > MathF.Abs(_throttleDynamicMod) ? 12.0f : 4.5f;
+        _throttleDynamicMod += (targetDynMod - _throttleDynamicMod) * (1f - MathF.Exp(-dynRate * dt));
+        if (MathF.Abs(_throttleDynamicMod) < 0.002f && targetDynMod == 0f)
+            _throttleDynamicMod = 0f;
+
+        float baseThrottleLevel = throttle <= 0.02f
+            ? 0f
+            : (throttle < 0.08f
+                ? ((throttle - 0.02f) / 0.06f) * 0.25f
+                : 0.25f + 0.75f * ((throttle - 0.08f) / 0.92f));
+
+        float dynamicThrottleFactor = System.Math.Clamp(1.0f + _throttleDynamicMod, 0.58f, 1.48f);
+        float throttleRumbleScale = baseThrottleLevel * dynamicThrottleFactor;
+
+        // Quicker phase-integrated jet-turbine frequencies (14..26 Hz primary shaft + 1.55x compressor harmonic)
+        float turbineFreqHz = 14.0f + 9.5f * throttle + System.Math.Clamp(_throttleDynamicMod * 6.5f, -2.5f, 3.5f);
+        const float TwoPi = MathF.PI * 2f;
+        _turbinePhasePrimary = (_turbinePhasePrimary + TwoPi * turbineFreqHz * dt) % TwoPi;
+        _turbinePhaseHarmonic = (_turbinePhaseHarmonic + TwoPi * (turbineFreqHz * 1.55f) * dt) % TwoPi;
+        _turbinePhaseLateral = (_turbinePhaseLateral + TwoPi * (turbineFreqHz * 0.82f) * dt) % TwoPi;
 
         bool weaponFirePulse = false;
         if (!isRacing && raw.WeaponsFiring && active)
@@ -484,17 +535,19 @@ public sealed class TelemetryEngine : IDisposable
             }
         }
 
-        // Subtle safety-bounded Surge recoil kick on gun fire & gentle hull micro-vibration on Heave/Sway
+        // Subtle safety-bounded Surge recoil kick on gun fire & crisp jet-turbine micro-vibration on Heave/Sway
         float gunRecoilSurgeMs2 = weaponFirePulse && tuning.WeaponRecoilMotionStrength > 0.01f
             ? -3.8f * System.Math.Clamp(tuning.WeaponRecoilMotionStrength, 0f, 2f)
             : 0f;
 
-        float rigRumbleStr = System.Math.Clamp(tuning.FlightRumbleMotionStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale;
+        float rigRumbleStr = active
+            ? System.Math.Clamp(tuning.FlightRumbleMotionStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale * gain
+            : 0f;
         float rumbleHeaveMs2 = rigRumbleStr > 0.001f
-            ? (MathF.Sin(_hapticClock * 23f) * 0.32f + MathF.Sin(_hapticClock * 37f) * 0.16f) * rigRumbleStr * 2.2f
+            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.68f + MathF.Sin(_turbinePhaseHarmonic) * 0.32f) * rigRumbleStr * 0.85f * tuning.HeaveGain, -0.95f, 0.95f)
             : 0f;
         float rumbleSwayMs2 = rigRumbleStr > 0.001f
-            ? (MathF.Cos(_hapticClock * 17f) * 0.22f) * rigRumbleStr * 1.6f
+            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 0.42f * tuning.SwayGain, -0.55f, 0.55f)
             : 0f;
 
         // Hybrid Incoming Hit Impact (directional safety-bounded jolt on Surge, Sway, Heave)
@@ -529,9 +582,9 @@ public sealed class TelemetryEngine : IDisposable
         float surgeTarget = SlewRateLimiter.SoftClamp(
             (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2 + missileSurgeMs2 + hitSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
         float swayTarget = SlewRateLimiter.SoftClamp(
-            (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + rumbleSwayMs2 + hitSwayMs2) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
+            (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + hitSwayMs2) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
         float heaveTarget = SlewRateLimiter.SoftClamp(
-            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + rumbleHeaveMs2 + missileHeaveMs2 + hitHeaveMs2) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
+            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + missileHeaveMs2 + hitHeaveMs2) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
         safetyEngaged |= sClamp || wClamp || hClamp;
 
         // Layer 5: Hard per-axis slew-rate limiters (mathematically prevents violent kicks!)
@@ -550,6 +603,14 @@ public sealed class TelemetryEngine : IDisposable
         float surgeOut = _surgeSlew.Update(surgeTarget, dt, maxAccelSlewMs3);
         float swayOut = _swaySlew.Update(swayTarget, dt, maxAccelSlewMs3);
         float heaveOut = _heaveSlew.Update(heaveTarget, dt, maxAccelSlewMs3);
+
+        // Layer crisp, safety-capped jet-turbine micro-vibration post-slew so 14..26 Hz turbine texture
+        // stays sharp on the actuators without tripping the low-frequency slew limiter (always 0 on Standby/Stop/E-Stop/0% throttle).
+        if (rumbleHeaveMs2 != 0f || rumbleSwayMs2 != 0f)
+        {
+            heaveOut = System.Math.Clamp(heaveOut + rumbleHeaveMs2, -maxAccelMs2, maxAccelMs2);
+            swayOut = System.Math.Clamp(swayOut + rumbleSwayMs2, -maxAccelMs2, maxAccelMs2);
+        }
 
         bool slewEngaged =
             _pitchSlew.WasClamped || _rollSlew.WasClamped ||
@@ -690,10 +751,10 @@ public sealed class TelemetryEngine : IDisposable
                 float driftRumble = (raw.DriftActive ? 0.45f : 0f) * driftBuffetScale;
                 float jetBuffet = raw.OffRoadIntensity * 0.6f * driftBuffetScale;
 
-                // Low ambient reactor/engine hum while actively flying
+                // Jet-turbine ambient hum while actively flying (0 at 0% throttle, swells on accel, dips on decel)
                 float bkRumbleStr = System.Math.Clamp(tuning.FlightRumbleButtKickerStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale;
                 float ambientHum = bkRumbleStr > 0.001f
-                    ? bkRumbleStr * 0.40f * (0.72f + 0.28f * MathF.Sin(_hapticClock * 26f))
+                    ? bkRumbleStr * 0.44f * (0.76f + 0.24f * MathF.Sin(_turbinePhasePrimary))
                     : 0f;
 
                 float rearMag = (boostRumble + kick + driftRumble + jetBuffet) * hScale + ambientHum;
@@ -761,7 +822,7 @@ public sealed class TelemetryEngine : IDisposable
             HitImpactIntensity = impactState.HitEnvelope01,
             HitDirectionX = impactState.HitDirectionX,
             IsMissileLaunching = _missileLaunchTimer > 0.01f,
-            IsFlightRumbleActive = rumbleSmooth > 0.05f,
+            IsFlightRumbleActive = rumbleSmooth > 0.05f && throttleRumbleScale > 0.01f,
             SafetyLimiterEngaged = safetyEngaged,
             IsEmergencyParked = _emergencyParked
         };
@@ -870,6 +931,9 @@ public sealed class TelemetryEngine : IDisposable
         _missileCooldownTimer = 0f;
         _activeFade = 0f;
         _flatSettleTimer = 0f;
+        _ambientRumbleFade = 0f;
+        _throttleDynamicMod = 0f;
+        _hasPrevThrottleForRumble = false;
     }
 
     private void ResetDynamicFiltersKeepingSlewInternal()

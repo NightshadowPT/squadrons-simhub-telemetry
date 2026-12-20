@@ -1,4 +1,4 @@
-# Motion Forge (v2.10.1) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
+# Motion Forge (v2.11.0) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **MOZA AB9 / DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, and game hooks into 6DOF motion, stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline**.
 

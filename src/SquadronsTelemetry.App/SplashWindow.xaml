@@ -71,6 +71,18 @@
                         </Border>
                     </Grid>
                 </Border>
+
+                <!-- Dynamic live version label cleanly replacing the static version text in the splash artwork -->
+                <Border Canvas.Left="644" Canvas.Top="1285" Width="88" Height="24" Background="#09131B">
+                    <TextBlock x:Name="SplashVersionText"
+                               Text="v2.11.0"
+                               FontFamily="Segoe UI Semibold"
+                               FontSize="16"
+                               Foreground="#8FA5B8"
+                               HorizontalAlignment="Right"
+                               VerticalAlignment="Center"
+                               Margin="0,0,10,0"/>
+                </Border>
             </Canvas>
         </Viewbox>
     </Border>

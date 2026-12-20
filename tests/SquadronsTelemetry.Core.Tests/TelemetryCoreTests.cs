@@ -1399,6 +1399,110 @@ public sealed class TelemetryCoreTests
         Assert.Equal(0x4D, cfg.Hotas.AuxFireKeyVk);
     }
 
+    [Fact]
+    public void JetTurbineRumble_IsZeroAtIdle_FasterFrequency_SwellsOnAccel_DipsOnDecel_AndReturnsToBaseline()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.HeaveGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.EnableFlightAmbientRumble = true;
+        cfg.Tuning.FlightRumbleGate = FlightRumbleGateMode.AlwaysWhenEngaged;
+        cfg.Tuning.FlightRumbleMotionStrength = 1.0f;
+        cfg.Tuning.FlightRumbleButtKickerStrength = 1.0f;
+
+        using var engine = new TelemetryEngine(cfg, () => true);
+        engine.EngageOutput();
+
+        TelemetryFrame MakeFrame(float throttle) => new()
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            Throttle = throttle
+        };
+
+        const float dt = 0.01f; // 100 Hz
+
+        // 1. At 0% throttle -> ZERO motion micro-vibration and ZERO ButtKicker hum!
+        TelemetryFrame idleOut = MakeFrame(0f);
+        float maxIdleHeave = 0f;
+        for (int i = 0; i < 80; i++)
+        {
+            idleOut = engine.ProcessFrame(MakeFrame(0f), dt);
+            maxIdleHeave = System.Math.Max(maxIdleHeave, MathF.Abs(idleOut.LocalHeaveMs2));
+        }
+        Assert.Equal(0f, maxIdleHeave, 4);
+        Assert.Equal(0f, idleOut.SuspVelRL, 4);
+        Assert.False(idleOut.IsFlightRumbleActive);
+
+        // 2. Steady 50% throttle -> faster jet-turbine oscillation (>12 Hz => >24 zero crossings per sec)
+        for (int i = 0; i < 120; i++)
+            engine.ProcessFrame(MakeFrame(0.50f), dt);
+
+        int zeroCrossings = 0;
+        float prevSign = 0f;
+        float steady50SumSq = 0f;
+        for (int i = 0; i < 100; i++) // 1.0 second window
+        {
+            var f = engine.ProcessFrame(MakeFrame(0.50f), dt);
+            steady50SumSq += f.LocalHeaveMs2 * f.LocalHeaveMs2;
+            float sign = MathF.Sign(f.LocalHeaveMs2);
+            if (prevSign != 0f && sign != 0f && sign != prevSign)
+                zeroCrossings++;
+            if (sign != 0f)
+                prevSign = sign;
+        }
+        float steady50Rms = MathF.Sqrt(steady50SumSq / 100f);
+        Assert.True(zeroCrossings >= 28, $"Expected jet-turbine frequency (>14 Hz => >=28 zero crossings/sec), got {zeroCrossings}");
+        Assert.True(steady50Rms > 0.15f, $"Expected clear steady 50% turbine RMS, got {steady50Rms:F3}");
+
+        // 3. Accelerating smoothly across 50% (0.35 -> 0.65) -> average rumble around 50% must EXCEED steady 50% baseline!
+        for (int i = 0; i < 120; i++)
+            engine.ProcessFrame(MakeFrame(0.35f), dt);
+
+        float accelSumSq = 0f;
+        for (int i = 0; i < 40; i++) // 0.35 -> 0.65 over 0.4s (centered at 0.50)
+        {
+            float thr = 0.35f + (0.30f * i / 39f);
+            var f = engine.ProcessFrame(MakeFrame(thr), dt);
+            accelSumSq += f.LocalHeaveMs2 * f.LocalHeaveMs2;
+        }
+        float accelRms = MathF.Sqrt(accelSumSq / 40f);
+        Assert.True(accelRms > steady50Rms * 1.15f,
+            $"Expected accelerating turbine RMS ({accelRms:F3}) to exceed steady 50% baseline ({steady50Rms:F3})");
+
+        // 4. Decelerating smoothly across 50% (0.65 -> 0.35) -> average rumble must DIP BELOW steady 50% baseline!
+        for (int i = 0; i < 120; i++)
+            engine.ProcessFrame(MakeFrame(0.65f), dt);
+
+        float decelSumSq = 0f;
+        for (int i = 0; i < 40; i++) // 0.65 -> 0.35 over 0.4s (centered at 0.50)
+        {
+            float thr = 0.65f - (0.30f * i / 39f);
+            var f = engine.ProcessFrame(MakeFrame(thr), dt);
+            decelSumSq += f.LocalHeaveMs2 * f.LocalHeaveMs2;
+        }
+        float decelRms = MathF.Sqrt(decelSumSq / 40f);
+        Assert.True(decelRms < steady50Rms * 0.88f,
+            $"Expected decelerating turbine RMS ({decelRms:F3}) to dip below steady 50% baseline ({steady50Rms:F3})");
+
+        // 5. Stop moving throttle at 50% -> smoothly settles right back to the 50% steady baseline!
+        for (int i = 0; i < 150; i++)
+            engine.ProcessFrame(MakeFrame(0.50f), dt);
+
+        float settledSumSq = 0f;
+        for (int i = 0; i < 100; i++)
+        {
+            var f = engine.ProcessFrame(MakeFrame(0.50f), dt);
+            settledSumSq += f.LocalHeaveMs2 * f.LocalHeaveMs2;
+        }
+        float settledRms = MathF.Sqrt(settledSumSq / 100f);
+        Assert.InRange(settledRms, steady50Rms * 0.90f, steady50Rms * 1.10f);
+    }
+
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
     {
         public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;
