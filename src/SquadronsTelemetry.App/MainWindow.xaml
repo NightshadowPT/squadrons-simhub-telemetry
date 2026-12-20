@@ -954,27 +954,155 @@
                                         </StackPanel>
                                     </UniformGrid>
 
+                                    <!-- 1-Click Listen-to-Bind Action Buttons (HOTAS / MOZA AB9 Button OR Keyboard Key) -->
+                                    <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8">
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right"
+                                                    Content="Cancel"
+                                                    Command="{Binding CancelBindListenCommand}"
+                                                    Visibility="{Binding IsListeningForBind, Converter={StaticResource BoolToVis}}"
+                                                    Padding="8,2" FontSize="10" Margin="8,0,0,0"/>
+                                            <TextBlock Text="{Binding BindListenHintText}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsListeningForBind}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </DockPanel>
+                                    </Border>
+
                                     <UniformGrid Columns="4" Margin="0,0,0,10">
                                         <StackPanel Margin="0,0,6,0">
                                             <TextBlock Text="{Binding Btn1Label}" Style="{StaticResource MutedLabel}"/>
-                                            <TextBox Text="{Binding Config.Hotas.PrimaryFireButton}" Margin="0,3,0,0"/>
+                                            <Grid Margin="0,3,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button Grid.Column="0"
+                                                        Content="{Binding Btn1BindingDisplay}"
+                                                        Command="{Binding StartBindBtnCommand}"
+                                                        CommandParameter="1"
+                                                        FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold"
+                                                        Padding="6,6"
+                                                        ToolTip="Click, then press any HOTAS / MOZA AB9 button or keyboard key to bind Primary Fire">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsListeningBtn1}" Value="True">
+                                                                    <Setter Property="Background" Value="#B45309"/>
+                                                                    <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="1"
+                                                        Width="24" Padding="0" Margin="3,0,0,0" FontSize="12" ToolTip="Clear / Unbind"/>
+                                            </Grid>
                                         </StackPanel>
                                         <StackPanel Margin="3,0">
                                             <TextBlock Text="{Binding Btn2Label}" Style="{StaticResource MutedLabel}"/>
-                                            <TextBox Text="{Binding Config.Hotas.BoostButton}" Margin="0,3,0,0"/>
+                                            <Grid Margin="0,3,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button Grid.Column="0"
+                                                        Content="{Binding Btn2BindingDisplay}"
+                                                        Command="{Binding StartBindBtnCommand}"
+                                                        CommandParameter="2"
+                                                        FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold"
+                                                        Padding="6,6"
+                                                        ToolTip="Click, then press any HOTAS / MOZA AB9 button or keyboard key to bind Boost / Afterburner">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsListeningBtn2}" Value="True">
+                                                                    <Setter Property="Background" Value="#B45309"/>
+                                                                    <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="2"
+                                                        Width="24" Padding="0" Margin="3,0,0,0" FontSize="12" ToolTip="Clear / Unbind"/>
+                                            </Grid>
                                         </StackPanel>
                                         <StackPanel Margin="3,0">
                                             <TextBlock Text="{Binding Btn3Label}" Style="{StaticResource MutedLabel}"/>
-                                            <TextBox Text="{Binding Config.Hotas.DriftButton}" Margin="0,3,0,0"/>
+                                            <Grid Margin="0,3,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button Grid.Column="0"
+                                                        Content="{Binding Btn3BindingDisplay}"
+                                                        Command="{Binding StartBindBtnCommand}"
+                                                        CommandParameter="3"
+                                                        FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold"
+                                                        Padding="6,6"
+                                                        ToolTip="Click, then press any HOTAS / MOZA AB9 button or keyboard key to bind Drift">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsListeningBtn3}" Value="True">
+                                                                    <Setter Property="Background" Value="#B45309"/>
+                                                                    <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="3"
+                                                        Width="24" Padding="0" Margin="3,0,0,0" FontSize="12" ToolTip="Clear / Unbind"/>
+                                            </Grid>
                                         </StackPanel>
                                         <StackPanel Margin="6,0,0,0">
                                             <TextBlock Text="{Binding Btn4Label}" Style="{StaticResource MutedLabel}"/>
-                                            <TextBox Text="{Binding Config.Hotas.AuxFireButton}" Margin="0,3,0,0"/>
+                                            <Grid Margin="0,3,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button Grid.Column="0"
+                                                        Content="{Binding Btn4BindingDisplay}"
+                                                        Command="{Binding StartBindBtnCommand}"
+                                                        CommandParameter="4"
+                                                        FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold"
+                                                        Padding="6,6"
+                                                        ToolTip="Click, then press any HOTAS / MOZA AB9 button or keyboard key to bind Missiles / Fire 2">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsListeningBtn4}" Value="True">
+                                                                    <Setter Property="Background" Value="#B45309"/>
+                                                                    <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="4"
+                                                        Width="24" Padding="0" Margin="3,0,0,0" FontSize="12" ToolTip="Clear / Unbind"/>
+                                            </Grid>
                                         </StackPanel>
                                     </UniformGrid>
 
                                     <CheckBox Content="Allow XInput Gamepad Fallback (RT=Gas/Boost, LT=Brake/Drift, Left Stick=Pitch/Steer)" IsChecked="{Binding Config.Hotas.UseXInputGamepad}"/>
-                                    <CheckBox Content="Allow Keyboard Action Keys &amp; Fallback (Space=Fire, Shift=Boost, C=Drift, F=Aux)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
+                                    <CheckBox Content="Allow Keyboard Action Keys &amp; Fallback Alongside HOTAS (uses your bound keys or Space/Shift/C/F)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
 
                                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                                         <Button Style="{StaticResource PrimaryButton}" Content="Save Now" Command="{Binding SaveConfigCommand}" Margin="0,0,8,0"/>

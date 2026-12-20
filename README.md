@@ -1,4 +1,4 @@
-# Motion Forge (v2.8.0) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
+# Motion Forge (v2.9.0) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **MOZA AB9 / DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, and game hooks into 6DOF motion, stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline**.
 
@@ -13,7 +13,7 @@ A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **MOZA AB9 / Dire
 | Game / Series | Genre | Included Hook / Telemetry Modes | Motion, MOZA AB9 FFB & ButtKicker Highlights |
 | :--- | :--- | :--- | :--- |
 | **STAR WARS: Squadrons** | Space Flight | `ControllerPhysics` (100% EAC online-safe) + Offline `MemoryReader` & 4×4 Matrix Scanner | 6DOF dogfighting, 360° space-roll folding, Boost kick, Drift slip, MOZA AB9 gun/missile FFB |
-| **Rebel Galaxy Outlaw** | Space Flight | `ControllerPhysics` (**Per-Ship Auto-Save** + 2nd-order Ship Flight Inertia) + Direct `MemoryReader` | Full ship catalog (`Platypus` → `Coyote`) with **automatic per-ship joystick save/restore**, **MOZA AB9 stick FFB** (machine gun recoil, missile ejection & rocket whoosh, boost, engine hum), ambient flight rumble |
+| **Rebel Galaxy Outlaw** | Space Flight | `ControllerPhysics` (**Per-Ship Auto-Save**, **1-Click Listen-to-Bind Buttons/Keys** + 2nd-order Ship Flight Inertia) + Direct `MemoryReader` | Full ship catalog (`Platypus` → `Coyote`) with **automatic per-ship joystick save/restore**, **MOZA AB9 stick FFB** (machine gun recoil, missile ejection & rocket whoosh, boost, engine hum — gated on `START MOTION`), ambient flight rumble |
 | **Ace Combat 7: Skies Unknown** | Combat Jet | **UE4SS Lua Hook** (`hooks\unreal\ac7_telemetry_hook.lua` → `ExternalHookUdp`) + `ControllerPhysics` | Supersonic high-G turns, afterburner thrust, high-G stall buffet on ButtKicker |
 | **Ace Combat 8: Wings of Theve** | Combat Jet (UE5) | **UE5 UE4SS Lua Hook** (`hooks\unreal\ac8_telemetry_hook.lua` → `ExternalHookUdp`) + `ControllerPhysics` | F-15EX / F-22A / F-35C / Su-57 / ASF-X profiles, afterburner & Mach G-scaling |
 | **Wing Commander Series** | Space Flight | DOSBox WC1–WC4 / Privateer / Prophecy (`ControllerPhysics`) + **WC Saga / FS2Open Hook** (`hooks\wingcommander\wc_telemetry-sct.tbm` → `ExternalHookUdp`) | Classic Hornet / Rapier / Hellcat / Excalibur / Centurion / Vampire profiles |
@@ -40,12 +40,12 @@ A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **MOZA AB9 / Dire
 
 ## 1. What's Inside the Download
 
-When you extract `SquadronsSimHubTelemetry.zip`, you will see:
+When you extract `MotionForge.zip`, you will see:
 
 ```text
-SquadronsSimHubTelemetry/
+MotionForge/
 ├── app/                                      # Ready-to-run Windows x64 application!
-│   ├── SquadronsSimHubBridge.exe             # Double-click this on Windows
+│   ├── MotionForge.exe                       # Double-click this on Windows
 │   ├── Run-With-Diagnostics.bat              # Diagnostic launcher if needed
 │   ├── simhub/
 │   │   ├── StarWarsSquadrons.simdef          # SimHub 9.11.5+ External Sim definition (multi-game)

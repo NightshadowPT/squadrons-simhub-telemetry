@@ -53,7 +53,8 @@ public sealed class StickFfbSynthesizer
         StickFfbSettings settings,
         bool isEmergencyParked,
         float dt,
-        float hitImpactStrength = 1.0f)
+        float hitImpactStrength = 1.0f,
+        bool motionEnabled = true)
     {
         dt = System.Math.Clamp(dt, 0.001f, 0.1f);
         _clock += dt;
@@ -67,14 +68,7 @@ public sealed class StickFfbSynthesizer
             return StickFfbCommand.Zero;
         }
 
-        // Smooth 0.35s fade-in when enabling or clearing E-Stop so the stick never snaps unexpectedly
-        _softEnableFade = System.Math.Min(1f, _softEnableFade + dt / 0.35f);
-
-        float master = System.Math.Clamp(settings.MasterGain, 0f, 1.0f) * HardSafetyCeiling * _softEnableFade;
-        float pitchSign = settings.InvertPitchForce ? -1f : 1f;
-        bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
-
-        // Track UI test bursts
+        // Track explicit UI test bursts
         bool testGuns = false;
         if (_testGunRemaining > 0f)
         {
@@ -86,9 +80,29 @@ public sealed class StickFfbSynthesizer
         if (testMissile)
             _testMissileRequested = false;
 
-        bool gunsActive = (!isRacing && raw.WeaponsFiring) || testGuns;
-        bool missileTrigger = (!isRacing && raw.MissileFired) || testMissile;
-        bool boostActive = !isRacing && raw.BoostActive;
+        // When Motion is NOT enabled (Standby / Stopping), send ZERO gameplay/joystick/impact signals to the AB9!
+        // Only allow explicit short UI test clicks (Test Gun Burst / Test Missile Kick) to play out and immediately stop.
+        if (!motionEnabled && !testGuns && !testMissile && _missileTimer <= 0.001f)
+        {
+            _softEnableFade = 0f;
+            _gunPulseTimer = 0.105f;
+            _prevBoost = false;
+            _boostKickTimer = 0f;
+            _smoothLoadX = 0f;
+            _smoothLoadY = 0f;
+            return StickFfbCommand.Zero;
+        }
+
+        // Smooth 0.35s fade-in when enabling or clearing E-Stop so the stick never snaps unexpectedly
+        _softEnableFade = System.Math.Min(1f, _softEnableFade + dt / 0.35f);
+
+        float master = System.Math.Clamp(settings.MasterGain, 0f, 1.0f) * HardSafetyCeiling * _softEnableFade;
+        float pitchSign = settings.InvertPitchForce ? -1f : 1f;
+        bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
+
+        bool gunsActive = (motionEnabled && !isRacing && raw.WeaponsFiring) || testGuns;
+        bool missileTrigger = (motionEnabled && !isRacing && raw.MissileFired) || testMissile;
+        bool boostActive = motionEnabled && !isRacing && raw.BoostActive;
 
         float cfX = 0f;
         float cfY = 0f;
@@ -184,7 +198,7 @@ public sealed class StickFfbSynthesizer
         }
 
         // 2b) Incoming Hit Impact (Hybrid Audio + Screen Shield/Flash Detector)
-        float hitEnv = System.Math.Clamp(processed.HitImpactIntensity, 0f, 1f);
+        float hitEnv = motionEnabled ? System.Math.Clamp(processed.HitImpactIntensity, 0f, 1f) : 0f;
         float hitGain = System.Math.Clamp(hitImpactStrength, 0f, 2f);
         if (hitEnv > 0.02f && hitGain > 0.01f)
         {
@@ -221,7 +235,7 @@ public sealed class StickFfbSynthesizer
 
         // 4) Ambient In-Flight Engine Hum & High-G / Drift / Skid Buffet
         float engGain = System.Math.Clamp(settings.EngineAndBuffetGain, 0f, 2f);
-        if (engGain > 0.01f)
+        if (motionEnabled && engGain > 0.01f)
         {
             if (!isRacing && processed.IsFlightRumbleActive)
             {
@@ -257,7 +271,7 @@ public sealed class StickFfbSynthesizer
 
         // 5) Optional Subtle Dynamic G-Load Stick Weight (light resistance proportional to turn/pitch Gs)
         float gLoadGain = System.Math.Clamp(settings.DynamicGLoadGain, 0f, 2f);
-        if (!isRacing && gLoadGain > 0.01f && processed.IsSessionRunning && (processed.IsFlightRumbleActive || boostActive || MathF.Abs(raw.PitchDegrees) > 3f || MathF.Abs(raw.RollDegrees) > 3f))
+        if (motionEnabled && !isRacing && gLoadGain > 0.01f && processed.IsSessionRunning && (processed.IsFlightRumbleActive || boostActive || MathF.Abs(raw.PitchDegrees) > 3f || MathF.Abs(raw.RollDegrees) > 3f))
         {
             float targetLoadX = System.Math.Clamp(processed.SwayG * 0.14f, -0.30f, 0.30f) * gLoadGain;
             float targetLoadY = System.Math.Clamp(-processed.HeaveG * 0.12f - processed.SurgeG * 0.08f, -0.32f, 0.32f) * gLoadGain * pitchSign;

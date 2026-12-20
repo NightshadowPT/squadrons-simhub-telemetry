@@ -194,6 +194,18 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     private int _driftButton = 3;       // Or High Gear / Handbrake
     private int _auxFireButton = 4;     // Missiles / Fire 2 (or Shift Down in Racing)
 
+    // Optional WinMM joystick index override per action (-1 = use primary JoystickIndex, 0..15 = specific throttle/button-box device)
+    private int _primaryFireJoystickIndex = -1;
+    private int _boostJoystickIndex = -1;
+    private int _driftJoystickIndex = -1;
+    private int _auxFireJoystickIndex = -1;
+
+    // Optional Windows Virtual-Key codes for keyboard bindings / fallback (0 = none)
+    private int _primaryFireKeyVk = 0x20; // Space
+    private int _boostKeyVk = 0x10;       // Shift
+    private int _driftKeyVk = 0x43;       // C
+    private int _auxFireKeyVk = 0x46;     // F
+
     private string _shipPresetName = "T-65B X-Wing";
 
     public int JoystickIndex { get => _joystickIndex; set => SetField(ref _joystickIndex, value); }
@@ -236,7 +248,95 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     public int DriftButton { get => _driftButton; set => SetField(ref _driftButton, value); }
     public int AuxFireButton { get => _auxFireButton; set => SetField(ref _auxFireButton, value); }
 
+    public int PrimaryFireJoystickIndex { get => _primaryFireJoystickIndex; set => SetField(ref _primaryFireJoystickIndex, value); }
+    public int BoostJoystickIndex { get => _boostJoystickIndex; set => SetField(ref _boostJoystickIndex, value); }
+    public int DriftJoystickIndex { get => _driftJoystickIndex; set => SetField(ref _driftJoystickIndex, value); }
+    public int AuxFireJoystickIndex { get => _auxFireJoystickIndex; set => SetField(ref _auxFireJoystickIndex, value); }
+
+    public int PrimaryFireKeyVk { get => _primaryFireKeyVk; set => SetField(ref _primaryFireKeyVk, value); }
+    public int BoostKeyVk { get => _boostKeyVk; set => SetField(ref _boostKeyVk, value); }
+    public int DriftKeyVk { get => _driftKeyVk; set => SetField(ref _driftKeyVk, value); }
+    public int AuxFireKeyVk { get => _auxFireKeyVk; set => SetField(ref _auxFireKeyVk, value); }
+
     public string ShipPresetName { get => _shipPresetName; set => SetField(ref _shipPresetName, value); }
+
+    public static string FormatBindingDisplay(int joyButton, int keyVk, int joyIndexOverride = -1, int primaryJoyIndex = 0)
+    {
+        if (joyButton >= 1 && joyButton <= 32)
+        {
+            if (joyIndexOverride >= 0 && joyIndexOverride != primaryJoyIndex)
+                return $"J{joyIndexOverride}: Btn #{joyButton}";
+            return $"Btn #{joyButton}";
+        }
+
+        if (keyVk > 0)
+            return $"Key: {FormatVirtualKeyName(keyVk)}";
+
+        return "Unbound";
+    }
+
+    public static string FormatVirtualKeyName(int vk)
+    {
+        if (vk >= 0x41 && vk <= 0x5A)
+            return ((char)vk).ToString();
+        if (vk >= 0x30 && vk <= 0x39)
+            return ((char)vk).ToString();
+        if (vk >= 0x70 && vk <= 0x87)
+            return $"F{vk - 0x6F}";
+        if (vk >= 0x60 && vk <= 0x69)
+            return $"Num {vk - 0x60}";
+
+        return vk switch
+        {
+            0x01 => "LMB",
+            0x02 => "RMB",
+            0x04 => "MMB",
+            0x05 => "Mouse4",
+            0x06 => "Mouse5",
+            0x08 => "Backspace",
+            0x09 => "Tab",
+            0x0D => "Enter",
+            0x10 => "Shift",
+            0x11 => "Ctrl",
+            0x12 => "Alt",
+            0x14 => "CapsLock",
+            0x1B => "Esc",
+            0x20 => "Space",
+            0x21 => "PgUp",
+            0x22 => "PgDn",
+            0x23 => "End",
+            0x24 => "Home",
+            0x25 => "Left",
+            0x26 => "Up",
+            0x27 => "Right",
+            0x28 => "Down",
+            0x2D => "Ins",
+            0x2E => "Del",
+            0x6A => "Num *",
+            0x6B => "Num +",
+            0x6D => "Num -",
+            0x6E => "Num .",
+            0x6F => "Num /",
+            0xA0 => "LShift",
+            0xA1 => "RShift",
+            0xA2 => "LCtrl",
+            0xA3 => "RCtrl",
+            0xA4 => "LAlt",
+            0xA5 => "RAlt",
+            0xBA => ";",
+            0xBB => "=",
+            0xBC => ",",
+            0xBD => "-",
+            0xBE => ".",
+            0xBF => "/",
+            0xC0 => "`",
+            0xDB => "[",
+            0xDC => "\\",
+            0xDD => "]",
+            0xDE => "'",
+            _ => $"0x{vk:X2}"
+        };
+    }
 
     public HotasBindingSettings Clone() => new()
     {
@@ -261,6 +361,14 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         _boostButton = _boostButton,
         _driftButton = _driftButton,
         _auxFireButton = _auxFireButton,
+        _primaryFireJoystickIndex = _primaryFireJoystickIndex,
+        _boostJoystickIndex = _boostJoystickIndex,
+        _driftJoystickIndex = _driftJoystickIndex,
+        _auxFireJoystickIndex = _auxFireJoystickIndex,
+        _primaryFireKeyVk = _primaryFireKeyVk,
+        _boostKeyVk = _boostKeyVk,
+        _driftKeyVk = _driftKeyVk,
+        _auxFireKeyVk = _auxFireKeyVk,
         _shipPresetName = _shipPresetName
     };
 
@@ -287,6 +395,14 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         BoostButton = source.BoostButton;
         DriftButton = source.DriftButton;
         AuxFireButton = source.AuxFireButton;
+        PrimaryFireJoystickIndex = source.PrimaryFireJoystickIndex;
+        BoostJoystickIndex = source.BoostJoystickIndex;
+        DriftJoystickIndex = source.DriftJoystickIndex;
+        AuxFireJoystickIndex = source.AuxFireJoystickIndex;
+        PrimaryFireKeyVk = source.PrimaryFireKeyVk;
+        BoostKeyVk = source.BoostKeyVk;
+        DriftKeyVk = source.DriftKeyVk;
+        AuxFireKeyVk = source.AuxFireKeyVk;
         ShipPresetName = source.ShipPresetName;
     }
 

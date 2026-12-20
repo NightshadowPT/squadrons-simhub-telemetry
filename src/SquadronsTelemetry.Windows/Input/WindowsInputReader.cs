@@ -198,10 +198,10 @@ public sealed class WindowsInputReader : IFlightInputProvider
                     brake = System.Math.Clamp((rawBrake + 1f) * 0.5f, 0f, 1f);
                 }
 
-                bool fire1 = IsJoyButtonDown(joy.dwButtons, bindings.PrimaryFireButton);
-                bool boost = IsJoyButtonDown(joy.dwButtons, bindings.BoostButton);
-                bool drift = IsJoyButtonDown(joy.dwButtons, bindings.DriftButton);
-                bool fire2 = IsJoyButtonDown(joy.dwButtons, bindings.AuxFireButton);
+                bool fire1 = IsActionJoyButtonDown(joyId, joy.dwButtons, bindings.PrimaryFireJoystickIndex, bindings.PrimaryFireButton);
+                bool boost = IsActionJoyButtonDown(joyId, joy.dwButtons, bindings.BoostJoystickIndex, bindings.BoostButton);
+                bool drift = IsActionJoyButtonDown(joyId, joy.dwButtons, bindings.DriftJoystickIndex, bindings.DriftButton);
+                bool fire2 = IsActionJoyButtonDown(joyId, joy.dwButtons, bindings.AuxFireJoystickIndex, bindings.AuxFireButton);
 
                 var pressedList = new List<string>();
                 for (int b = 1; b <= 32; b++)
@@ -210,13 +210,27 @@ public sealed class WindowsInputReader : IFlightInputProvider
                         pressedList.Add($"Btn #{b}");
                 }
 
-                // Also allow mixing keyboard action keys (Space/Shift/C/F) while flying with a HOTAS!
-                if (bindings.UseKeyboardFallback)
+                // Check custom bound keyboard keys (always active when an action is explicitly bound to a keyboard key,
+                // or whenever "Allow Keyboard Action Keys & Fallback" is enabled alongside a HOTAS!)
+                if (IsActionKeyActive(bindings.PrimaryFireButton, bindings.PrimaryFireKeyVk, bindings.UseKeyboardFallback))
                 {
-                    if (IsKeyDown(0x20)) { fire1 = true; pressedList.Add("Space"); }
-                    if (IsKeyDown(0xA0) || IsKeyDown(0x10)) { boost = true; pressedList.Add("Shift"); }
-                    if (IsKeyDown(0x43)) { drift = true; pressedList.Add("C"); }
-                    if (IsKeyDown(0x46) || IsKeyDown(0xA3)) { fire2 = true; pressedList.Add("AuxKey"); }
+                    fire1 = true;
+                    pressedList.Add(HotasBindingSettings.FormatVirtualKeyName(bindings.PrimaryFireKeyVk));
+                }
+                if (IsActionKeyActive(bindings.BoostButton, bindings.BoostKeyVk, bindings.UseKeyboardFallback))
+                {
+                    boost = true;
+                    pressedList.Add(HotasBindingSettings.FormatVirtualKeyName(bindings.BoostKeyVk));
+                }
+                if (IsActionKeyActive(bindings.DriftButton, bindings.DriftKeyVk, bindings.UseKeyboardFallback))
+                {
+                    drift = true;
+                    pressedList.Add(HotasBindingSettings.FormatVirtualKeyName(bindings.DriftKeyVk));
+                }
+                if (IsActionKeyActive(bindings.AuxFireButton, bindings.AuxFireKeyVk, bindings.UseKeyboardFallback))
+                {
+                    fire2 = true;
+                    pressedList.Add(HotasBindingSettings.FormatVirtualKeyName(bindings.AuxFireKeyVk));
                 }
 
                 return new FlightControlInput
@@ -310,16 +324,21 @@ public sealed class WindowsInputReader : IFlightInputProvider
 
                 float brake = (IsKeyDown(0x53) || IsKeyDown(0x28)) ? 1f : 0f; // S / Down
 
-                bool boost = IsKeyDown(0xA0) || IsKeyDown(0x10); // Left Shift
-                bool drift = IsKeyDown(0x43);                     // C
-                bool fire = IsKeyDown(0x20) || IsKeyDown(0x01);  // Space or Left Mouse
-                bool aux = IsKeyDown(0x46) || IsKeyDown(0x02);   // F or Right Mouse
+                int fireVk = bindings.PrimaryFireKeyVk > 0 ? bindings.PrimaryFireKeyVk : 0x20;
+                int boostVk = bindings.BoostKeyVk > 0 ? bindings.BoostKeyVk : 0x10;
+                int driftVk = bindings.DriftKeyVk > 0 ? bindings.DriftKeyVk : 0x43;
+                int auxVk = bindings.AuxFireKeyVk > 0 ? bindings.AuxFireKeyVk : 0x46;
+
+                bool boost = IsVirtualKeyDown(boostVk);
+                bool drift = IsVirtualKeyDown(driftVk);
+                bool fire = IsVirtualKeyDown(fireVk) || (fireVk == 0x20 && IsKeyDown(0x01));
+                bool aux = IsVirtualKeyDown(auxVk) || (auxVk == 0x46 && IsKeyDown(0x02));
 
                 var keys = new List<string>();
-                if (fire) keys.Add("Fire(Space/LMB)");
-                if (boost) keys.Add("Boost(Shift)");
-                if (drift) keys.Add("Drift(C)");
-                if (aux) keys.Add("Aux(F/RMB)");
+                if (fire) keys.Add($"Fire({HotasBindingSettings.FormatVirtualKeyName(fireVk)})");
+                if (boost) keys.Add($"Boost({HotasBindingSettings.FormatVirtualKeyName(boostVk)})");
+                if (drift) keys.Add($"Drift({HotasBindingSettings.FormatVirtualKeyName(driftVk)})");
+                if (aux) keys.Add($"Aux({HotasBindingSettings.FormatVirtualKeyName(auxVk)})");
 
                 return new FlightControlInput
                 {
@@ -344,6 +363,151 @@ public sealed class WindowsInputReader : IFlightInputProvider
         }
 
         return new FlightControlInput { ActiveDeviceName = "None", HasActiveDevice = false };
+    }
+
+    /// <summary>
+    /// Snapshots the 32-bit button bitmasks of all connected WinMM joysticks (0..15) so click-to-bind
+    /// can detect newly pressed buttons cleanly without false-triggering on held toggle switches.
+    /// </summary>
+    public uint[] CaptureAllJoystickButtonMasks()
+    {
+        var masks = new uint[16];
+        try
+        {
+            uint max = System.Math.Min(joyGetNumDevs(), 16u);
+            var info = new JOYINFOEX
+            {
+                dwSize = (uint)Marshal.SizeOf<JOYINFOEX>(),
+                dwFlags = JOY_RETURNALL
+            };
+            for (uint i = 0; i < max; i++)
+            {
+                if (joyGetPosEx(i, ref info) == JOYERR_NOERROR)
+                    masks[i] = info.dwButtons;
+            }
+        }
+        catch
+        {
+            // Non-Windows or driver unavailable
+        }
+        return masks;
+    }
+
+    /// <summary>
+    /// Detects the first newly pressed WinMM joystick button (edge-triggered against <paramref name="baselineMasks"/>),
+    /// preferring <paramref name="preferredJoystickIndex"/> first and falling back to any other connected joystick/throttle.
+    /// Also updates <paramref name="baselineMasks"/> for released buttons so re-pressing works immediately.
+    /// </summary>
+    public (int JoystickIndex, int ButtonNumber)? DetectNewlyPressedJoystickButton(uint[] baselineMasks, int preferredJoystickIndex)
+    {
+        if (baselineMasks == null || baselineMasks.Length < 16)
+            return null;
+
+        try
+        {
+            uint max = System.Math.Min(joyGetNumDevs(), 16u);
+            if (max == 0)
+                return null;
+
+            var info = new JOYINFOEX
+            {
+                dwSize = (uint)Marshal.SizeOf<JOYINFOEX>(),
+                dwFlags = JOY_RETURNALL
+            };
+
+            // Check preferred joystick first
+            if (preferredJoystickIndex >= 0 && preferredJoystickIndex < max)
+            {
+                if (joyGetPosEx((uint)preferredJoystickIndex, ref info) == JOYERR_NOERROR)
+                {
+                    uint newlyPressed = info.dwButtons & ~baselineMasks[preferredJoystickIndex];
+                    baselineMasks[preferredJoystickIndex] &= info.dwButtons; // allow released switches to re-trigger
+                    int btn = FindFirstSetButton(newlyPressed);
+                    if (btn > 0)
+                        return (preferredJoystickIndex, btn);
+                }
+            }
+
+            // Check secondary joysticks / throttles / button boxes
+            for (int i = 0; i < max; i++)
+            {
+                if (i == preferredJoystickIndex)
+                    continue;
+                if (joyGetPosEx((uint)i, ref info) == JOYERR_NOERROR)
+                {
+                    uint newlyPressed = info.dwButtons & ~baselineMasks[i];
+                    baselineMasks[i] &= info.dwButtons;
+                    int btn = FindFirstSetButton(newlyPressed);
+                    if (btn > 0)
+                        return (i, btn);
+                }
+            }
+        }
+        catch
+        {
+            // Non-Windows or driver unavailable
+        }
+
+        return null;
+    }
+
+    private static int FindFirstSetButton(uint mask)
+    {
+        if (mask == 0)
+            return 0;
+        for (int b = 1; b <= 32; b++)
+        {
+            if ((mask & (1u << (b - 1))) != 0)
+                return b;
+        }
+        return 0;
+    }
+
+    private static bool IsActionJoyButtonDown(uint primaryJoyId, uint primaryButtonsMask, int joyIndexOverride, int oneBasedButton)
+    {
+        if (oneBasedButton < 1 || oneBasedButton > 32)
+            return false;
+
+        if (joyIndexOverride < 0 || (uint)joyIndexOverride == primaryJoyId)
+            return IsJoyButtonDown(primaryButtonsMask, oneBasedButton);
+
+        try
+        {
+            var secondary = new JOYINFOEX
+            {
+                dwSize = (uint)Marshal.SizeOf<JOYINFOEX>(),
+                dwFlags = JOY_RETURNALL
+            };
+            if (joyGetPosEx((uint)joyIndexOverride, ref secondary) == JOYERR_NOERROR)
+                return IsJoyButtonDown(secondary.dwButtons, oneBasedButton);
+        }
+        catch
+        {
+            // Secondary device unavailable
+        }
+        return false;
+    }
+
+    private static bool IsActionKeyActive(int joyButton, int keyVk, bool allowKeyboardFallback)
+    {
+        if (keyVk <= 0)
+            return false;
+        if (!allowKeyboardFallback && joyButton > 0)
+            return false;
+        return IsVirtualKeyDown(keyVk);
+    }
+
+    private static bool IsVirtualKeyDown(int vKey)
+    {
+        if (vKey <= 0)
+            return false;
+        if (vKey == 0x10)
+            return IsKeyDown(0x10) || IsKeyDown(0xA0) || IsKeyDown(0xA1);
+        if (vKey == 0x11)
+            return IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3);
+        if (vKey == 0x12)
+            return IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5);
+        return IsKeyDown(vKey);
     }
 
     private static float NormalizeSigned(uint raw) => (raw / 32767.5f) - 1.0f;

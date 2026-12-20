@@ -793,16 +793,26 @@ public sealed class TelemetryEngine : IDisposable
 
             TelemetryOutputState stateBefore = _outputState;
             TelemetryFrame processed = ProcessFrame(raw, dt);
+            bool motionEnabled = _outputState == TelemetryOutputState.Transmitting && !_emergencyParked;
 
-            // Synthesize & send MOZA AB9 / DirectInput Force Feedback effects (guns, missiles, impacts, boost, hum, buffet, G-load)
+            // Synthesize & send MOZA AB9 / DirectInput Force Feedback ONLY when Motion is enabled (or during an explicit UI test burst)
             StickFfbCommand ffbCmd = _stickFfbSynthesizer.Synthesize(
                 raw,
                 processed,
                 Config.StickFfb,
                 _emergencyParked,
                 dt,
-                Config.Impact.StickFfbHitStrength);
-            _stickFfbService?.ApplyCommand(ffbCmd, Config.StickFfb);
+                Config.Impact.StickFfbHitStrength,
+                motionEnabled);
+
+            if (!motionEnabled && !ffbCmd.IsActive)
+            {
+                _stickFfbService?.StopAll();
+            }
+            else
+            {
+                _stickFfbService?.ApplyCommand(ffbCmd, Config.StickFfb);
+            }
 
             // Transmit during Transmitting AND StoppingToFlat (including the final flat frame)
             if (stateBefore != TelemetryOutputState.Standby)

@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using SquadronsTelemetry.App.ViewModels;
@@ -27,6 +28,7 @@ public partial class MainWindow : Window
         _uiTimer.Start();
 
         SourceInitialized += OnSourceInitialized;
+        PreviewKeyDown += OnWindowPreviewKeyDown;
 
         Closed += (_, _) =>
         {
@@ -35,6 +37,20 @@ public partial class MainWindow : Window
             _globalHotkey.Dispose();
             _vm.Dispose();
         };
+    }
+
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_vm.IsListeningForBind)
+            return;
+
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.None)
+            return;
+
+        int vk = KeyInterop.VirtualKeyFromKey(key);
+        if (_vm.HandleBindKeyDown(vk))
+            e.Handled = true;
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)

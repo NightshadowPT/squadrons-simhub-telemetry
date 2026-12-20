@@ -1291,6 +1291,98 @@ public sealed class TelemetryCoreTests
         Assert.True(ffbCmd.WeaponVibMagnitude > 0.10f);
     }
 
+    [Fact]
+    public void StickFfbSynthesizer_StopsAllGameplaySignalsWhenMotionDisabled()
+    {
+        var synth = new StickFfbSynthesizer();
+        var settings = new StickFfbSettings
+        {
+            Enabled = true,
+            MasterGain = 0.8f
+        };
+
+        var activeFrame = new TelemetryFrame
+        {
+            IsSessionRunning = true,
+            IsDataValid = true,
+            WeaponsFiring = true,
+            MissileFired = true,
+            IsMissileLaunching = true,
+            BoostActive = true,
+            Throttle = 0.9f,
+            EngineRpm = 7200f,
+            EngineMaxRpm = 8000f,
+            HitImpactIntensity = 0.9f,
+            LocalSurgeMs2 = 18f,
+            LocalSwayMs2 = 12f
+        };
+
+        // When Motion is NOT enabled (Standby / StoppingToFlat), NO gameplay signals may be sent to MOZA AB9!
+        var standbyCmd = synth.Synthesize(
+            activeFrame, activeFrame, settings,
+            isEmergencyParked: false,
+            dt: 0.016f,
+            hitImpactStrength: 1.0f,
+            motionEnabled: false);
+
+        Assert.False(standbyCmd.IsActive);
+        Assert.Equal(0f, standbyCmd.ConstantForceX, 4);
+        Assert.Equal(0f, standbyCmd.ConstantForceY, 4);
+        Assert.Equal(0f, standbyCmd.WeaponVibMagnitude, 4);
+        Assert.Equal(0f, standbyCmd.EngineVibMagnitude, 4);
+
+        // Once Motion IS enabled (START MOTION clicked), AB9 signals come alive immediately!
+        StickFfbCommand liveCmd = StickFfbCommand.Zero;
+        for (int i = 0; i < 15; i++)
+        {
+            liveCmd = synth.Synthesize(
+                activeFrame, activeFrame, settings,
+                isEmergencyParked: false,
+                dt: 0.016f,
+                hitImpactStrength: 1.0f,
+                motionEnabled: true);
+        }
+
+        Assert.True(liveCmd.IsActive);
+        Assert.True(liveCmd.WeaponVibMagnitude > 0.1f);
+    }
+
+    [Fact]
+    public void HotasBindingSettings_KeyAndButtonBindings_FormatAndPersistPerShip()
+    {
+        Assert.Equal("Btn #5", HotasBindingSettings.FormatBindingDisplay(joyButton: 5, keyVk: 0x20, joyIndexOverride: -1, primaryJoyIndex: 0));
+        Assert.Equal("J1: Btn #4", HotasBindingSettings.FormatBindingDisplay(joyButton: 4, keyVk: 0x10, joyIndexOverride: 1, primaryJoyIndex: 0));
+        Assert.Equal("Key: Space", HotasBindingSettings.FormatBindingDisplay(joyButton: 0, keyVk: 0x20));
+        Assert.Equal("Key: M", HotasBindingSettings.FormatBindingDisplay(joyButton: 0, keyVk: 0x4D));
+        Assert.Equal("Unbound", HotasBindingSettings.FormatBindingDisplay(joyButton: 0, keyVk: 0));
+
+        var cfg = new AppConfig();
+        cfg.SwitchShipHotasProfile("rebel_galaxy_outlaw", "Sandhawk", saveOutgoing: false);
+        cfg.Hotas.PrimaryFireButton = 6;
+        cfg.Hotas.PrimaryFireJoystickIndex = -1;
+        cfg.Hotas.BoostButton = 4;
+        cfg.Hotas.BoostJoystickIndex = 1; // secondary throttle device
+        cfg.Hotas.AuxFireButton = 0;
+        cfg.Hotas.AuxFireKeyVk = 0x4D;    // Key: M for missiles!
+        cfg.SaveActiveShipHotasProfile("rebel_galaxy_outlaw");
+
+        // Switch to Coyote and configure differently
+        cfg.SwitchShipHotasProfile("rebel_galaxy_outlaw", "Coyote", saveOutgoing: true);
+        cfg.Hotas.PrimaryFireButton = 1;
+        cfg.Hotas.AuxFireButton = 2;
+        cfg.Hotas.AuxFireKeyVk = 0x46;
+        cfg.SaveActiveShipHotasProfile("rebel_galaxy_outlaw");
+
+        // Switch back to Sandhawk and verify every custom button, secondary device, and keyboard key restored
+        bool restored = cfg.SwitchShipHotasProfile("rebel_galaxy_outlaw", "Sandhawk", saveOutgoing: true);
+        Assert.True(restored);
+        Assert.Equal(6, cfg.Hotas.PrimaryFireButton);
+        Assert.Equal(4, cfg.Hotas.BoostButton);
+        Assert.Equal(1, cfg.Hotas.BoostJoystickIndex);
+        Assert.Equal(0, cfg.Hotas.AuxFireButton);
+        Assert.Equal(0x4D, cfg.Hotas.AuxFireKeyVk);
+    }
+
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
     {
         public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;

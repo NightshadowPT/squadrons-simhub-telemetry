@@ -174,8 +174,9 @@ public sealed class DirectInputFfbService : IStickFfbService
             {
                 try { _joystick.Unacquire(); } catch { }
                 ReleaseDeviceLocked();
-                _statusText = "Stopped (Safe Standby / E-Stop)";
             }
+            if (!_statusText.StartsWith("Stick FFB Disabled", StringComparison.Ordinal))
+                _statusText = "Standby — AB9 idle (Click START MOTION to enable FFB)";
         }
     }
 
