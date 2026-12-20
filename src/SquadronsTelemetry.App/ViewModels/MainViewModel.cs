@@ -46,6 +46,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly MameTcpBridgeSource _mameSource;
     private readonly ExternalHookUdpSource _externalUdpSource;
     private readonly WindowsInputReader _inputReader;
+    private readonly DirectInputFfbService _stickFfbService;
     private readonly MatrixMemoryScanner _scanner = new();
 
     private CancellationTokenSource? _scanCts;
@@ -57,6 +58,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private DateTime? _lastSimHubSyncUtc;
     private DateTime _lastHealthCheckUtc = DateTime.MinValue;
     private SimHubHealthReport _simHubHealth;
+    private bool _suppressHotasAutosave;
+    private bool _autosaveDirty;
+    private DateTime _autosaveDeadlineUtc = DateTime.MaxValue;
+    private string _perShipAutosaveStatus = "Auto-Save Per Ship: Active";
 
     public MainViewModel()
     {
@@ -73,7 +78,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.SimHub.DefinitionFilePath = SimHubInstallerService.ResolveCurrentBundledSimDefPath(Config.SimHub.DefinitionFilePath);
         LoadSignaturesFromSimDef();
 
-        // Resolve saved game profile & its 1:1 tied connection option (without clobbering user's saved tuning on startup)
+        // Resolve saved game profile, restore its last ship & per-ship joystick profile
         _selectedGameProfile = GameProfileCatalog.GetById(Config.ActiveGameId);
         Config.ActiveGameId = _selectedGameProfile.Id;
         RefreshVehiclePresetsForProfile(_selectedGameProfile, preserveExistingIfValid: true);
@@ -84,6 +89,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.ActiveSource = _isTestRigMode ? TelemetrySourceMode.TestSimulator : _selectedConnectionOption.Mode;
 
         _inputReader = new WindowsInputReader();
+        _stickFfbService = new DirectInputFfbService();
         _memorySource = new SquadronsMemorySource(() => Config.MemoryProfile, () => Config.Tuning, () => _selectedGameProfile);
         _flightModelSource = new FlightModelTelemetrySource(_inputReader, () => Config.Hotas, () => _selectedGameProfile);
         _simSource = new SimulatorTelemetrySource();
@@ -94,7 +100,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (_selectedGameProfile.Genre == GameGenre.ArcadeRacing)
             _simSource.ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
 
-        _engine = new TelemetryEngine(Config, IsSelectedGameFocusedCached);
+        _engine = new TelemetryEngine(Config, IsSelectedGameFocusedCached, _stickFfbService);
         _engine.RegisterSource(_memorySource);
         _engine.RegisterSource(_flightModelSource);
         _engine.RegisterSource(_simSource);
@@ -119,6 +125,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         LockCandidateCommand = new RelayCommand(LockSelectedCandidate, () => SelectedCandidate != null);
         ClearDirectAddressCommand = new RelayCommand(ClearDirectAddress);
         RefreshDevicesCommand = new RelayCommand(RefreshInputDevices);
+        RefreshFfbDevicesCommand = new RelayCommand(RefreshFfbDevices);
+        TestStickGunFfbCommand = new RelayCommand(TestStickGunFfb);
+        TestStickMissileFfbCommand = new RelayCommand(TestStickMissileFfb);
+        ResetCurrentShipHotasCommand = new RelayCommand(ResetCurrentShipHotas);
         ResetFlightAttitudeCommand = new RelayCommand(() => _flightModelSource.ResetFlightState());
         InstallMamePluginCommand = new RelayCommand(InstallMamePlugin);
         OpenHooksFolderCommand = new RelayCommand(OpenHooksFolder);
@@ -126,7 +136,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _simHubHealth = SimHubInstallerService.InspectSimHubInstallation(Config.SimHub, _lastSimHubSyncUtc);
         PopulateHealthChecks(_simHubHealth);
 
+        // Auto-save whenever any per-ship joystick or MOZA AB9 FFB setting changes!
+        Config.Hotas.PropertyChanged += OnHotasPropertyChanged;
+        Config.StickFfb.PropertyChanged += OnStickFfbPropertyChanged;
+
         RefreshInputDevices();
+        RefreshFfbDevices();
         _engine.Start();
     }
 
@@ -134,6 +149,18 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public AppConfig Config { get; }
     public TelemetryEngine Engine => _engine;
+
+    public void AttachWindowHandle(IntPtr hwnd)
+    {
+        _stickFfbService.SetWindowHandle(hwnd);
+        RefreshFfbDevices();
+    }
+
+    public string PerShipAutosaveStatus
+    {
+        get => _perShipAutosaveStatus;
+        private set { _perShipAutosaveStatus = value; OnPropertyChanged(); }
+    }
 
     public int SelectedTabIndex
     {
@@ -161,10 +188,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if (value == null || _selectedGameProfile.Id == value.Id)
                 return;
 
+            // Save outgoing game's active ship joystick profile before switching games
+            Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+
             _selectedGameProfile = value;
             Config.ActiveGameId = value.Id;
 
-            // Update vehicle presets & default vehicle for this game
+            // Update vehicle presets & restore last-flown ship + per-ship joystick profile for this game
             RefreshVehiclePresetsForProfile(value, preserveExistingIfValid: false);
 
             // Populate memory profile defaults for this game
@@ -203,6 +233,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             }
 
             _flightModelSource.ResetFlightState();
+            FlushAutosaveNow();
 
             OnPropertyChanged();
             OnPropertyChanged(nameof(GameConnectionOptions));
@@ -326,11 +357,27 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         get => Config.Hotas.ShipPresetName;
         set
         {
-            if (!string.IsNullOrWhiteSpace(value) && Config.Hotas.ShipPresetName != value)
+            if (string.IsNullOrWhiteSpace(value) || Config.Hotas.ShipPresetName == value)
+                return;
+
+            _suppressHotasAutosave = true;
+            bool restored;
+            try
             {
-                Config.Hotas.ShipPresetName = value;
-                OnPropertyChanged();
+                restored = Config.SwitchShipHotasProfile(_selectedGameProfile.Id, value, saveOutgoing: true);
             }
+            finally
+            {
+                _suppressHotasAutosave = false;
+            }
+
+            FlushAutosaveNow();
+            PerShipAutosaveStatus = restored
+                ? $"Loaded saved joystick profile for {value}"
+                : $"Auto-saving joystick profile for {value}";
+            SaveBanner = PerShipAutosaveStatus;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Config));
         }
     }
 
@@ -339,8 +386,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string[] AxisSlotNames { get; } = ["Axis 0 (X)", "Axis 1 (Y)", "Axis 2 (Z / Throttle)", "Axis 3 (Rz / Twist)", "Axis 4 (U / Brake)", "Axis 5 (V)"];
 
     public ObservableCollection<string> DetectedDevices { get; } = new();
+    public ObservableCollection<string> DetectedFfbDevices { get; } = new();
     public ObservableCollection<MatrixCandidate> ScannerCandidates { get; } = new();
     public ObservableCollection<SimHubHealthCheckItem> SimHubHealthChecks { get; } = new();
+
+    private StickFfbCommand _liveFfbCommand = StickFfbCommand.Zero;
+    public bool IsStickFfbConnected => _stickFfbService.IsConnected;
+    public string StickFfbStatusText => _stickFfbService.StatusText;
+    public string StickFfbCueSummary => string.IsNullOrWhiteSpace(_liveFfbCommand.ActiveCueSummary) ? "IDLE" : _liveFfbCommand.ActiveCueSummary;
+    public double StickFfbIntensityPct => System.Math.Clamp(_liveFfbCommand.VisualIntensity * 100.0, 0.0, 100.0);
 
     private string _globalHotkeyLabel = "F9";
     public string GlobalHotkeyLabel => _globalHotkeyLabel;
@@ -386,6 +440,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand LockCandidateCommand { get; }
     public RelayCommand ClearDirectAddressCommand { get; }
     public RelayCommand RefreshDevicesCommand { get; }
+    public RelayCommand RefreshFfbDevicesCommand { get; }
+    public RelayCommand TestStickGunFfbCommand { get; }
+    public RelayCommand TestStickMissileFfbCommand { get; }
+    public RelayCommand ResetCurrentShipHotasCommand { get; }
     public RelayCommand ResetFlightAttitudeCommand { get; }
     public RelayCommand InstallMamePluginCommand { get; }
     public RelayCommand OpenHooksFolderCommand { get; }
@@ -661,6 +719,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _liveFrame = processed;
         _udpStats = stats;
         _liveInput = _flightModelSource.LastInput;
+        _liveFfbCommand = _engine.LatestFfbCommand;
+
+        if (_autosaveDirty && DateTime.UtcNow >= _autosaveDeadlineUtc)
+        {
+            FlushAutosaveNow();
+        }
 
         if (prevRacing != IsRacingGenre)
             NotifyContextAwarePanelsAndLabels();
@@ -717,6 +781,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(RawPressedButtonsText));
         OnPropertyChanged(nameof(IsFlightRumbleActive));
         OnPropertyChanged(nameof(FlightRumbleStatusText));
+        OnPropertyChanged(nameof(IsStickFfbConnected));
+        OnPropertyChanged(nameof(StickFfbStatusText));
+        OnPropertyChanged(nameof(StickFfbCueSummary));
+        OnPropertyChanged(nameof(StickFfbIntensityPct));
         OnPropertyChanged(nameof(MameHookStatusText));
         OnPropertyChanged(nameof(ExternalHookStatusText));
         OnPropertyChanged(nameof(UdpRateText));
@@ -747,11 +815,38 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         foreach (var v in profile.Vehicles)
             VehiclePresetNames.Add(v.Name);
 
-        bool existingValid = preserveExistingIfValid &&
-                             VehiclePresetNames.Any(n => n.Equals(Config.Hotas.ShipPresetName, StringComparison.OrdinalIgnoreCase));
+        string? chosenShip = null;
+        if (preserveExistingIfValid &&
+            VehiclePresetNames.Any(n => n.Equals(Config.Hotas.ShipPresetName, StringComparison.OrdinalIgnoreCase)))
+        {
+            chosenShip = VehiclePresetNames.First(n => n.Equals(Config.Hotas.ShipPresetName, StringComparison.OrdinalIgnoreCase));
+        }
+        else if (Config.PerGameLastShipPreset.TryGetValue(profile.Id, out string? lastShip) &&
+                 VehiclePresetNames.Any(n => n.Equals(lastShip, StringComparison.OrdinalIgnoreCase)))
+        {
+            chosenShip = VehiclePresetNames.First(n => n.Equals(lastShip, StringComparison.OrdinalIgnoreCase));
+        }
+        else if (profile.Vehicles.Count > 0)
+        {
+            chosenShip = profile.Vehicles[0].Name;
+        }
 
-        if (!existingValid && profile.Vehicles.Count > 0)
-            Config.Hotas.ShipPresetName = profile.Vehicles[0].Name;
+        if (!string.IsNullOrWhiteSpace(chosenShip))
+        {
+            _suppressHotasAutosave = true;
+            bool restored;
+            try
+            {
+                restored = Config.SwitchShipHotasProfile(profile.Id, chosenShip, saveOutgoing: false);
+            }
+            finally
+            {
+                _suppressHotasAutosave = false;
+            }
+            PerShipAutosaveStatus = restored
+                ? $"Auto-Save ON — Loaded profile for {chosenShip}"
+                : $"Auto-Save ON — Active ship: {chosenShip}";
+        }
 
         OnPropertyChanged(nameof(SelectedVehiclePresetName));
     }
@@ -889,6 +984,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.Tuning.WeaponRecoilMotionStrength = safe.WeaponRecoilMotionStrength;
         Config.Tuning.MissileLaunchStrength = safe.MissileLaunchStrength;
         Config.Hotas.ShipInertia = new HotasBindingSettings().ShipInertia;
+        Config.StickFfb.MasterGain = new StickFfbSettings().MasterGain;
         OnPropertyChanged(nameof(Config));
         SaveConfig();
         SaveBanner = $"Conservative safe defaults restored for {_selectedGameProfile.DisplayName}";
@@ -896,7 +992,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private void SaveConfig()
     {
+        Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
         Config.Save(_configPath);
+        PerShipAutosaveStatus = $"Saved for {Config.Hotas.ShipPresetName} at {DateTime.Now:HH:mm:ss}";
         SaveBanner = $"Saved at {DateTime.Now:HH:mm:ss}";
     }
 
@@ -1134,11 +1232,102 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         SaveConfig();
     }
 
+    private void OnHotasPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_suppressHotasAutosave)
+            return;
+
+        Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+        ScheduleDebouncedAutosave();
+    }
+
+    private void OnStickFfbPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!Config.StickFfb.Enabled)
+            _stickFfbService.StopAll();
+        ScheduleDebouncedAutosave();
+    }
+
+    private void ScheduleDebouncedAutosave()
+    {
+        _autosaveDirty = true;
+        _autosaveDeadlineUtc = DateTime.UtcNow.AddMilliseconds(400);
+    }
+
+    private void FlushAutosaveNow()
+    {
+        _autosaveDirty = false;
+        _autosaveDeadlineUtc = DateTime.MaxValue;
+        Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+        Config.Save(_configPath);
+        PerShipAutosaveStatus = $"Auto-saved for {Config.Hotas.ShipPresetName} at {DateTime.Now:HH:mm:ss}";
+    }
+
+    private void ResetCurrentShipHotas()
+    {
+        var defaults = new HotasBindingSettings();
+        _suppressHotasAutosave = true;
+        try
+        {
+            // Reset flight feel curves for this ship while preserving the user's hardware axes & buttons
+            Config.Hotas.UseDirectStickCueing = defaults.UseDirectStickCueing;
+            Config.Hotas.StickResponsiveness = defaults.StickResponsiveness;
+            Config.Hotas.ShipInertia = defaults.ShipInertia;
+            Config.Hotas.Deadzone = defaults.Deadzone;
+        }
+        finally
+        {
+            _suppressHotasAutosave = false;
+        }
+
+        FlushAutosaveNow();
+        SaveBanner = $"Reset stick feel defaults for {Config.Hotas.ShipPresetName} (hardware axes/buttons preserved)";
+    }
+
     private void RefreshInputDevices()
     {
         DetectedDevices.Clear();
         foreach (string dev in _inputReader.EnumerateDevices())
             DetectedDevices.Add(dev);
+    }
+
+    private void RefreshFfbDevices()
+    {
+        string current = string.IsNullOrWhiteSpace(Config.StickFfb.PreferredDeviceName)
+            ? StickFfbSettings.AutoDetectDeviceLabel
+            : Config.StickFfb.PreferredDeviceName;
+
+        DetectedFfbDevices.Clear();
+        foreach (string dev in _stickFfbService.EnumerateFfbDevices())
+            DetectedFfbDevices.Add(dev);
+
+        if (!DetectedFfbDevices.Contains(current, StringComparer.OrdinalIgnoreCase))
+            DetectedFfbDevices.Add(current);
+
+        OnPropertyChanged(nameof(IsStickFfbConnected));
+        OnPropertyChanged(nameof(StickFfbStatusText));
+    }
+
+    private void TestStickGunFfb()
+    {
+        if (!Config.StickFfb.Enabled)
+            Config.StickFfb.Enabled = true;
+        if (_engine.IsEmergencyParked)
+            _engine.ClearEmergencyPark();
+
+        _engine.TriggerTestStickGunBurst();
+        SaveBanner = "Testing MOZA AB9 / Stick FFB — Machine Gun Recoil Burst!";
+    }
+
+    private void TestStickMissileFfb()
+    {
+        if (!Config.StickFfb.Enabled)
+            Config.StickFfb.Enabled = true;
+        if (_engine.IsEmergencyParked)
+            _engine.ClearEmergencyPark();
+
+        _engine.TriggerTestStickMissileKick();
+        SaveBanner = "Testing MOZA AB9 / Stick FFB — Missile Ejection & Rocket Whoosh!";
     }
 
     private static double ToCenterBar(float val, float maxAbs) =>
@@ -1160,8 +1349,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public void Dispose()
     {
+        Config.Hotas.PropertyChanged -= OnHotasPropertyChanged;
+        Config.StickFfb.PropertyChanged -= OnStickFfbPropertyChanged;
         _scanCts?.Cancel();
         _scanCts?.Dispose();
+        Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
         Config.Save(_configPath);
         _engine.Dispose();
     }

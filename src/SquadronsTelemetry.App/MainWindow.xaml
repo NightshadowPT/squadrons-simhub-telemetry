@@ -820,10 +820,17 @@
                                 <StackPanel>
                                     <TextBlock Text="VEHICLE PRESET &amp; CONTROLLER AXIS MAPPING" Style="{StaticResource SectionHeader}"/>
 
-                                    <DockPanel Margin="0,0,0,8">
+                                    <DockPanel Margin="0,0,0,4">
                                         <TextBlock Text="{Binding VehiclePresetLabel}" Style="{StaticResource MutedLabel}" Width="270"/>
                                         <ComboBox ItemsSource="{Binding VehiclePresetNames}" SelectedItem="{Binding SelectedVehiclePresetName}"/>
                                     </DockPanel>
+
+                                    <Border Background="#0A1815" BorderBrush="#15803D" BorderThickness="1" CornerRadius="5" Padding="8,4" Margin="0,0,0,8">
+                                        <DockPanel>
+                                            <TextBlock Text="PER-SHIP AUTO-SAVE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <TextBlock Text="{Binding PerShipAutosaveStatus}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#A7F3D0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        </DockPanel>
+                                    </Border>
 
                                     <!-- Low-Latency Direct Stick Cueing + Ship Thruster Inertia Controls -->
                                     <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10"
@@ -911,7 +918,8 @@
                                     <CheckBox Content="Allow Keyboard Action Keys &amp; Fallback (Space=Fire, Shift=Boost, C=Drift, F=Aux)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
 
                                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                        <Button Style="{StaticResource PrimaryButton}" Content="Save Controller Config" Command="{Binding SaveConfigCommand}" Margin="0,0,8,0"/>
+                                        <Button Style="{StaticResource PrimaryButton}" Content="Save Now" Command="{Binding SaveConfigCommand}" Margin="0,0,8,0"/>
+                                        <Button Content="Reset This Ship's Feel" Command="{Binding ResetCurrentShipHotasCommand}" Margin="0,0,8,0"/>
                                         <Button Content="Reset Vehicle Attitude" Command="{Binding ResetFlightAttitudeCommand}"/>
                                     </StackPanel>
                                 </StackPanel>
@@ -1085,9 +1093,9 @@
             </TabItem>
 
             <!-- ─────────────────────────────────────────────────────────────────── -->
-            <!-- TAB 3: MOTION & BUTTKICKER                                          -->
+            <!-- TAB 3: MOTION, FFB &amp; BUTTKICKER                                 -->
             <!-- ─────────────────────────────────────────────────────────────────── -->
-            <TabItem Header="3. MOTION &amp; BUTTKICKER">
+            <TabItem Header="3. MOTION, FFB &amp; BUTTKICKER">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -1188,6 +1196,78 @@
                         </StackPanel>
 
                         <StackPanel Grid.Column="2">
+                            <!-- STICK FORCE FEEDBACK (MOZA AB9 / DirectInput FFB) -->
+                            <Border Style="{StaticResource HudCard}" Margin="0,0,0,12" BorderBrush="#0E7490">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="STICK FORCE FEEDBACK (MOZA AB9 / DIRECTINPUT FFB)" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding StickFfbCueSummary}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+
+                                    <TextBlock Text="{Binding StickFfbStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsStickFfbConnected}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentGreenBrush}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+
+                                    <CheckBox Content="Enable DirectInput Stick Force Feedback (MOZA AB9 / AB6 — preserves MOZA Cockpit spring)"
+                                              IsChecked="{Binding Config.StickFfb.Enabled}" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Button Content="Refresh" Command="{Binding RefreshFfbDevicesCommand}" Padding="8,2" FontSize="11" DockPanel.Dock="Right" Margin="6,0,0,0"/>
+                                        <TextBlock Text="FFB Base:" Style="{StaticResource MutedLabel}" Width="72" VerticalAlignment="Center"/>
+                                        <ComboBox ItemsSource="{Binding DetectedFfbDevices}" SelectedItem="{Binding Config.StickFfb.PreferredDeviceName}"/>
+                                    </DockPanel>
+
+                                    <TextBlock Text="{Binding Config.StickFfb.MasterGain, StringFormat='Master Stick FFB Strength: {0:P0} (Safe 12 Nm Cap)'}" Style="{StaticResource MutedLabel}"/>
+                                    <Slider Minimum="0.0" Maximum="1.0" Value="{Binding Config.StickFfb.MasterGain}" Margin="0,2,0,8"/>
+
+                                    <UniformGrid Columns="2" Margin="0,0,0,6">
+                                        <StackPanel Margin="0,0,8,6">
+                                            <TextBlock Text="{Binding Config.StickFfb.GunRecoilGain, StringFormat='Machine Gun Recoil (Fire 1): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.GunRecoilGain}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="8,0,0,6">
+                                            <TextBlock Text="{Binding Config.StickFfb.MissileKickGain, StringFormat='Missile Kick &amp; Whoosh (Fire 2): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.MissileKickGain}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock Text="{Binding Config.StickFfb.BoostRumbleGain, StringFormat='Afterburner / Boost Roar: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.BoostRumbleGain}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="8,0,0,0">
+                                            <TextBlock Text="{Binding Config.StickFfb.EngineAndBuffetGain, StringFormat='Engine Hum &amp; Buffet: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.EngineAndBuffetGain}"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+
+                                    <TextBlock Text="{Binding Config.StickFfb.DynamicGLoadGain, StringFormat='Dynamic G-Load Stick Weight: {0:F2}x (0 = Pure MOZA Spring)'}" Style="{StaticResource MutedLabel}"/>
+                                    <Slider Minimum="0.0" Maximum="1.5" Value="{Binding Config.StickFfb.DynamicGLoadGain}" Margin="0,2,0,6"/>
+
+                                    <CheckBox Content="Invert Pitch Recoil Direction" IsChecked="{Binding Config.StickFfb.InvertPitchForce}" Margin="0,0,0,8"/>
+
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock Text="LIVE FFB FORCE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Width="96" VerticalAlignment="Center"/>
+                                        <ProgressBar Value="{Binding StickFfbIntensityPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" Height="8" VerticalAlignment="Center"/>
+                                    </DockPanel>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <Button Style="{StaticResource PrimaryButton}" Content="Test Gun Burst" Command="{Binding TestStickGunFfbCommand}" Margin="0,0,8,0"/>
+                                        <Button Content="Test Missile Kick" Command="{Binding TestStickMissileFfbCommand}"/>
+                                    </StackPanel>
+
+                                    <TextBlock Text="MOZA Cockpit Tip: Keep DirectInput / Composite Game FFB enabled in MOZA Cockpit (e.g. 100%) and dial force comfortably here. SOFT E-STOP [F12] kills both motion rig &amp; stick FFB."
+                                               Style="{StaticResource MutedLabel}" FontSize="10" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+
                             <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
                                 <StackPanel>
                                     <TextBlock Text="6-LAYER MOTION RIG SAFETY LIMITERS" Style="{StaticResource SectionHeader}"/>

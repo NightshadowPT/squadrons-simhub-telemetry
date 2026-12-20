@@ -880,6 +880,129 @@ public sealed class TelemetryCoreTests
             "Missile launch should finish after ~0.42s and wait for its 0.75s reload cooldown rather than machine-gun pulsing.");
     }
 
+    [Fact]
+    public void AppConfig_PerShipHotasProfiles_AutosaveAndRestoreIndependentlyAcrossShipsAndDisk()
+    {
+        string tempConfigPath = Path.Combine(Path.GetTempPath(), $"sws_per_ship_test_{Guid.NewGuid():N}.json");
+        try
+        {
+            var cfg = new AppConfig { ActiveGameId = "rebel_galaxy_outlaw" };
+
+            // Configure Platypus in Rebel Galaxy Outlaw
+            cfg.SwitchShipHotasProfile("rebel_galaxy_outlaw", "Platypus (Starter Freighter)", saveOutgoing: false);
+            cfg.Hotas.ShipInertia = 0.72f;
+            cfg.Hotas.StickResponsiveness = 0.60f;
+            cfg.Hotas.Deadzone = 0.08f;
+            cfg.Hotas.PrimaryFireButton = 1;
+            cfg.Hotas.AuxFireButton = 6;
+            cfg.SaveActiveShipHotasProfile("rebel_galaxy_outlaw");
+
+            // Switch to Coyote -> inherits hardware buttons so user doesn't rebind from scratch, then customize independently
+            bool coyoteExisted = cfg.SwitchShipHotasProfile("rebel_galaxy_outlaw", "Coyote (Heavy Fighter)", saveOutgoing: true);
+            Assert.False(coyoteExisted);
+            Assert.Equal(6, cfg.Hotas.AuxFireButton);
+
+            cfg.Hotas.ShipInertia = 0.35f;
+            cfg.Hotas.StickResponsiveness = 0.95f;
+            cfg.Hotas.Deadzone = 0.03f;
+            cfg.Hotas.AuxFireButton = 5;
+            cfg.SaveActiveShipHotasProfile("rebel_galaxy_outlaw");
+            cfg.Save(tempConfigPath);
+
+            // Reload from disk and verify both ships restore their exact independent settings
+            var reloaded = AppConfig.Load(tempConfigPath);
+            Assert.Equal("Coyote (Heavy Fighter)", reloaded.PerGameLastShipPreset["rebel_galaxy_outlaw"]);
+
+            Assert.True(reloaded.SwitchShipHotasProfile("rebel_galaxy_outlaw", "Platypus (Starter Freighter)", saveOutgoing: false));
+            Assert.Equal(0.72f, reloaded.Hotas.ShipInertia, 3);
+            Assert.Equal(0.60f, reloaded.Hotas.StickResponsiveness, 3);
+            Assert.Equal(0.08f, reloaded.Hotas.Deadzone, 3);
+            Assert.Equal(6, reloaded.Hotas.AuxFireButton);
+
+            Assert.True(reloaded.SwitchShipHotasProfile("rebel_galaxy_outlaw", "Coyote (Heavy Fighter)", saveOutgoing: true));
+            Assert.Equal(0.35f, reloaded.Hotas.ShipInertia, 3);
+            Assert.Equal(0.95f, reloaded.Hotas.StickResponsiveness, 3);
+            Assert.Equal(0.03f, reloaded.Hotas.Deadzone, 3);
+            Assert.Equal(5, reloaded.Hotas.AuxFireButton);
+        }
+        finally
+        {
+            if (File.Exists(tempConfigPath))
+                File.Delete(tempConfigPath);
+        }
+    }
+
+    [Fact]
+    public void StickFfbSynthesizer_ProducesDistinctGunRecoilMissileKickBoostAndRespectsSafetyCapAndEStop()
+    {
+        var synth = new StickFfbSynthesizer();
+        var settings = new StickFfbSettings
+        {
+            Enabled = true,
+            MasterGain = 0.50f,
+            GunRecoilGain = 1.0f,
+            MissileKickGain = 1.0f,
+            BoostRumbleGain = 1.0f,
+            EngineAndBuffetGain = 0.6f,
+            DynamicGLoadGain = 0.0f
+        };
+
+        var idleRaw = new TelemetryFrame
+        {
+            Genre = GameGenre.SpaceFlight,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            Throttle = 0.5f
+        };
+        var idleProc = idleRaw with { IsFlightRumbleActive = false };
+
+        // 1. Idle frame (out of game / no buttons) -> silent motors
+        StickFfbCommand idleCmd = StickFfbCommand.Zero;
+        for (int i = 0; i < 30; i++)
+            idleCmd = synth.Synthesize(idleRaw, idleProc, settings, isEmergencyParked: false, 1f / 60f);
+        Assert.False(idleCmd.IsActive);
+
+        // 2. Machine gun (Fire 1) -> crisp periodic recoil + backward Y pulse
+        var gunRaw = idleRaw with { WeaponsFiring = true };
+        var gunCmd = synth.Synthesize(gunRaw, idleProc, settings, isEmergencyParked: false, 1f / 60f);
+        Assert.True(gunCmd.IsActive);
+        Assert.True(gunCmd.WeaponVibMagnitude > 0.15f, $"Expected gun vibration magnitude, got {gunCmd.WeaponVibMagnitude:F3}");
+        Assert.InRange(gunCmd.WeaponVibFreqHz, 14f, 22f);
+        Assert.True(gunCmd.ConstantForceY < -0.05f, $"Expected backward gun recoil pull, got {gunCmd.ConstantForceY:F3}");
+        Assert.Contains("GUNS", gunCmd.ActiveCueSummary);
+
+        // 3. Missile launch (Fire 2) -> stronger Phase 1 ejection kick, then Phase 2 high-freq rocket whoosh, then cooldown
+        var missileRaw = idleRaw with { MissileFired = true };
+        var mPhase1 = synth.Synthesize(missileRaw, idleProc, settings, isEmergencyParked: false, 1f / 60f);
+        Assert.True(mPhase1.ConstantForceY < gunCmd.ConstantForceY,
+            $"Expected stronger missile ejection kick than gun recoil ({mPhase1.ConstantForceY:F3} vs {gunCmd.ConstantForceY:F3})");
+        Assert.Contains("MISSILE", mPhase1.ActiveCueSummary);
+
+        StickFfbCommand mPhase2 = mPhase1;
+        for (int i = 0; i < 8; i++) // advance ~133ms into rocket-motor ignition whoosh
+            mPhase2 = synth.Synthesize(missileRaw, idleProc, settings, isEmergencyParked: false, 1f / 60f);
+        Assert.True(mPhase2.WeaponVibFreqHz >= 30f, $"Expected high-frequency rocket ignition whoosh, got {mPhase2.WeaponVibFreqHz:F1} Hz");
+
+        // Advance past 0.45s envelope (still inside 0.75s cooldown) -> missile stops instead of machine-gunning
+        StickFfbCommand mCooldown = mPhase2;
+        for (int i = 0; i < 24; i++)
+            mCooldown = synth.Synthesize(missileRaw, idleProc, settings, isEmergencyParked: false, 1f / 60f);
+        Assert.DoesNotContain("MISSILE", mCooldown.ActiveCueSummary);
+
+        // 4. Hard safety ceiling even when gains maxed
+        var maxed = new StickFfbSettings { Enabled = true, MasterGain = 1.0f, MissileKickGain = 2.0f, GunRecoilGain = 2.0f };
+        synth.TriggerTestMissileLaunch();
+        var maxCmd = synth.Synthesize(idleRaw with { WeaponsFiring = true, BoostActive = true }, idleProc, maxed, isEmergencyParked: false, 1f / 60f);
+        Assert.InRange(MathF.Abs(maxCmd.ConstantForceY), 0f, 0.851f);
+        Assert.InRange(maxCmd.WeaponVibMagnitude, 0f, 0.851f);
+
+        // 5. SOFT E-STOP [F12] immediately zeros all FFB
+        var eStopCmd = synth.Synthesize(gunRaw, idleProc, maxed, isEmergencyParked: true, 1f / 60f);
+        Assert.False(eStopCmd.IsActive);
+        Assert.Equal(0f, eStopCmd.ConstantForceY);
+        Assert.Equal(0f, eStopCmd.WeaponVibMagnitude);
+    }
+
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
     {
         public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;

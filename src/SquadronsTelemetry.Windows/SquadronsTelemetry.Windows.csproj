@@ -8,6 +8,7 @@
     <RootNamespace>SquadronsTelemetry.Windows</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="SharpDX.DirectInput" Version="4.2.0" />
     <ProjectReference Include="..\SquadronsTelemetry.Core\SquadronsTelemetry.Core.csproj" />
   </ItemGroup>
 </Project>

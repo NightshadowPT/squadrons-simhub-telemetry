@@ -42,6 +42,7 @@ public partial class MainWindow : Window
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(WndProc);
+        _vm.AttachWindowHandle(hwnd);
         if (_globalHotkey.TryRegister(hwnd))
         {
             _vm.SetGlobalHotkeyLabel(_globalHotkey.ActiveHotkeyLabel);

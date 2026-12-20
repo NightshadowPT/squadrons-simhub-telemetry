@@ -156,51 +156,185 @@ public sealed class MotionTuningSettings
     public float MissileLaunchStrength { get; set; } = 1.0f;
 }
 
-public sealed class HotasBindingSettings
+public sealed class HotasBindingSettings : System.ComponentModel.INotifyPropertyChanged
 {
-    public int JoystickIndex { get; set; } = 0;
-    public bool UseXInputGamepad { get; set; } = true;
-    public bool UseKeyboardFallback { get; set; } = true;
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    private int _joystickIndex;
+    private bool _useXInputGamepad = true;
+    private bool _useKeyboardFallback = true;
+    private bool _useDirectStickCueing = true;
+    private float _stickResponsiveness = 0.85f;
+    private float _shipInertia = 0.55f;
+
+    // Axis slots: 0=X, 1=Y, 2=Z, 3=R(Rz), 4=U, 5=V
+    private int _pitchAxis = 1;
+    private int _rollAxis = 0;       // Also Steering Wheel axis in ArcadeRacing
+    private int _yawAxis = 3;
+    private int _throttleAxis = 2;   // Also Gas Pedal in ArcadeRacing
+    private int _brakeAxis = 4;      // Brake Pedal in ArcadeRacing (or -1 if none)
+
+    private bool _invertPitchAxis;
+    private bool _invertRollAxis;
+    private bool _invertYawAxis;
+    private bool _invertThrottleAxis = true;
+    private bool _invertBrakeAxis;
+
+    private float _deadzone = 0.05f;
+
+    // 1-based joystick button indices (0 = disabled)
+    private int _primaryFireButton = 1; // Or Shift Up in Racing
+    private int _boostButton = 2;       // Or Nitro / Turbo
+    private int _driftButton = 3;       // Or High Gear / Handbrake
+    private int _auxFireButton = 4;     // Missiles / Fire 2 (or Shift Down in Racing)
+
+    private string _shipPresetName = "T-65B X-Wing";
+
+    public int JoystickIndex { get => _joystickIndex; set => SetField(ref _joystickIndex, value); }
+    public bool UseXInputGamepad { get => _useXInputGamepad; set => SetField(ref _useXInputGamepad, value); }
+    public bool UseKeyboardFallback { get => _useKeyboardFallback; set => SetField(ref _useKeyboardFallback, value); }
 
     /// <summary>
     /// When true (Recommended), holding the flight stick holds a clean proportional pitch/roll tilt
     /// with zero 90°/180° gimbal flips or roll reversals.
     /// </summary>
-    public bool UseDirectStickCueing { get; set; } = true;
+    public bool UseDirectStickCueing { get => _useDirectStickCueing; set => SetField(ref _useDirectStickCueing, value); }
 
     /// <summary>
     /// Stick response snappiness in Direct Stick Cueing mode (0.2 = silky smooth, 1.0 = snappy).
     /// </summary>
-    public float StickResponsiveness { get; set; } = 0.85f;
+    public float StickResponsiveness { get => _stickResponsiveness; set => SetField(ref _stickResponsiveness, value); }
 
     /// <summary>
     /// 2nd-order rotational ship inertia (0.0 = instant arcade, 0.55 = Rebel Galaxy Outlaw thruster mass/momentum, 1.0 = heavy freighter).
     /// Makes the ship take a brief realistic moment to start turning, accelerate in the stick direction, and smoothly counter-thrust when reversing direction.
     /// </summary>
-    public float ShipInertia { get; set; } = 0.55f;
+    public float ShipInertia { get => _shipInertia; set => SetField(ref _shipInertia, value); }
 
-    // Axis slots: 0=X, 1=Y, 2=Z, 3=R(Rz), 4=U, 5=V
-    public int PitchAxis { get; set; } = 1;
-    public int RollAxis { get; set; } = 0;       // Also Steering Wheel axis in ArcadeRacing
-    public int YawAxis { get; set; } = 3;
-    public int ThrottleAxis { get; set; } = 2;   // Also Gas Pedal in ArcadeRacing
-    public int BrakeAxis { get; set; } = 4;      // Brake Pedal in ArcadeRacing (or -1 if none)
+    public int PitchAxis { get => _pitchAxis; set => SetField(ref _pitchAxis, value); }
+    public int RollAxis { get => _rollAxis; set => SetField(ref _rollAxis, value); }
+    public int YawAxis { get => _yawAxis; set => SetField(ref _yawAxis, value); }
+    public int ThrottleAxis { get => _throttleAxis; set => SetField(ref _throttleAxis, value); }
+    public int BrakeAxis { get => _brakeAxis; set => SetField(ref _brakeAxis, value); }
 
-    public bool InvertPitchAxis { get; set; } = false;
-    public bool InvertRollAxis { get; set; } = false;
-    public bool InvertYawAxis { get; set; } = false;
-    public bool InvertThrottleAxis { get; set; } = true;
-    public bool InvertBrakeAxis { get; set; } = false;
+    public bool InvertPitchAxis { get => _invertPitchAxis; set => SetField(ref _invertPitchAxis, value); }
+    public bool InvertRollAxis { get => _invertRollAxis; set => SetField(ref _invertRollAxis, value); }
+    public bool InvertYawAxis { get => _invertYawAxis; set => SetField(ref _invertYawAxis, value); }
+    public bool InvertThrottleAxis { get => _invertThrottleAxis; set => SetField(ref _invertThrottleAxis, value); }
+    public bool InvertBrakeAxis { get => _invertBrakeAxis; set => SetField(ref _invertBrakeAxis, value); }
 
-    public float Deadzone { get; set; } = 0.05f;
+    public float Deadzone { get => _deadzone; set => SetField(ref _deadzone, value); }
 
-    // 1-based joystick button indices (0 = disabled)
-    public int PrimaryFireButton { get; set; } = 1; // Or Shift Up in Racing
-    public int BoostButton { get; set; } = 2;       // Or Nitro / Turbo
-    public int DriftButton { get; set; } = 3;       // Or High Gear / Handbrake
-    public int AuxFireButton { get; set; } = 4;     // Or Shift Down in Racing
+    public int PrimaryFireButton { get => _primaryFireButton; set => SetField(ref _primaryFireButton, value); }
+    public int BoostButton { get => _boostButton; set => SetField(ref _boostButton, value); }
+    public int DriftButton { get => _driftButton; set => SetField(ref _driftButton, value); }
+    public int AuxFireButton { get => _auxFireButton; set => SetField(ref _auxFireButton, value); }
 
-    public string ShipPresetName { get; set; } = "T-65B X-Wing";
+    public string ShipPresetName { get => _shipPresetName; set => SetField(ref _shipPresetName, value); }
+
+    public HotasBindingSettings Clone() => new()
+    {
+        _joystickIndex = _joystickIndex,
+        _useXInputGamepad = _useXInputGamepad,
+        _useKeyboardFallback = _useKeyboardFallback,
+        _useDirectStickCueing = _useDirectStickCueing,
+        _stickResponsiveness = _stickResponsiveness,
+        _shipInertia = _shipInertia,
+        _pitchAxis = _pitchAxis,
+        _rollAxis = _rollAxis,
+        _yawAxis = _yawAxis,
+        _throttleAxis = _throttleAxis,
+        _brakeAxis = _brakeAxis,
+        _invertPitchAxis = _invertPitchAxis,
+        _invertRollAxis = _invertRollAxis,
+        _invertYawAxis = _invertYawAxis,
+        _invertThrottleAxis = _invertThrottleAxis,
+        _invertBrakeAxis = _invertBrakeAxis,
+        _deadzone = _deadzone,
+        _primaryFireButton = _primaryFireButton,
+        _boostButton = _boostButton,
+        _driftButton = _driftButton,
+        _auxFireButton = _auxFireButton,
+        _shipPresetName = _shipPresetName
+    };
+
+    public void CopyFrom(HotasBindingSettings source)
+    {
+        JoystickIndex = source.JoystickIndex;
+        UseXInputGamepad = source.UseXInputGamepad;
+        UseKeyboardFallback = source.UseKeyboardFallback;
+        UseDirectStickCueing = source.UseDirectStickCueing;
+        StickResponsiveness = source.StickResponsiveness;
+        ShipInertia = source.ShipInertia;
+        PitchAxis = source.PitchAxis;
+        RollAxis = source.RollAxis;
+        YawAxis = source.YawAxis;
+        ThrottleAxis = source.ThrottleAxis;
+        BrakeAxis = source.BrakeAxis;
+        InvertPitchAxis = source.InvertPitchAxis;
+        InvertRollAxis = source.InvertRollAxis;
+        InvertYawAxis = source.InvertYawAxis;
+        InvertThrottleAxis = source.InvertThrottleAxis;
+        InvertBrakeAxis = source.InvertBrakeAxis;
+        Deadzone = source.Deadzone;
+        PrimaryFireButton = source.PrimaryFireButton;
+        BoostButton = source.BoostButton;
+        DriftButton = source.DriftButton;
+        AuxFireButton = source.AuxFireButton;
+        ShipPresetName = source.ShipPresetName;
+    }
+
+    private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return;
+        field = value;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
+    }
+}
+
+/// <summary>
+/// DirectInput Force Feedback (FFB) settings for force-feedback flight stick bases such as the MOZA AB9 / AB6.
+/// Never overrides MOZA Cockpit's centering spring or damping — layers additive recoil, missile, boost, engine hum,
+/// buffet, and optional G-load effects within a strict torque safety cap.
+/// </summary>
+public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChanged
+{
+    public const string AutoDetectDeviceLabel = "Auto (Prefer MOZA AB9)";
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    private bool _enabled = true;
+    private string _preferredDeviceName = AutoDetectDeviceLabel;
+    private float _masterGain = 0.40f;
+    private float _gunRecoilGain = 1.00f;
+    private float _missileKickGain = 1.00f;
+    private float _boostRumbleGain = 0.80f;
+    private float _engineAndBuffetGain = 0.50f;
+    private float _dynamicGLoadGain = 0.25f;
+    private bool _invertPitchForce;
+
+    public bool Enabled { get => _enabled; set => SetField(ref _enabled, value); }
+    public string PreferredDeviceName { get => _preferredDeviceName; set => SetField(ref _preferredDeviceName, value); }
+
+    /// <summary>
+    /// Conservative master force multiplier (default 40%, internally safety-capped at 75% DI max for 12 Nm bases like MOZA AB9).
+    /// </summary>
+    public float MasterGain { get => _masterGain; set => SetField(ref _masterGain, value); }
+    public float GunRecoilGain { get => _gunRecoilGain; set => SetField(ref _gunRecoilGain, value); }
+    public float MissileKickGain { get => _missileKickGain; set => SetField(ref _missileKickGain, value); }
+    public float BoostRumbleGain { get => _boostRumbleGain; set => SetField(ref _boostRumbleGain, value); }
+    public float EngineAndBuffetGain { get => _engineAndBuffetGain; set => SetField(ref _engineAndBuffetGain, value); }
+    public float DynamicGLoadGain { get => _dynamicGLoadGain; set => SetField(ref _dynamicGLoadGain, value); }
+    public bool InvertPitchForce { get => _invertPitchForce; set => SetField(ref _invertPitchForce, value); }
+
+    private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return;
+        field = value;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
+    }
 }
 
 public sealed class HookSettings
@@ -236,13 +370,27 @@ public sealed class SimHubOutputSettings
 
 public sealed class AppConfig
 {
+    private readonly object _saveLock = new();
+
     public string ActiveGameId { get; set; } = "sw_squadrons";
     public TelemetrySourceMode ActiveSource { get; set; } = TelemetrySourceMode.ControllerPhysics;
-    public Dictionary<string, TelemetrySourceMode> PerGameConnectionModes { get; set; } = new();
+    public Dictionary<string, TelemetrySourceMode> PerGameConnectionModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Per-ship (per-vehicle) autosaved joystick / HOTAS configurations keyed by "{gameId}::{shipPresetName}".
+    /// </summary>
+    public Dictionary<string, HotasBindingSettings> PerShipHotasProfiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Remembers the last selected ship/vehicle preset for each game so switching back restores your exact ship.
+    /// </summary>
+    public Dictionary<string, string> PerGameLastShipPreset { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public SimHubOutputSettings SimHub { get; set; } = new();
     public MotionTuningSettings Tuning { get; set; } = new();
     public PointerChainProfile MemoryProfile { get; set; } = new();
     public HotasBindingSettings Hotas { get; set; } = new();
+    public StickFfbSettings StickFfb { get; set; } = new();
     public HookSettings Hooks { get; set; } = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -251,6 +399,49 @@ public sealed class AppConfig
         PropertyNameCaseInsensitive = true
     };
 
+    public static string BuildShipProfileKey(string gameId, string shipPresetName) =>
+        $"{(gameId ?? string.Empty).Trim()}::{(shipPresetName ?? string.Empty).Trim()}";
+
+    public void SaveActiveShipHotasProfile(string gameId)
+    {
+        if (string.IsNullOrWhiteSpace(gameId) || string.IsNullOrWhiteSpace(Hotas.ShipPresetName))
+            return;
+
+        string key = BuildShipProfileKey(gameId, Hotas.ShipPresetName);
+        PerShipHotasProfiles[key] = Hotas.Clone();
+        PerGameLastShipPreset[gameId] = Hotas.ShipPresetName;
+    }
+
+    /// <summary>
+    /// Switches the active HOTAS settings to <paramref name="targetShipPresetName"/> for <paramref name="gameId"/>:
+    /// saves the outgoing ship's profile first, then loads the saved profile for the target ship (or initializes a new one
+    /// preserving the user's existing hardware axes &amp; buttons so they never have to rebind controls).
+    /// Returns true if an existing saved per-ship profile was restored.
+    /// </summary>
+    public bool SwitchShipHotasProfile(string gameId, string targetShipPresetName, bool saveOutgoing = true)
+    {
+        if (string.IsNullOrWhiteSpace(gameId) || string.IsNullOrWhiteSpace(targetShipPresetName))
+            return false;
+
+        if (saveOutgoing && !string.IsNullOrWhiteSpace(Hotas.ShipPresetName))
+            SaveActiveShipHotasProfile(gameId);
+
+        string targetKey = BuildShipProfileKey(gameId, targetShipPresetName);
+        if (PerShipHotasProfiles.TryGetValue(targetKey, out var saved))
+        {
+            var copy = saved.Clone();
+            copy.ShipPresetName = targetShipPresetName;
+            Hotas.CopyFrom(copy);
+            PerGameLastShipPreset[gameId] = targetShipPresetName;
+            return true;
+        }
+
+        // Brand-new ship: keep the user's current hardware mapping (axes/buttons/device) and initialize a dedicated slot for this ship
+        Hotas.ShipPresetName = targetShipPresetName;
+        SaveActiveShipHotasProfile(gameId);
+        return false;
+    }
+
     public static AppConfig Load(string path)
     {
         try
@@ -258,7 +449,16 @@ public sealed class AppConfig
             if (File.Exists(path))
             {
                 string json = File.ReadAllText(path);
-                return JsonSerializer.Deserialize<AppConfig>(json, JsonOptions) ?? new AppConfig();
+                var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions) ?? new AppConfig();
+                // Ensure case-insensitive dictionaries after JSON deserialization
+                cfg.PerGameConnectionModes = new Dictionary<string, TelemetrySourceMode>(
+                    cfg.PerGameConnectionModes ?? new(), StringComparer.OrdinalIgnoreCase);
+                cfg.PerShipHotasProfiles = new Dictionary<string, HotasBindingSettings>(
+                    cfg.PerShipHotasProfiles ?? new(), StringComparer.OrdinalIgnoreCase);
+                cfg.PerGameLastShipPreset = new Dictionary<string, string>(
+                    cfg.PerGameLastShipPreset ?? new(), StringComparer.OrdinalIgnoreCase);
+                cfg.StickFfb ??= new StickFfbSettings();
+                return cfg;
             }
         }
         catch
@@ -270,11 +470,16 @@ public sealed class AppConfig
 
     public void Save(string path)
     {
-        string? dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
+        lock (_saveLock)
+        {
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
 
-        string json = JsonSerializer.Serialize(this, JsonOptions);
-        File.WriteAllText(path, json);
+            string json = JsonSerializer.Serialize(this, JsonOptions);
+            string tempPath = path + ".tmp";
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, path, overwrite: true);
+        }
     }
 }

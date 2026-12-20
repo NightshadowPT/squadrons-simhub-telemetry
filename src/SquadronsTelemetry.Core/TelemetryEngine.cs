@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using SquadronsTelemetry.Core.Math;
 using SquadronsTelemetry.Core.Models;
+using SquadronsTelemetry.Core.Output;
 using SquadronsTelemetry.Core.Protocol;
 using SquadronsTelemetry.Core.Sources;
 
@@ -77,14 +78,18 @@ public sealed class TelemetryEngine : IDisposable
     private float _missileLaunchTimer;
     private float _missileCooldownTimer;
     private readonly Func<bool> _isGameFocused;
+    private readonly IStickFfbService? _stickFfbService;
+    private readonly StickFfbSynthesizer _stickFfbSynthesizer = new();
+    private StickFfbCommand _latestFfbCommand = StickFfbCommand.Zero;
     private volatile bool _emergencyParked;
     private volatile TelemetryOutputState _outputState;
     private long _safetyInterventionCount;
 
-    public TelemetryEngine(AppConfig config, Func<bool>? isGameFocused = null)
+    public TelemetryEngine(AppConfig config, Func<bool>? isGameFocused = null, IStickFfbService? stickFfbService = null)
     {
         Config = config;
         _isGameFocused = isGameFocused ?? (() => true);
+        _stickFfbService = stickFfbService;
         _activeMode = config.ActiveSource;
         _outputState = config.SimHub.OutputEnabled
             ? TelemetryOutputState.Transmitting
@@ -96,6 +101,9 @@ public sealed class TelemetryEngine : IDisposable
     public bool IsEmergencyParked => _emergencyParked;
     public TelemetryOutputState OutputState => _outputState;
     public long SafetyInterventionCount => Interlocked.Read(ref _safetyInterventionCount);
+    public StickFfbCommand LatestFfbCommand { get { lock (_stateLock) return _latestFfbCommand; } }
+    public void TriggerTestStickGunBurst() => _stickFfbSynthesizer.TriggerTestGunBurst();
+    public void TriggerTestStickMissileKick() => _stickFfbSynthesizer.TriggerTestMissileLaunch();
 
     /// <summary>
     /// Engages SimHub UDP transmission starting strictly from a flat, level platform (0°, 0 G)
@@ -143,6 +151,8 @@ public sealed class TelemetryEngine : IDisposable
     public void TriggerEmergencyPark()
     {
         _emergencyParked = true;
+        _stickFfbSynthesizer.Reset();
+        _stickFfbService?.StopAll();
         _udpSender.SignalDiscontinuity();
     }
 
@@ -727,6 +737,10 @@ public sealed class TelemetryEngine : IDisposable
             TelemetryOutputState stateBefore = _outputState;
             TelemetryFrame processed = ProcessFrame(raw, dt);
 
+            // Synthesize & send MOZA AB9 / DirectInput Force Feedback effects (guns, missiles, boost, hum, buffet, G-load)
+            StickFfbCommand ffbCmd = _stickFfbSynthesizer.Synthesize(raw, processed, Config.StickFfb, _emergencyParked, dt);
+            _stickFfbService?.ApplyCommand(ffbCmd, Config.StickFfb);
+
             // Transmit during Transmitting AND StoppingToFlat (including the final flat frame)
             if (stateBefore != TelemetryOutputState.Standby)
             {
@@ -737,6 +751,7 @@ public sealed class TelemetryEngine : IDisposable
             {
                 _latestRaw = raw;
                 _latestProcessed = processed;
+                _latestFfbCommand = ffbCmd;
                 _history[_historyHead] = processed;
                 _historyHead = (_historyHead + 1) % HistoryCapacity;
                 if (_historyCount < HistoryCapacity)
@@ -796,6 +811,8 @@ public sealed class TelemetryEngine : IDisposable
     public void Dispose()
     {
         Stop();
+        _stickFfbService?.StopAll();
+        _stickFfbService?.Dispose();
         foreach (var src in _sources.Values)
             src.Dispose();
         _udpSender.Dispose();

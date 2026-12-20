@@ -1,0 +1,51 @@
+namespace SquadronsTelemetry.Core.Models;
+
+/// <summary>
+/// Normalized 2-axis DirectInput Force Feedback command synthesized at 100 Hz for FFB flight sticks (MOZA AB9 / AB6).
+/// All magnitudes are strictly safety-bounded in [-1, +1] / [0, 1] before hardware scaling.
+/// </summary>
+public readonly record struct StickFfbCommand
+{
+    /// <summary>Lateral constant force (-1 = left, +1 = right).</summary>
+    public float ConstantForceX { get; init; }
+
+    /// <summary>Longitudinal constant force (-1 = pull back recoil/load, +1 = push forward).</summary>
+    public float ConstantForceY { get; init; }
+
+    /// <summary>Weapon / impact periodic channel amplitude (0..1) — guns &amp; missile rocket ignition.</summary>
+    public float WeaponVibMagnitude { get; init; }
+
+    /// <summary>Weapon / impact periodic channel frequency in Hz (typically 14–44 Hz).</summary>
+    public float WeaponVibFreqHz { get; init; }
+
+    /// <summary>Weapon vibration Cartesian direction X (-1..+1).</summary>
+    public float WeaponVibDirX { get; init; }
+
+    /// <summary>Weapon vibration Cartesian direction Y (-1..+1).</summary>
+    public float WeaponVibDirY { get; init; }
+
+    /// <summary>Engine / boost / maneuver buffet periodic channel amplitude (0..1).</summary>
+    public float EngineVibMagnitude { get; init; }
+
+    /// <summary>Engine / boost / buffet frequency in Hz (typically 14–30 Hz).</summary>
+    public float EngineVibFreqHz { get; init; }
+
+    /// <summary>True if any non-zero force is actively commanded.</summary>
+    public bool IsActive =>
+        MathF.Abs(ConstantForceX) > 0.015f ||
+        MathF.Abs(ConstantForceY) > 0.015f ||
+        WeaponVibMagnitude > 0.015f ||
+        EngineVibMagnitude > 0.015f;
+
+    /// <summary>Combined 0..1 visual intensity meter for UI telemetry feedback.</summary>
+    public float VisualIntensity => System.Math.Clamp(
+        System.Math.Max(
+            MathF.Sqrt(ConstantForceX * ConstantForceX + ConstantForceY * ConstantForceY),
+            System.Math.Max(WeaponVibMagnitude, EngineVibMagnitude)),
+        0f, 1f);
+
+    /// <summary>Human-readable summary of active FFB cues (e.g. "GUNS", "MISSILE LAUNCH", "BOOST + ENGINE").</summary>
+    public string ActiveCueSummary { get; init; }
+
+    public static StickFfbCommand Zero => new() { ActiveCueSummary = "IDLE" };
+}

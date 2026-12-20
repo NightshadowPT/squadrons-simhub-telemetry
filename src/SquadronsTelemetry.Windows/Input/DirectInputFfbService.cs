@@ -1,0 +1,537 @@
+using SharpDX.DirectInput;
+using SquadronsTelemetry.Core.Models;
+using SquadronsTelemetry.Core.Output;
+
+namespace SquadronsTelemetry.Windows.Input;
+
+/// <summary>
+/// Native Windows DirectInput8 Force Feedback driver targeting the MOZA AB9 / AB6 FFB Flight Bases
+/// and other standard DirectInput PID force-feedback sticks.
+///
+/// Key engineering safeguards:
+/// - Auto-prioritizes MOZA AB9 / AB6 (VID 0x346E or "MOZA" / "AB9" name).
+/// - Uses CooperativeLevel.Exclusive | Background so FFB works while games (like Rebel Galaxy Outlaw) are focused,
+///   without blocking non-exclusive joystick input reading.
+/// - NEVER resets the base or disables AutoCenter, preserving MOZA Cockpit's centering spring, damping, and soft limits.
+/// - Pre-allocates 3 lightweight reusable effect slots (ConstantForce + Weapon Sine + Engine/Buffet Sine), rate-limited
+///   to ~40 Hz with deadband filtering to prevent USB/HID saturation or motor ticking.
+/// - Instantly stops all forces and unacquires on disable, E-Stop [F12], or exit.
+/// </summary>
+public sealed class DirectInputFfbService : IStickFfbService
+{
+    private const int DiMaxForce = 10000;
+    private const int ActiveThreshold = 140; // Below ~1.4% force -> cleanly Stop() the effect for silent motors
+    private const double MinUpdateIntervalMs = 24.0; // ~41 Hz HID update ceiling
+    private const double ReconnectRetrySeconds = 2.5;
+
+    private readonly object _lock = new();
+    private DirectInput? _directInput;
+    private Joystick? _joystick;
+    private Effect? _constantEffect;
+    private Effect? _weaponPeriodicEffect;
+    private Effect? _enginePeriodicEffect;
+
+    private IntPtr _hwnd = IntPtr.Zero;
+    private string _connectedDeviceName = string.Empty;
+    private string _lastPreferredSetting = StickFfbSettings.AutoDetectDeviceLabel;
+    private string _statusText = "Waiting for window initialization...";
+    private DateTime _lastConnectAttemptUtc = DateTime.MinValue;
+    private DateTime _lastSendUtc = DateTime.MinValue;
+
+    private bool _constantPlaying;
+    private bool _weaponPlaying;
+    private bool _enginePlaying;
+    private int _lastCfX;
+    private int _lastCfY;
+    private int _lastWMag;
+    private int _lastWPeriod;
+    private int _lastEMag;
+    private int _lastEPeriod;
+    private bool _disposed;
+
+    public bool IsConnected { get { lock (_lock) return _joystick != null && _constantEffect != null; } }
+    public string ConnectedDeviceName { get { lock (_lock) return _connectedDeviceName; } }
+    public string StatusText { get { lock (_lock) return _statusText; } }
+
+    public void SetWindowHandle(IntPtr hwnd)
+    {
+        lock (_lock)
+        {
+            _hwnd = hwnd;
+            _lastConnectAttemptUtc = DateTime.MinValue;
+        }
+    }
+
+    public IReadOnlyList<string> EnumerateFfbDevices()
+    {
+        var list = new List<string> { StickFfbSettings.AutoDetectDeviceLabel };
+        lock (_lock)
+        {
+            try
+            {
+                EnsureDirectInputLocked();
+                if (_directInput == null)
+                    return list;
+
+                var devices = GetCandidateFfbDevicesLocked();
+                foreach (var dev in devices)
+                {
+                    string label = FormatDeviceLabel(dev);
+                    if (!list.Contains(label, StringComparer.OrdinalIgnoreCase))
+                        list.Add(label);
+                }
+            }
+            catch
+            {
+                // Non-Windows or DirectInput unavailable
+            }
+        }
+        return list;
+    }
+
+    public void ApplyCommand(StickFfbCommand command, StickFfbSettings settings)
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+                return;
+
+            if (!settings.Enabled)
+            {
+                if (_joystick != null)
+                    ReleaseDeviceLocked();
+                _statusText = "Stick FFB Disabled";
+                return;
+            }
+
+            if (_hwnd == IntPtr.Zero)
+            {
+                _statusText = "Waiting for window handle...";
+                return;
+            }
+
+            string preferred = string.IsNullOrWhiteSpace(settings.PreferredDeviceName)
+                ? StickFfbSettings.AutoDetectDeviceLabel
+                : settings.PreferredDeviceName;
+
+            if (!string.Equals(preferred, _lastPreferredSetting, StringComparison.OrdinalIgnoreCase))
+            {
+                _lastPreferredSetting = preferred;
+                ReleaseDeviceLocked();
+                _lastConnectAttemptUtc = DateTime.MinValue;
+            }
+
+            if (_joystick == null)
+            {
+                if ((DateTime.UtcNow - _lastConnectAttemptUtc).TotalSeconds < ReconnectRetrySeconds)
+                    return;
+
+                _lastConnectAttemptUtc = DateTime.UtcNow;
+                if (!TryConnectLocked(preferred))
+                    return;
+            }
+
+            // If command is completely idle, stop any active effects immediately (don't wait for rate limit!)
+            if (!command.IsActive)
+            {
+                StopPlayingEffectsLocked();
+                return;
+            }
+
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastSendUtc).TotalMilliseconds < MinUpdateIntervalMs)
+                return;
+            _lastSendUtc = now;
+
+            try
+            {
+                UpdateConstantForceLocked(command.ConstantForceX, command.ConstantForceY);
+                UpdateWeaponPeriodicLocked(command.WeaponVibMagnitude, command.WeaponVibFreqHz, command.WeaponVibDirX, command.WeaponVibDirY);
+                UpdateEnginePeriodicLocked(command.EngineVibMagnitude, command.EngineVibFreqHz);
+            }
+            catch (SharpDX.SharpDXException ex)
+            {
+                // Handle transient device loss (e.g., USB sleep, MOZA Cockpit profile switch, or exclusive focus steal)
+                _statusText = $"FFB device lost ({ex.ResultCode.Code:X8}) — reconnecting...";
+                ReleaseDeviceLocked();
+                _lastConnectAttemptUtc = DateTime.UtcNow;
+            }
+            catch (Exception ex)
+            {
+                _statusText = $"FFB warning: {ex.Message}";
+                ReleaseDeviceLocked();
+                _lastConnectAttemptUtc = DateTime.UtcNow;
+            }
+        }
+    }
+
+    public void StopAll()
+    {
+        lock (_lock)
+        {
+            StopPlayingEffectsLocked();
+            if (_joystick != null)
+            {
+                try { _joystick.Unacquire(); } catch { }
+                ReleaseDeviceLocked();
+                _statusText = "Stopped (Safe Standby / E-Stop)";
+            }
+        }
+    }
+
+    private void EnsureDirectInputLocked()
+    {
+        _directInput ??= new DirectInput();
+    }
+
+    private List<DeviceInstance> GetCandidateFfbDevicesLocked()
+    {
+        var result = new List<DeviceInstance>();
+        if (_directInput == null)
+            return result;
+
+        // First query all devices advertising ForceFeedback capability
+        foreach (var d in _directInput.GetDevices(DeviceClass.GameControl, DeviceEnumerationFlags.AttachedOnly | DeviceEnumerationFlags.ForceFeedback))
+            result.Add(d);
+
+        // Also include any MOZA flight base even if driver delayed advertising the FFB flag in enumeration
+        foreach (var d in _directInput.GetDevices(DeviceClass.GameControl, DeviceEnumerationFlags.AttachedOnly))
+        {
+            if (IsMozaDevice(d) && !result.Any(x => x.InstanceGuid == d.InstanceGuid))
+                result.Add(d);
+        }
+
+        // Sort so MOZA AB9 / AB6 always appear first
+        result.Sort((a, b) => GetDevicePriority(b).CompareTo(GetDevicePriority(a)));
+        return result;
+    }
+
+    private bool TryConnectLocked(string preferredDeviceName)
+    {
+        try
+        {
+            EnsureDirectInputLocked();
+            if (_directInput == null)
+                return false;
+
+            var candidates = GetCandidateFfbDevicesLocked();
+            if (candidates.Count == 0)
+            {
+                _statusText = "No DirectInput FFB stick detected (plug in MOZA AB9 & ensure Game FFB enabled in MOZA Cockpit)";
+                return false;
+            }
+
+            DeviceInstance? target = null;
+            if (!string.Equals(preferredDeviceName, StickFfbSettings.AutoDetectDeviceLabel, StringComparison.OrdinalIgnoreCase))
+            {
+                target = candidates.FirstOrDefault(d =>
+                    FormatDeviceLabel(d).Equals(preferredDeviceName, StringComparison.OrdinalIgnoreCase) ||
+                    (d.InstanceName?.Contains(preferredDeviceName, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (d.ProductName?.Contains(preferredDeviceName, StringComparison.OrdinalIgnoreCase) ?? false));
+            }
+
+            target ??= candidates[0];
+
+            var stick = new Joystick(_directInput, target.InstanceGuid);
+            // Exclusive + Background is required by DirectInput8 to drive FFB while the game window has focus.
+            // Games using NonExclusive DirectInput / WinMM / RawInput continue reading stick axes normally.
+            stick.SetCooperativeLevel(_hwnd, CooperativeLevel.Exclusive | CooperativeLevel.Background);
+            stick.Acquire();
+
+            // Pre-allocate our 3 lightweight reusable effects without touching AutoCenter or base spring!
+            var cf = CreateConstantForceEffect(stick);
+            var wPeriodic = CreatePeriodicSineEffect(stick, 18f);
+            var ePeriodic = CreatePeriodicSineEffect(stick, 20f);
+
+            _joystick = stick;
+            _constantEffect = cf;
+            _weaponPeriodicEffect = wPeriodic;
+            _enginePeriodicEffect = ePeriodic;
+            _connectedDeviceName = FormatDeviceLabel(target);
+            _constantPlaying = false;
+            _weaponPlaying = false;
+            _enginePlaying = false;
+            _lastCfX = _lastCfY = _lastWMag = _lastWPeriod = _lastEMag = _lastEPeriod = 0;
+
+            _statusText = $"CONNECTED — {_connectedDeviceName}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ReleaseDeviceLocked();
+            _statusText = $"Waiting for FFB stick ({ex.Message})";
+            return false;
+        }
+    }
+
+    private static Effect CreateConstantForceEffect(Joystick stick)
+    {
+        var effParams = new EffectParameters
+        {
+            Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
+            Duration = int.MaxValue,
+            SamplePeriod = 0,
+            Gain = DiMaxForce,
+            TriggerButton = -1,
+            TriggerRepeatInterval = 0,
+            Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+            Directions = [0, DiMaxForce],
+            Parameters = new ConstantForce { Magnitude = 0 }
+        };
+        return new Effect(stick, EffectGuid.ConstantForce, effParams);
+    }
+
+    private static Effect CreatePeriodicSineEffect(Joystick stick, float initialFreqHz)
+    {
+        int periodMicros = (int)(1_000_000f / System.Math.Clamp(initialFreqHz, 8f, 60f));
+        var effParams = new EffectParameters
+        {
+            Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
+            Duration = int.MaxValue,
+            SamplePeriod = 0,
+            Gain = DiMaxForce,
+            TriggerButton = -1,
+            TriggerRepeatInterval = 0,
+            Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+            Directions = [0, DiMaxForce],
+            Parameters = new PeriodicForce
+            {
+                Magnitude = 0,
+                Offset = 0,
+                Phase = 0,
+                Period = periodMicros
+            }
+        };
+        return new Effect(stick, EffectGuid.Sine, effParams);
+    }
+
+    private void UpdateConstantForceLocked(float fx, float fy)
+    {
+        if (_constantEffect == null)
+            return;
+
+        int ix = (int)MathF.Round(System.Math.Clamp(fx, -1f, 1f) * DiMaxForce);
+        int iy = (int)MathF.Round(System.Math.Clamp(fy, -1f, 1f) * DiMaxForce);
+        int mag = (int)MathF.Round(MathF.Sqrt((float)ix * ix + (float)iy * iy));
+        mag = System.Math.Min(mag, DiMaxForce);
+
+        if (mag < ActiveThreshold)
+        {
+            if (_constantPlaying)
+            {
+                _constantEffect.Stop();
+                _constantPlaying = false;
+                _lastCfX = 0;
+                _lastCfY = 0;
+            }
+            return;
+        }
+
+        if (_constantPlaying && System.Math.Abs(ix - _lastCfX) < 120 && System.Math.Abs(iy - _lastCfY) < 120)
+            return;
+
+        _lastCfX = ix;
+        _lastCfY = iy;
+
+        var p = new EffectParameters
+        {
+            Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
+            Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+            Directions = [ix, iy],
+            Parameters = new ConstantForce { Magnitude = mag }
+        };
+
+        UpdateEffectSafe(_constantEffect, p, ref _constantPlaying);
+    }
+
+    private void UpdateWeaponPeriodicLocked(float magnitude, float freqHz, float dirX, float dirY)
+    {
+        if (_weaponPeriodicEffect == null)
+            return;
+
+        int mag = (int)MathF.Round(System.Math.Clamp(magnitude, 0f, 1f) * DiMaxForce);
+        int period = (int)MathF.Round(1_000_000f / System.Math.Clamp(freqHz, 8f, 60f));
+
+        if (mag < ActiveThreshold)
+        {
+            if (_weaponPlaying)
+            {
+                _weaponPeriodicEffect.Stop();
+                _weaponPlaying = false;
+                _lastWMag = 0;
+            }
+            return;
+        }
+
+        if (_weaponPlaying && System.Math.Abs(mag - _lastWMag) < 140 && System.Math.Abs(period - _lastWPeriod) < 1500)
+            return;
+
+        _lastWMag = mag;
+        _lastWPeriod = period;
+
+        int dx = (int)MathF.Round(dirX * DiMaxForce);
+        int dy = (int)MathF.Round(dirY * DiMaxForce);
+        if (dx == 0 && dy == 0)
+            dy = DiMaxForce;
+
+        var p = new EffectParameters
+        {
+            Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
+            Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+            Directions = [dx, dy],
+            Parameters = new PeriodicForce
+            {
+                Magnitude = mag,
+                Offset = 0,
+                Phase = 0,
+                Period = period
+            }
+        };
+
+        UpdateEffectSafe(_weaponPeriodicEffect, p, ref _weaponPlaying);
+    }
+
+    private void UpdateEnginePeriodicLocked(float magnitude, float freqHz)
+    {
+        if (_enginePeriodicEffect == null)
+            return;
+
+        int mag = (int)MathF.Round(System.Math.Clamp(magnitude, 0f, 1f) * DiMaxForce);
+        int period = (int)MathF.Round(1_000_000f / System.Math.Clamp(freqHz, 8f, 60f));
+
+        if (mag < ActiveThreshold)
+        {
+            if (_enginePlaying)
+            {
+                _enginePeriodicEffect.Stop();
+                _enginePlaying = false;
+                _lastEMag = 0;
+            }
+            return;
+        }
+
+        if (_enginePlaying && System.Math.Abs(mag - _lastEMag) < 140 && System.Math.Abs(period - _lastEPeriod) < 2000)
+            return;
+
+        _lastEMag = mag;
+        _lastEPeriod = period;
+
+        // 45-degree diagonal periodic rumble excites both X and Y servo motors smoothly for rich engine hum / buffet
+        var p = new EffectParameters
+        {
+            Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
+            Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+            Directions = [7071, 7071],
+            Parameters = new PeriodicForce
+            {
+                Magnitude = mag,
+                Offset = 0,
+                Phase = 0,
+                Period = period
+            }
+        };
+
+        UpdateEffectSafe(_enginePeriodicEffect, p, ref _enginePlaying);
+    }
+
+    private static void UpdateEffectSafe(Effect effect, EffectParameters parameters, ref bool isPlaying)
+    {
+        const EffectParameterFlags dynamicFlags =
+            EffectParameterFlags.TypeSpecificParameters |
+            EffectParameterFlags.Direction |
+            EffectParameterFlags.NoRestart;
+
+        try
+        {
+            effect.SetParameters(parameters, dynamicFlags);
+            if (!isPlaying)
+            {
+                effect.Start(1, EffectPlayFlags.None);
+                isPlaying = true;
+            }
+        }
+        catch (SharpDX.SharpDXException)
+        {
+            // Some HID PID firmware rejects NoRestart on frequency updates — cleanly restart with Start flag
+            effect.SetParameters(parameters, EffectParameterFlags.TypeSpecificParameters | EffectParameterFlags.Direction | EffectParameterFlags.Start);
+            isPlaying = true;
+        }
+    }
+
+    private void StopPlayingEffectsLocked()
+    {
+        try
+        {
+            if (_constantPlaying && _constantEffect != null) { _constantEffect.Stop(); _constantPlaying = false; }
+            if (_weaponPlaying && _weaponPeriodicEffect != null) { _weaponPeriodicEffect.Stop(); _weaponPlaying = false; }
+            if (_enginePlaying && _enginePeriodicEffect != null) { _enginePeriodicEffect.Stop(); _enginePlaying = false; }
+        }
+        catch
+        {
+            // Ignore shutdown errors
+        }
+    }
+
+    private void ReleaseDeviceLocked()
+    {
+        StopPlayingEffectsLocked();
+
+        try { _constantEffect?.Dispose(); } catch { }
+        try { _weaponPeriodicEffect?.Dispose(); } catch { }
+        try { _enginePeriodicEffect?.Dispose(); } catch { }
+        try { _joystick?.Unacquire(); } catch { }
+        try { _joystick?.Dispose(); } catch { }
+
+        _constantEffect = null;
+        _weaponPeriodicEffect = null;
+        _enginePeriodicEffect = null;
+        _joystick = null;
+        _connectedDeviceName = string.Empty;
+    }
+
+    private static bool IsMozaDevice(DeviceInstance d)
+    {
+        string name = $"{d.ProductName} {d.InstanceName}";
+        if (name.Contains("MOZA", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("AB9", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("AB6", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Standard Windows DirectInput ProductGuid embeds USB VID in low 16 bits of Data1 (MOZA = 0x346E)
+        byte[] bytes = d.ProductGuid.ToByteArray();
+        ushort vid = BitConverter.ToUInt16(bytes, 0);
+        return vid == 0x346E;
+    }
+
+    private static int GetDevicePriority(DeviceInstance d)
+    {
+        string name = $"{d.ProductName} {d.InstanceName}";
+        if (name.Contains("AB9", StringComparison.OrdinalIgnoreCase)) return 100;
+        if (name.Contains("MOZA", StringComparison.OrdinalIgnoreCase) || IsMozaDevice(d)) return 90;
+        if (d.Type == DeviceType.Flight || d.Type == DeviceType.Joystick) return 50;
+        return 20;
+    }
+
+    private static string FormatDeviceLabel(DeviceInstance d)
+    {
+        string name = !string.IsNullOrWhiteSpace(d.ProductName)
+            ? d.ProductName.Trim()
+            : (!string.IsNullOrWhiteSpace(d.InstanceName) ? d.InstanceName.Trim() : d.InstanceGuid.ToString("D"));
+        return name;
+    }
+
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            ReleaseDeviceLocked();
+            try { _directInput?.Dispose(); } catch { }
+            _directInput = null;
+        }
+    }
+}
