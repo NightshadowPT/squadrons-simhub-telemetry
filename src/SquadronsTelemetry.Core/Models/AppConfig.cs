@@ -148,18 +148,18 @@ public sealed class MotionTuningSettings
     public float WeaponShakerIntensity { get; set; } = 1.0f;
     public float MissileShakerIntensity { get; set; } = 1.0f;
     public float BoostShakerIntensity { get; set; } = 1.0f;
-    public float BoostSustainShakerIntensity { get; set; } = 0.55f;
+    public float BoostSustainShakerIntensity { get; set; } = 0.80f;
     public float DriftBuffetShakerIntensity { get; set; } = 1.0f;
     public float OffRoadAndCrashShakerIntensity { get; set; } = 1.0f;
     public float RoadRumbleStrength { get; set; } = 0.70f;
     public float SkidMotionStrength { get; set; } = 1.0f;
 
     // Motion rig per-effect strengths (0.00x = OFF on Motion Rig only)
-    public float EngineRpmMotionStrength { get; set; } = 0.25f;
+    public float EngineRpmMotionStrength { get; set; } = 0.45f;
     public float WeaponRecoilMotionStrength { get; set; } = 0.60f;
     public float MissileLaunchStrength { get; set; } = 1.0f;
     public float BoostMotionStrength { get; set; } = 0.60f;
-    public float BoostSustainMotionStrength { get; set; } = 0.35f;
+    public float BoostSustainMotionStrength { get; set; } = 0.60f;
 
     // Legacy properties retained for backward-compatible JSON deserialization
     public bool EnableFlightAmbientRumble { get; set; } = false;

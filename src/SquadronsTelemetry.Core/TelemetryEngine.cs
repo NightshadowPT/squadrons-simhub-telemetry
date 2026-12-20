@@ -470,8 +470,8 @@ public sealed class TelemetryEngine : IDisposable
         _ambientRumbleFade = System.Math.Clamp(_ambientRumbleFade, 0f, 1f);
         float rumbleSmooth = _ambientRumbleFade * _ambientRumbleFade * (3f - 2f * _ambientRumbleFade);
 
-        // Motion-rig tuned Engine RPM vibration frequency (8.5..13.5 Hz primary + 1.45x harmonic)
-        float turbineFreqHz = 8.5f + 4.8f * baseEngineLevel + System.Math.Clamp(_throttleDynamicMod * 3.0f, -1.4f, 1.8f);
+        // Motion-rig tuned Engine RPM vibration frequency (6.5..10.0 Hz physical actuator sweet spot — stays strong at 100% full throttle!)
+        float turbineFreqHz = 6.5f + 3.5f * baseEngineLevel + System.Math.Clamp(_throttleDynamicMod * 2.4f, -1.2f, 1.5f);
         const float TwoPi = MathF.PI * 2f;
         _turbinePhasePrimary = (_turbinePhasePrimary + TwoPi * turbineFreqHz * dt) % TwoPi;
         _turbinePhaseHarmonic = (_turbinePhaseHarmonic + TwoPi * (turbineFreqHz * 1.45f) * dt) % TwoPi;
@@ -519,7 +519,8 @@ public sealed class TelemetryEngine : IDisposable
             _boostSustainFade = System.Math.Max(0f, _boostSustainFade - dt / 0.14f);
         }
         float boostSustainSmooth = _boostSustainFade * _boostSustainFade * (3f - 2f * _boostSustainFade);
-        _boostVibPhase = (_boostVibPhase + TwoPi * 10.8f * dt) % TwoPi;
+        // 7.4 Hz physical actuator sweet spot (gives crisp ~1.3 mm continuous rumble instead of vanishing above 10 Hz!)
+        _boostVibPhase = (_boostVibPhase + TwoPi * 7.4f * dt) % TwoPi;
 
         // Fire 2 — Distinct Missile Launch (raw 0..1 envelope shared; Motion Rig & ButtKicker intensities 100% independent!)
         const float missileDuration = 0.42f;
@@ -594,14 +595,15 @@ public sealed class TelemetryEngine : IDisposable
         float boostSustainSwayMs2 = 0f;
         if (active && boostSustainMotionStr > 0.005f && boostSustainSmooth > 0.02f && gain > 0.01f)
         {
-            float sustainAmp = boostSustainMotionStr * boostSustainSmooth * gain;
-            boostSustainSurgeMs2 = 1.25f * boostSustainMotionStr * boostSustainSmooth;
+            float effGain = System.Math.Max(0.50f, gain);
+            float sustainAmp = boostSustainMotionStr * boostSustainSmooth * effGain;
+            boostSustainSurgeMs2 = 1.60f * boostSustainMotionStr * boostSustainSmooth;
             boostSustainHeaveMs2 = System.Math.Clamp(
-                (MathF.Sin(_boostVibPhase) * 0.72f + MathF.Sin(_boostVibPhase * 1.41f) * 0.28f) * sustainAmp * 2.0f * tuning.HeaveGain,
-                -2.4f, 2.4f);
+                (MathF.Sin(_boostVibPhase) * 0.72f + MathF.Sin(_boostVibPhase * 1.48f) * 0.28f) * sustainAmp * 3.40f * tuning.HeaveGain,
+                -4.8f, 4.8f);
             boostSustainSwayMs2 = System.Math.Clamp(
-                MathF.Cos(_boostVibPhase * 0.83f) * sustainAmp * 1.1f * tuning.SwayGain,
-                -1.3f, 1.3f);
+                MathF.Cos(_boostVibPhase * 0.83f) * sustainAmp * 1.90f * tuning.SwayGain,
+                -2.6f, 2.6f);
             if (tuning.SurgeGain > 0.01f || tuning.HeaveGain > 0.01f || tuning.SwayGain > 0.01f)
                 activeEffects |= ActiveOutputEffects.MotionBoostSustain;
         }
@@ -623,14 +625,15 @@ public sealed class TelemetryEngine : IDisposable
             }
         }
 
+        float freqComp = MathF.Pow(turbineFreqHz / 7.5f, 1.25f); // Prevents actuator displacement fade at 100% full throttle
         float rigRumbleStr = active
-            ? System.Math.Clamp(tuning.EngineRpmMotionStrength, 0f, 2.0f) * rumbleSmooth * engineRumbleScale * gain
+            ? System.Math.Clamp(tuning.EngineRpmMotionStrength, 0f, 2.0f) * rumbleSmooth * engineRumbleScale * System.Math.Max(0.55f, gain) * freqComp
             : 0f;
         float rumbleHeaveMs2 = rigRumbleStr > 0.001f
-            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.72f + MathF.Sin(_turbinePhaseHarmonic) * 0.28f) * rigRumbleStr * 2.15f * tuning.HeaveGain, -2.6f, 2.6f)
+            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.72f + MathF.Sin(_turbinePhaseHarmonic) * 0.28f) * rigRumbleStr * 2.55f * tuning.HeaveGain, -3.6f, 3.6f)
             : 0f;
         float rumbleSwayMs2 = rigRumbleStr > 0.001f
-            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 1.10f * tuning.SwayGain, -1.4f, 1.4f)
+            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 1.35f * tuning.SwayGain, -1.9f, 1.9f)
             : 0f;
         if (rigRumbleStr > 0.005f && (tuning.HeaveGain > 0.01f || tuning.SwayGain > 0.01f))
             activeEffects |= ActiveOutputEffects.MotionEngineRumble;
@@ -844,12 +847,13 @@ public sealed class TelemetryEngine : IDisposable
 
                 // Phase 1 (0.00s..0.15s): Crisp Boost / Afterburner Ignition Kick
                 float kickEnv = _boostKickTimer > 0f ? (_boostKickTimer / boostKickDuration) : 0f;
-                float kick = kickEnv * 0.95f * boostKickShakerScale;
+                float kick = kickEnv * 1.45f * boostKickShakerScale;
 
-                // Phase 2 (starts at 0.08s, full by 0.18s): Independently controlled Afterburner Sustain Vibration (0.00x = OFF!)
-                float boostSustainMod = 0.72f + 0.28f * MathF.Sin(_hapticClock * 44f);
+                // Phase 2 (starts at 0.08s, full by 0.18s): Full-swing 24 Hz pulsing wave so SimHub ShakeIt
+                // suspension/road-impact high-pass filters feel it unmistakably (0.00x = completely silent!)
+                float boostSustainMod = 0.55f + 0.45f * MathF.Sin(_hapticClock * 150f);
                 float boostSustainRumble = boostSustainSmooth > 0.02f && boostSustainShakerScale > 0.005f
-                    ? boostSustainSmooth * 0.58f * boostSustainMod * boostSustainShakerScale
+                    ? boostSustainSmooth * 2.10f * boostSustainMod * boostSustainShakerScale
                     : 0f;
 
                 float driftRumble = (raw.DriftActive ? 0.45f : 0f) * driftBuffetScale;
@@ -863,8 +867,8 @@ public sealed class TelemetryEngine : IDisposable
                     activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
 
                 float rearMag = (kick + boostSustainRumble + driftRumble + jetBuffet) * hScale;
-                suspFL += (jetBuffet * 0.5f + boostSustainRumble * 0.28f) * hScale;
-                suspFR += (jetBuffet * 0.5f + boostSustainRumble * 0.28f) * hScale;
+                suspFL += (jetBuffet * 0.5f + boostSustainRumble * 0.45f) * hScale;
+                suspFR += (jetBuffet * 0.5f + boostSustainRumble * 0.45f) * hScale;
                 suspRL += rearMag;
                 suspRR += rearMag;
             }
@@ -893,15 +897,20 @@ public sealed class TelemetryEngine : IDisposable
         }
 
         float rpmScale = System.Math.Clamp(tuning.EngineRpmIntensity, 0f, 2f);
-        float rpmOut = tuning.EnableEngineRpmVibration && rpmScale > 0.001f && hScale > 0.001f
-            ? System.Math.Clamp(raw.EngineRpm * rpmScale * smoothFade, 0f, raw.EngineMaxRpm)
+        float maxSafeRpm = (raw.EngineMaxRpm > 0f ? raw.EngineMaxRpm : 10000f) * 0.94f;
+        float rpmBaseOut = tuning.EnableEngineRpmVibration && rpmScale > 0.001f && hScale > 0.001f
+            ? System.Math.Clamp(raw.EngineRpm * rpmScale * smoothFade, 0f, maxSafeRpm)
             : 0f;
+        // Subtle +-1.2% live flutter + 94% ceiling keeps SimHub ShakeIt Engine Vibration active at 100% full throttle
+        float rpmOut = rpmBaseOut > 100f
+            ? System.Math.Clamp(rpmBaseOut * (1.0f + 0.012f * MathF.Sin(_turbinePhasePrimary)), 0f, maxSafeRpm)
+            : rpmBaseOut;
         if (active && rpmOut > 100f)
             activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
 
         string gearOut = isRacing
             ? (string.IsNullOrWhiteSpace(raw.Gear) ? "1" : raw.Gear)
-            : (tuning.EnableBoostGearKick && raw.BoostActive && active ? "2" : "1");
+            : (tuning.EnableBoostGearKick && tuning.BoostShakerIntensity > 0.01f && raw.BoostActive && active ? "2" : "1");
 
         string statusMsg = stoppingToFlat
             ? "Parking platform smoothly to flat level..."

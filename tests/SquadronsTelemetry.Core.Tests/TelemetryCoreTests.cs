@@ -1457,7 +1457,7 @@ public sealed class TelemetryCoreTests
                 prevSign = sign;
         }
         float steady50Rms = MathF.Sqrt(steady50SumSq / 100f);
-        Assert.True(zeroCrossings >= 18, $"Expected crisp engine frequency (>=9 Hz => >=18 zero crossings/sec), got {zeroCrossings}");
+        Assert.True(zeroCrossings >= 14, $"Expected crisp engine frequency (>=7 Hz => >=14 zero crossings/sec), got {zeroCrossings}");
         Assert.True(steady50Rms > 0.35f, $"Expected clear steady 50% Engine RPM RMS for physical rig actuators, got {steady50Rms:F3}");
         Assert.Equal("STECS: Axis Z", HotasBindingSettings.FormatThrottleBindingDisplay("VKBsim STECS THROTTLE MAX", 2));
 
@@ -1691,6 +1691,100 @@ public sealed class TelemetryCoreTests
         Assert.False(zeroSustainProc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionBoostSustain));
         Assert.False(zeroSustainProc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerBoostSustain));
         Assert.False(zeroSustainFfb.ActiveEffects.HasFlag(ActiveStickFfbEffects.BoostSustain));
+    }
+
+    [Fact]
+    public void AfterburnerContinuousHold_NeverRetriggersKick_NoFlightGroundSpeed_AndFullThrottleRpmNeverStops()
+    {
+        var inputProvider = new MutableInputProvider(new FlightControlInput
+        {
+            Throttle = 1.0f,
+            BoostHeld = false,
+            HasActiveDevice = true,
+            ActiveDeviceName = "VKBsim STECS + MOZA AB9"
+        });
+        var bindings = new HotasBindingSettings { ShipPresetName = "Sandhawk" };
+        var rgoProfile = GameProfileCatalog.GetById("rebel_galaxy_outlaw");
+        using var src = new FlightModelTelemetrySource(inputProvider, () => bindings, () => rgoProfile);
+        src.Start();
+
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 0.60f;
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.EngineRpmMotionStrength = 0.80f;
+        cfg.Tuning.EngineRpmIntensity = 1.50f;
+        cfg.Tuning.BoostMotionStrength = 1.0f;
+        cfg.Tuning.BoostSustainMotionStrength = 1.0f;
+        cfg.Tuning.BoostShakerIntensity = 1.0f;
+        cfg.Tuning.BoostSustainShakerIntensity = 1.0f;
+        cfg.Tuning.HapticsStrength = 1.0f;
+
+        using var engine = new TelemetryEngine(cfg, () => true);
+        engine.EngageOutput();
+        const float dt = 0.01f; // 100 Hz
+
+        // 1. Steady 100% FULL throttle (no boost): Engine RPM Vibration must stay strong and NEVER stop!
+        for (int i = 0; i < 120; i++)
+            engine.ProcessFrame(src.Sample(dt), dt);
+
+        float fullThrottleSumSq = 0f;
+        float minFullRpm = float.MaxValue;
+        float maxFullRpm = 0f;
+        for (int i = 0; i < 100; i++)
+        {
+            var raw = src.Sample(dt);
+            var proc = engine.ProcessFrame(raw, dt);
+            fullThrottleSumSq += proc.LocalHeaveMs2 * proc.LocalHeaveMs2;
+            minFullRpm = System.Math.Min(minFullRpm, proc.EngineRpm);
+            maxFullRpm = System.Math.Max(maxFullRpm, proc.EngineRpm);
+            Assert.True(proc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionEngineRumble));
+            Assert.True(proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerEngineRpm));
+        }
+        float fullThrottleRms = MathF.Sqrt(fullThrottleSumSq / 100f);
+        Assert.True(fullThrottleRms > 0.60f, $"Expected strong steady Engine RPM Motion RMS at 100% throttle, got {fullThrottleRms:F3}");
+        Assert.True(minFullRpm > 7000f, $"Expected ButtKicker EngineRpm active at 100% throttle, got min {minFullRpm:F0}");
+        Assert.True(maxFullRpm <= 10000f * 0.941f, $"Expected ButtKicker EngineRpm capped <= 94% MaxRpm to prevent SimHub redline cutout, got {maxFullRpm:F0}");
+
+        // 2. Hold Afterburner continuously for 6.0 seconds (well past _boostCharge draining to 0!):
+        //    Kick fires ONCE at start (t < 0.20s), NEVER retriggers, Sustain stays continuously active,
+        //    and GroundSpeedKmh is 0f in SimHubPacket (no hidden ground road-rumble)!
+        inputProvider.Current = inputProvider.Current with { BoostHeld = true };
+        int kickFramesAfterStart = 0;
+        int sustainFramesAfterHandoff = 0;
+        float peakSustainSusp = 0f;
+        float maxBoostSpeedKmh = 0f;
+        for (int i = 0; i < 600; i++) // 6.0 seconds
+        {
+            var raw = src.Sample(dt);
+            var proc = engine.ProcessFrame(raw, dt);
+            maxBoostSpeedKmh = System.Math.Max(maxBoostSpeedKmh, proc.SpeedKmh);
+
+            if (i >= 25) // after t = 0.25s
+            {
+                if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionBoostKick) ||
+                    proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerBoostShaker))
+                {
+                    kickFramesAfterStart++;
+                }
+                if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionBoostSustain) &&
+                    proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerBoostSustain))
+                {
+                    sustainFramesAfterHandoff++;
+                    peakSustainSusp = System.Math.Max(peakSustainSusp, proc.SuspVelRL);
+                }
+            }
+
+            if (i == 300)
+            {
+                var pkt = SimHubTelemetryPacket.FromFrame(proc, new SimHubOutputSettings(), 1, 1, 1, 3.0, 0);
+                Assert.Equal(0f, pkt.GroundSpeedKmh);
+            }
+        }
+
+        Assert.Equal(0, kickFramesAfterStart);
+        Assert.Equal(575, sustainFramesAfterHandoff);
+        Assert.True(peakSustainSusp > 1.2f, $"Expected unmistakable ButtKicker sustain vibration peak (>1.2 m/s), got {peakSustainSusp:F3}");
+        Assert.True(maxBoostSpeedKmh < 290f, $"Expected flight SpeedKmh bounded within SimHub DefaultMaxSpeed (<290 km/h), got {maxBoostSpeedKmh:F1}");
     }
 
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider

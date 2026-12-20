@@ -197,8 +197,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private static string FormatAssemblyVersion()
     {
-        var v = typeof(MainViewModel).Assembly.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.11.0";
+        var asm = typeof(MainViewModel).Assembly;
+        var infoAttr = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(asm);
+        if (!string.IsNullOrWhiteSpace(infoAttr?.InformationalVersion))
+        {
+            string raw = infoAttr.InformationalVersion.Split('+')[0].Trim();
+            return raw.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? raw : $"v{raw}";
+        }
+
+        var v = asm.GetName().Version;
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.16.0-alpha.1";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)

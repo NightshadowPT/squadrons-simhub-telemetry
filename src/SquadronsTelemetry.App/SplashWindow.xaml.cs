@@ -20,8 +20,18 @@ public partial class SplashWindow : Window
             Width = Math.Round(Height * (756.0 / 1344.0));
         }
 
-        var v = typeof(SplashWindow).Assembly.GetName().Version;
-        SplashVersionText.Text = v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.11.0";
+        var asm = typeof(SplashWindow).Assembly;
+        var infoAttr = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(asm);
+        if (!string.IsNullOrWhiteSpace(infoAttr?.InformationalVersion))
+        {
+            string raw = infoAttr.InformationalVersion.Split('+')[0].Trim();
+            SplashVersionText.Text = raw.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? raw : $"v{raw}";
+        }
+        else
+        {
+            var v = asm.GetName().Version;
+            SplashVersionText.Text = v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.16.0-alpha.1";
+        }
 
         Loaded += (_, _) => StartLoadingAnimations();
     }

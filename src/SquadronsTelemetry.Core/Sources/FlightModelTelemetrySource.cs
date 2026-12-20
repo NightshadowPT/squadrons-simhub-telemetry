@@ -123,13 +123,15 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         HotasBindingSettings bindings)
     {
         bool isJet = spec.Genre == GameGenre.CombatJet;
-        bool boostActive = input.BoostHeld && _boostCharge > 0.04f;
+        // Never drop boostActive while the pilot is physically holding afterburner — eliminates
+        // the Kick -> Sustain -> Kick stutter loop caused by _boostCharge oscillating around 0.04!
+        bool boostActive = input.BoostHeld;
         bool driftActive = !isJet && input.DriftHeld && (_directSpeedMps > 12f || input.Throttle > 0.15f);
 
         if (boostActive)
-            _boostCharge = System.Math.Max(0f, _boostCharge - dt * (isJet ? 0.15f : 0.28f));
+            _boostCharge = System.Math.Max(0f, _boostCharge - dt * (isJet ? 0.15f : 0.22f));
         else
-            _boostCharge = System.Math.Min(1f, _boostCharge + dt * 0.18f);
+            _boostCharge = System.Math.Min(1f, _boostCharge + dt * 0.22f);
 
         float resp = System.Math.Clamp(bindings.StickResponsiveness, 0.2f, 1.0f);
         float inertia = System.Math.Clamp(bindings.ShipInertia, 0.0f, 1.0f);
@@ -194,10 +196,12 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         _directHeadingDeg = AngleMath.Wrap360(_directHeadingDeg + (_yawRateDeg + _directRollDeg * 0.55f) * dt);
 
         // Speed & crisp throttle push/pull Surge acceleration cues!
+        // Keep speed ramp smooth and realistic without rocketing past SimHub's DefaultMaxSpeed (300 km/h) during boost.
         float effThrottle = System.Math.Clamp(input.Throttle - input.Brake * 0.65f, 0f, 1f);
+        float normalSpeedMps = effThrottle * System.Math.Min(spec.MaxNormalSpeedMps, 65f);
         float targetSpeedMps = boostActive
-            ? spec.MaxBoostSpeedMps
-            : effThrottle * spec.MaxNormalSpeedMps;
+            ? System.Math.Max(normalSpeedMps, System.Math.Min(spec.MaxBoostSpeedMps, 76f))
+            : normalSpeedMps;
 
         float speedBlend = 1f - MathF.Exp(-(boostActive ? 4.5f : 2.8f) * dt);
         float prevSpeed = _directSpeedMps;
@@ -284,13 +288,13 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
     {
         bool isJet = spec.Genre == GameGenre.CombatJet;
 
-        bool boostActive = input.BoostHeld && _boostCharge > 0.04f;
+        bool boostActive = input.BoostHeld;
         bool driftActive = !isJet && input.DriftHeld && _worldVelocity.Length() > 15f;
 
         if (boostActive)
-            _boostCharge = System.Math.Max(0f, _boostCharge - dt * (isJet ? 0.15f : 0.28f));
+            _boostCharge = System.Math.Max(0f, _boostCharge - dt * (isJet ? 0.15f : 0.22f));
         else
-            _boostCharge = System.Math.Min(1f, _boostCharge + dt * 0.18f);
+            _boostCharge = System.Math.Min(1f, _boostCharge + dt * 0.22f);
 
         float turnMult = driftActive ? 1.45f : (isJet && input.Brake > 0.3f ? 1.25f : 1.0f);
 
