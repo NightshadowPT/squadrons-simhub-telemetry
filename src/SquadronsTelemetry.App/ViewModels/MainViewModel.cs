@@ -691,6 +691,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool IsMotionGunLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionGunRecoil) != 0;
     public bool IsMotionMissileLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionMissileKick) != 0;
     public bool IsMotionBoostLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionBoostKick) != 0;
+    public bool IsMotionBoostSustainLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionBoostSustain) != 0;
     public bool IsMotionDriftSkidLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionDriftSkidBuffet) != 0;
     public bool IsMotionHitLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionHitImpact) != 0;
 
@@ -699,6 +700,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool IsStickGunLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.GunRecoil) != 0;
     public bool IsStickMissileLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.MissileKick) != 0;
     public bool IsStickBoostLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.BoostRoar) != 0;
+    public bool IsStickBoostSustainLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.BoostSustain) != 0;
     public bool IsStickDriftSkidLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.DriftSkidBuffet) != 0;
     public bool IsStickHitLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.HitImpact) != 0;
     public bool IsStickGLoadLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.DynamicGLoad) != 0;
@@ -708,6 +710,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool IsBkGunLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerGunShaker) != 0;
     public bool IsBkMissileLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerMissileShaker) != 0;
     public bool IsBkBoostLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerBoostShaker) != 0;
+    public bool IsBkBoostSustainLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerBoostSustain) != 0;
     public bool IsBkDriftSkidLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerDriftSkid) != 0;
     public bool IsBkHitLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerHitImpact) != 0;
     public bool IsBkEngineRpmLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerEngineRpm) != 0;
@@ -1000,6 +1003,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if ((outDiff & ActiveOutputEffects.MotionGunRecoil) != 0) OnPropertyChanged(nameof(IsMotionGunLive));
             if ((outDiff & ActiveOutputEffects.MotionMissileKick) != 0) OnPropertyChanged(nameof(IsMotionMissileLive));
             if ((outDiff & ActiveOutputEffects.MotionBoostKick) != 0) OnPropertyChanged(nameof(IsMotionBoostLive));
+            if ((outDiff & ActiveOutputEffects.MotionBoostSustain) != 0) OnPropertyChanged(nameof(IsMotionBoostSustainLive));
             if ((outDiff & ActiveOutputEffects.MotionDriftSkidBuffet) != 0) OnPropertyChanged(nameof(IsMotionDriftSkidLive));
             if ((outDiff & ActiveOutputEffects.MotionHitImpact) != 0) OnPropertyChanged(nameof(IsMotionHitLive));
 
@@ -1007,6 +1011,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if ((outDiff & ActiveOutputEffects.ButtKickerGunShaker) != 0) OnPropertyChanged(nameof(IsBkGunLive));
             if ((outDiff & ActiveOutputEffects.ButtKickerMissileShaker) != 0) OnPropertyChanged(nameof(IsBkMissileLive));
             if ((outDiff & ActiveOutputEffects.ButtKickerBoostShaker) != 0) OnPropertyChanged(nameof(IsBkBoostLive));
+            if ((outDiff & ActiveOutputEffects.ButtKickerBoostSustain) != 0) OnPropertyChanged(nameof(IsBkBoostSustainLive));
             if ((outDiff & ActiveOutputEffects.ButtKickerDriftSkid) != 0) OnPropertyChanged(nameof(IsBkDriftSkidLive));
             if ((outDiff & ActiveOutputEffects.ButtKickerHitImpact) != 0) OnPropertyChanged(nameof(IsBkHitLive));
             if ((outDiff & ActiveOutputEffects.ButtKickerEngineRpm) != 0) OnPropertyChanged(nameof(IsBkEngineRpmLive));
@@ -1023,6 +1028,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if ((stickDiff & ActiveStickFfbEffects.GunRecoil) != 0) OnPropertyChanged(nameof(IsStickGunLive));
             if ((stickDiff & ActiveStickFfbEffects.MissileKick) != 0) OnPropertyChanged(nameof(IsStickMissileLive));
             if ((stickDiff & ActiveStickFfbEffects.BoostRoar) != 0) OnPropertyChanged(nameof(IsStickBoostLive));
+            if ((stickDiff & ActiveStickFfbEffects.BoostSustain) != 0) OnPropertyChanged(nameof(IsStickBoostSustainLive));
             if ((stickDiff & ActiveStickFfbEffects.DriftSkidBuffet) != 0) OnPropertyChanged(nameof(IsStickDriftSkidLive));
             if ((stickDiff & ActiveStickFfbEffects.HitImpact) != 0) OnPropertyChanged(nameof(IsStickHitLive));
             if ((stickDiff & ActiveStickFfbEffects.DynamicGLoad) != 0) OnPropertyChanged(nameof(IsStickGLoadLive));
@@ -1218,6 +1224,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.Tuning.WeaponShakerIntensity = safe.WeaponShakerIntensity;
         Config.Tuning.MissileShakerIntensity = safe.MissileShakerIntensity;
         Config.Tuning.BoostShakerIntensity = safe.BoostShakerIntensity;
+        Config.Tuning.BoostSustainShakerIntensity = safe.BoostSustainShakerIntensity;
         Config.Tuning.DriftBuffetShakerIntensity = safe.DriftBuffetShakerIntensity;
         Config.Tuning.OffRoadAndCrashShakerIntensity = safe.OffRoadAndCrashShakerIntensity;
         Config.Tuning.EnableSpeedRoadRumble = safe.EnableSpeedRoadRumble;
@@ -1231,12 +1238,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.Tuning.WeaponRecoilMotionStrength = safe.WeaponRecoilMotionStrength;
         Config.Tuning.MissileLaunchStrength = safe.MissileLaunchStrength;
         Config.Tuning.BoostMotionStrength = safe.BoostMotionStrength;
+        Config.Tuning.BoostSustainMotionStrength = safe.BoostSustainMotionStrength;
         Config.Hotas.ShipInertia = new HotasBindingSettings().ShipInertia;
         var safeFfb = new StickFfbSettings();
         Config.StickFfb.MasterGain = safeFfb.MasterGain;
         Config.StickFfb.GunRecoilGain = safeFfb.GunRecoilGain;
         Config.StickFfb.MissileKickGain = safeFfb.MissileKickGain;
         Config.StickFfb.BoostRumbleGain = safeFfb.BoostRumbleGain;
+        Config.StickFfb.BoostSustainGain = safeFfb.BoostSustainGain;
         Config.StickFfb.EngineAndBuffetGain = safeFfb.EngineAndBuffetGain;
         Config.StickFfb.BuffetGain = safeFfb.BuffetGain;
         Config.StickFfb.DynamicGLoadGain = safeFfb.DynamicGLoadGain;

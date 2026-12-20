@@ -208,9 +208,7 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         float throttleDelta = effThrottle - _smoothedThrottle;
         _smoothedThrottle += throttleDelta * throtChase;
 
-        float surgeMs2 = (throttleDelta * spec.ForwardAccelMs2 * 1.35f) + (speedAccelMs2 * 0.35f);
-        if (boostActive)
-            surgeMs2 += spec.BoostAccelMs2 * 0.42f;
+        float surgeMs2 = (throttleDelta * spec.ForwardAccelMs2 * 1.35f) + (speedAccelMs2 * 0.25f);
         if (input.Brake > 0.05f)
             surgeMs2 -= input.Brake * spec.ForwardAccelMs2 * 0.65f;
 
@@ -233,9 +231,11 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         _worldPosition.X += MathF.Sin(yawRad) * _directSpeedMps * dt;
 
         float speedKmh = _directSpeedMps * 3.6f;
-        float rpm = (effThrottle <= 0.02f && !boostActive && !driftActive)
+        // Keep EngineRpm cleanly throttle-proportional (no hidden +2200 RPM redline spike during boost —
+        // Afterburner Sustain Vibration sliders now own all afterburner rumble cleanly!)
+        float rpm = (effThrottle <= 0.02f && !driftActive)
             ? 0f
-            : System.Math.Clamp(1200f + effThrottle * (spec.MaxRpm - 3400f) + (boostActive ? 2200f : 0f) + (driftActive ? 700f : 0f), 0f, spec.MaxRpm);
+            : System.Math.Clamp(1200f + effThrottle * (spec.MaxRpm - 3000f) + (driftActive ? 500f : 0f), 0f, spec.MaxRpm);
 
         return new TelemetryFrame
         {
@@ -340,9 +340,6 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         localAccel.Y += -pitchRadSec * fwdSpeed * gScale;
         localAccel.X += -yawRadSec * fwdSpeed * (gScale * 0.85f);
 
-        if (boostActive)
-            localAccel.Z += spec.BoostAccelMs2 * 0.35f;
-
         float buffet = isJet && MathF.Abs(_pitchRateDeg) > spec.MaxPitchRateDegSec * 0.65f
             ? System.Math.Clamp((MathF.Abs(_pitchRateDeg) / spec.MaxPitchRateDegSec - 0.65f) * 2.5f, 0f, 1f)
             : 0f;
@@ -350,9 +347,9 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         var (pitchDeg, yawDeg, rollDeg) = AngleMath.ExtractSimHubEulerDegrees(_orientation);
         float speedKmh = _worldVelocity.Length() * 3.6f;
 
-        float rpm = (effThrottle <= 0.02f && !boostActive && !driftActive)
+        float rpm = (effThrottle <= 0.02f && !driftActive)
             ? 0f
-            : System.Math.Clamp(1200f + effThrottle * (spec.MaxRpm - 3400f) + (boostActive ? 2200f : 0f) + (driftActive ? 700f : 0f), 0f, spec.MaxRpm);
+            : System.Math.Clamp(1200f + effThrottle * (spec.MaxRpm - 3000f) + (driftActive ? 500f : 0f), 0f, spec.MaxRpm);
 
         return new TelemetryFrame
         {

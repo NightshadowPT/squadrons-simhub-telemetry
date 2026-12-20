@@ -126,8 +126,8 @@ public sealed class HybridImpactDetector
                     _selfFireSuppressTimer = System.Math.Max(_selfFireSuppressTimer, 0.26f);
                 if (raw.MissileFired)
                     _selfFireSuppressTimer = System.Math.Max(_selfFireSuppressTimer, 0.48f);
-                if (boostRising)
-                    _selfFireSuppressTimer = System.Math.Max(_selfFireSuppressTimer, 0.30f);
+                if (raw.BoostActive || boostRising)
+                    _selfFireSuppressTimer = System.Math.Max(_selfFireSuppressTimer, 0.28f);
             }
 
             bool suppressed = settings.SuppressDuringSelfFire && _selfFireSuppressTimer > 0.001f;

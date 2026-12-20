@@ -23,6 +23,8 @@ public sealed class StickFfbSynthesizer
     private int _missileWingSide = 1;
     private bool _prevBoost;
     private float _boostKickTimer;
+    private float _boostElapsedSec;
+    private float _boostSustainFade;
     private float _smoothLoadX;
     private float _smoothLoadY;
 
@@ -41,6 +43,8 @@ public sealed class StickFfbSynthesizer
         _missileCooldown = 0f;
         _prevBoost = false;
         _boostKickTimer = 0f;
+        _boostElapsedSec = 0f;
+        _boostSustainFade = 0f;
         _smoothLoadX = 0f;
         _smoothLoadY = 0f;
         _testGunRemaining = 0f;
@@ -63,6 +67,9 @@ public sealed class StickFfbSynthesizer
         {
             _softEnableFade = 0f;
             _missileTimer = 0f;
+            _boostKickTimer = 0f;
+            _boostElapsedSec = 0f;
+            _boostSustainFade = 0f;
             _testGunRemaining = 0f;
             _testMissileRequested = false;
             return StickFfbCommand.Zero;
@@ -88,6 +95,8 @@ public sealed class StickFfbSynthesizer
             _gunPulseTimer = 0.105f;
             _prevBoost = false;
             _boostKickTimer = 0f;
+            _boostElapsedSec = 0f;
+            _boostSustainFade = 0f;
             _smoothLoadX = 0f;
             _smoothLoadY = 0f;
             return StickFfbCommand.Zero;
@@ -113,7 +122,7 @@ public sealed class StickFfbSynthesizer
         float eVibMag = 0f;
         float eVibFreq = 18f;
 
-        var cues = new List<string>(5);
+        var cues = new List<string>(6);
         var activeEffects = ActiveStickFfbEffects.None;
 
         // 1) Primary Guns (Fire 1 — Machine Gun / Autocannon / Laser Recoil)
@@ -220,22 +229,62 @@ public sealed class StickFfbSynthesizer
             activeEffects |= ActiveStickFfbEffects.HitImpact;
         }
 
-        // 3) Afterburner / Boost Roar
+        // 3) 2-Phase Deterministic Afterburner:
+        //    Phase 1 (0.00s..0.15s): Crisp Ignition Kick (BoostRumbleGain)
+        //    Phase 2 (0.08s..0.18s handoff -> steady while held): Afterburner Sustain Vibration (BoostSustainGain)
+        const float boostKickDuration = 0.15f;
         if (boostActive && !_prevBoost)
-            _boostKickTimer = 0.32f;
+        {
+            _boostKickTimer = boostKickDuration;
+            _boostElapsedSec = 0f;
+        }
         _prevBoost = boostActive;
+
         if (_boostKickTimer > 0f)
             _boostKickTimer = System.Math.Max(0f, _boostKickTimer - dt);
 
-        float boostGain = System.Math.Clamp(settings.BoostRumbleGain, 0f, 2f);
-        if (boostActive && boostGain > 0.01f)
+        if (boostActive)
         {
-            float kickExtra = _boostKickTimer > 0f ? (_boostKickTimer / 0.32f) * 0.22f : 0f;
-            cfY += -(0.12f + kickExtra) * boostGain * pitchSign;
-            eVibMag = System.Math.Max(eVibMag, (0.44f + kickExtra * 0.6f) * boostGain);
-            eVibFreq = 25f;
-            cues.Add("BOOST");
+            _boostElapsedSec += dt;
+            float targetSustain = System.Math.Clamp((_boostElapsedSec - 0.08f) / 0.10f, 0f, 1f);
+            _boostSustainFade += System.Math.Clamp(targetSustain - _boostSustainFade, -dt / 0.06f, dt / 0.06f);
+        }
+        else
+        {
+            _boostElapsedSec = 0f;
+            _boostSustainFade = System.Math.Max(0f, _boostSustainFade - dt / 0.14f);
+        }
+        float boostSustainSmooth = _boostSustainFade * _boostSustainFade * (3f - 2f * _boostSustainFade);
+
+        // Phase 1: Initial Boost / Afterburner Ignition Kick
+        float boostKickGain = System.Math.Clamp(settings.BoostRumbleGain, 0f, 2f);
+        if (_boostKickTimer > 0.001f && boostKickGain > 0.01f)
+        {
+            float kickEnv = _boostKickTimer / boostKickDuration;
+            cfY += -(0.34f * kickEnv) * boostKickGain * pitchSign;
+            float kickVib = 0.48f * kickEnv * boostKickGain;
+            if (kickVib > eVibMag)
+            {
+                eVibMag = kickVib;
+                eVibFreq = 22f;
+            }
+            cues.Add("BOOST KICK");
             activeEffects |= ActiveStickFfbEffects.BoostRoar;
+        }
+
+        // Phase 2: Sustained Afterburner Vibration (independent slider; 0.00x = OFF!)
+        float boostSustainGain = System.Math.Clamp(settings.BoostSustainGain, 0f, 2f);
+        if (boostSustainSmooth > 0.02f && boostSustainGain > 0.01f)
+        {
+            cfY += -(0.10f * boostSustainSmooth) * boostSustainGain * pitchSign;
+            float sustainVib = 0.42f * boostSustainSmooth * boostSustainGain;
+            if (sustainVib > eVibMag)
+            {
+                eVibMag = sustainVib;
+                eVibFreq = 26f;
+            }
+            cues.Add("AB SUSTAIN");
+            activeEffects |= ActiveStickFfbEffects.BoostSustain;
         }
 
         // 4a) Engine RPM Vibration (works in both Flight & Racing; driven directly by raw.EngineRpm; 0.00x = OFF)

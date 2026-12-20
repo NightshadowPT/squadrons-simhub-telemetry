@@ -1027,6 +1027,7 @@ public sealed class TelemetryCoreTests
         cfgScaled.Tuning.EnableFlightAmbientRumble = false;
         cfgScaled.Tuning.EngineRpmIntensity = 0.5f;
         cfgScaled.Tuning.BoostShakerIntensity = 1.8f;
+        cfgScaled.Tuning.BoostSustainShakerIntensity = 1.8f;
         cfgScaled.Tuning.WeaponShakerIntensity = 0.0f;
         using var engineScaled = new TelemetryEngine(cfgScaled);
         engineScaled.EngageOutput();
@@ -1053,9 +1054,8 @@ public sealed class TelemetryCoreTests
 
         Assert.Equal(fBase.EngineRpm * 0.5f, fScaled.EngineRpm, 1);
         Assert.True(fScaled.SuspVelRL > fBase.SuspVelRL * 1.5f,
-            $"Expected BoostShakerIntensity=1.8x to increase rear boost shaker ({fBase.SuspVelRL:F3} -> {fScaled.SuspVelRL:F3})");
-        Assert.Equal(0f, fScaled.SuspVelFL, 3);
-        Assert.Equal(0f, fScaled.SuspVelFR, 3);
+            $"Expected BoostSustainShakerIntensity=1.8x to increase rear boost shaker ({fBase.SuspVelRL:F3} -> {fScaled.SuspVelRL:F3})");
+        Assert.True(fScaled.SuspVelFL > fBase.SuspVelFL * 1.5f);
     }
 
     [Fact]
@@ -1589,6 +1589,108 @@ public sealed class TelemetryCoreTests
         Assert.Contains("BUFFET", driftFfb.ActiveCueSummary);
         Assert.True(driftFfb.ActiveEffects.HasFlag(ActiveStickFfbEffects.DriftSkidBuffet));
         Assert.False(driftFfb.ActiveEffects.HasFlag(ActiveStickFfbEffects.EngineHum));
+    }
+
+    [Fact]
+    public void AfterburnerTwoPhase_TightDeterministicHandoff_AndIndependentKickVsSustainSliders()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.02f;
+        cfg.Tuning.EngineRpmMotionStrength = 0.0f;
+        cfg.Tuning.BoostMotionStrength = 1.0f;
+        cfg.Tuning.BoostSustainMotionStrength = 1.0f;
+        cfg.Tuning.BoostShakerIntensity = 1.0f;
+        cfg.Tuning.BoostSustainShakerIntensity = 1.0f;
+        cfg.Tuning.HapticsStrength = 1.0f;
+
+        cfg.StickFfb.Enabled = true;
+        cfg.StickFfb.MasterGain = 0.60f;
+        cfg.StickFfb.EngineAndBuffetGain = 0.0f;
+        cfg.StickFfb.BoostRumbleGain = 1.0f;
+        cfg.StickFfb.BoostSustainGain = 1.0f;
+
+        using var engine = new TelemetryEngine(cfg, () => true);
+        var synth = new StickFfbSynthesizer();
+        engine.EngageOutput();
+
+        const float dt = 0.01f; // 100 Hz
+        var baseFrame = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            Throttle = 0.5f,
+            EngineRpm = 0f,
+            EngineMaxRpm = 10000f,
+            BoostActive = false
+        };
+
+        // Warm up soft-start
+        for (int i = 0; i < 10; i++)
+        {
+            var p = engine.ProcessFrame(baseFrame, dt);
+            synth.Synthesize(baseFrame, p, cfg.StickFfb, false, dt, motionEnabled: true);
+        }
+
+        // 1. t = 0.02s into afterburner -> Phase 1 Kick active across all 3 devices, Sustain not yet active
+        var boostFrame = baseFrame with { BoostActive = true };
+        TelemetryFrame kickProc = baseFrame;
+        StickFfbCommand kickFfb = StickFfbCommand.Zero;
+        for (int i = 0; i < 2; i++)
+        {
+            kickProc = engine.ProcessFrame(boostFrame, dt);
+            kickFfb = synth.Synthesize(boostFrame, kickProc, cfg.StickFfb, false, dt, motionEnabled: true);
+        }
+
+        Assert.True(kickProc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionBoostKick));
+        Assert.True(kickProc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerBoostShaker));
+        Assert.True(kickFfb.ActiveEffects.HasFlag(ActiveStickFfbEffects.BoostRoar));
+        Assert.False(kickProc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionBoostSustain));
+        Assert.False(kickProc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerBoostSustain));
+
+        // 2. t = 0.22s into afterburner (tight deterministic handoff finished!) -> Phase 1 Kick done, Phase 2 Sustain active on all 3!
+        TelemetryFrame sustainProc = kickProc;
+        StickFfbCommand sustainFfb = kickFfb;
+        float maxSustainHeave = 0f;
+        for (int i = 0; i < 20; i++)
+        {
+            sustainProc = engine.ProcessFrame(boostFrame, dt);
+            sustainFfb = synth.Synthesize(boostFrame, sustainProc, cfg.StickFfb, false, dt, motionEnabled: true);
+            if (i >= 15)
+                maxSustainHeave = System.Math.Max(maxSustainHeave, MathF.Abs(sustainProc.LocalHeaveMs2));
+        }
+
+        Assert.False(sustainProc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionBoostKick));
+        Assert.True(sustainProc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionBoostSustain));
+        Assert.True(sustainProc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerBoostSustain));
+        Assert.True(sustainFfb.ActiveEffects.HasFlag(ActiveStickFfbEffects.BoostSustain));
+        Assert.True(maxSustainHeave > 0.20f, $"Expected Motion Rig afterburner sustain vibration, got {maxSustainHeave:F3}");
+        Assert.True(sustainProc.SuspVelRL > 0.25f, $"Expected ButtKicker afterburner sustain shaker, got {sustainProc.SuspVelRL:F3}");
+        Assert.True(sustainFfb.EngineVibMagnitude > 0.05f, $"Expected Stick FFB afterburner sustain vibration, got {sustainFfb.EngineVibMagnitude:F3}");
+
+        // 3. Dial Afterburner Sustain Vibration to 0.00x on all 3 devices -> EXACT ZERO sustain vibration while still holding afterburner!
+        cfg.Tuning.BoostSustainMotionStrength = 0.0f;
+        cfg.Tuning.BoostSustainShakerIntensity = 0.0f;
+        cfg.StickFfb.BoostSustainGain = 0.0f;
+
+        TelemetryFrame zeroSustainProc = sustainProc;
+        StickFfbCommand zeroSustainFfb = sustainFfb;
+        for (int i = 0; i < 30; i++)
+        {
+            zeroSustainProc = engine.ProcessFrame(boostFrame, dt);
+            zeroSustainFfb = synth.Synthesize(boostFrame, zeroSustainProc, cfg.StickFfb, false, dt, motionEnabled: true);
+        }
+
+        Assert.Equal(0f, zeroSustainProc.LocalHeaveMs2, 3);
+        Assert.Equal(0f, zeroSustainProc.LocalSwayMs2, 3);
+        Assert.Equal(0f, zeroSustainProc.SuspVelRL, 3);
+        Assert.Equal(0f, zeroSustainFfb.EngineVibMagnitude, 3);
+        Assert.False(zeroSustainProc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionBoostSustain));
+        Assert.False(zeroSustainProc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerBoostSustain));
+        Assert.False(zeroSustainFfb.ActiveEffects.HasFlag(ActiveStickFfbEffects.BoostSustain));
     }
 
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider

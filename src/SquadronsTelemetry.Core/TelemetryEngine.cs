@@ -71,6 +71,9 @@ public sealed class TelemetryEngine : IDisposable
     private bool _weaponSideToggle;
     private bool _prevBoostActive;
     private float _boostKickTimer;
+    private float _boostElapsedSec;
+    private float _boostSustainFade;
+    private float _boostVibPhase;
     private float _activeFade;
     private float _flatSettleTimer;
     private float _ambientRumbleFade;
@@ -491,12 +494,32 @@ public sealed class TelemetryEngine : IDisposable
             _weaponPulseTimer = 0.11f;
         }
 
-        // Track boost ignition rising edge once per frame (used independently by Motion Rig & ButtKicker)
+        // 2-Phase Deterministic Afterburner Timing (shared cleanly across Motion Rig & ButtKicker):
+        // - Phase 1 (0.00s..0.15s): Crisp Ignition Kick
+        // - Phase 2 (starts at 0.08s, full sustain by 0.18s — tight, fixed, short handoff!): Afterburner Sustain Vibration
+        const float boostKickDuration = 0.15f;
         if (raw.BoostActive && !_prevBoostActive && active)
-            _boostKickTimer = 0.25f;
+        {
+            _boostKickTimer = boostKickDuration;
+            _boostElapsedSec = 0f;
+        }
         _prevBoostActive = raw.BoostActive && active;
         if (_boostKickTimer > 0f)
             _boostKickTimer = System.Math.Max(0f, _boostKickTimer - dt);
+
+        if (raw.BoostActive && active)
+        {
+            _boostElapsedSec += dt;
+            float targetSustain = System.Math.Clamp((_boostElapsedSec - 0.08f) / 0.10f, 0f, 1f);
+            _boostSustainFade += System.Math.Clamp(targetSustain - _boostSustainFade, -dt / 0.06f, dt / 0.06f);
+        }
+        else
+        {
+            _boostElapsedSec = 0f;
+            _boostSustainFade = System.Math.Max(0f, _boostSustainFade - dt / 0.14f);
+        }
+        float boostSustainSmooth = _boostSustainFade * _boostSustainFade * (3f - 2f * _boostSustainFade);
+        _boostVibPhase = (_boostVibPhase + TwoPi * 10.8f * dt) % TwoPi;
 
         // Fire 2 — Distinct Missile Launch (raw 0..1 envelope shared; Motion Rig & ButtKicker intensities 100% independent!)
         const float missileDuration = 0.42f;
@@ -544,7 +567,7 @@ public sealed class TelemetryEngine : IDisposable
 
         var activeEffects = ActiveOutputEffects.None;
 
-        // Motion Rig: Engine RPM Vibration, Primary Gun Recoil, Missile Kick, Boost Kick, Drift/Skid Buffet
+        // Motion Rig: Engine RPM Vibration, Primary Gun Recoil, Missile Kick, Boost Kick, Afterburner Sustain, Drift/Skid Buffet
         float gunRecoilSurgeMs2 = weaponFirePulse && tuning.WeaponRecoilMotionStrength > 0.01f
             ? -3.8f * System.Math.Clamp(tuning.WeaponRecoilMotionStrength, 0f, 2f)
             : 0f;
@@ -553,15 +576,34 @@ public sealed class TelemetryEngine : IDisposable
         if (!isRacing && _missileLaunchTimer > 0.001f && active && missileStr > 0.01f && gain > 0.01f)
             activeEffects |= ActiveOutputEffects.MotionMissileKick;
 
+        // Phase 1: Motion Rig Boost / Afterburner Ignition Kick (0.00s..0.15s)
         float boostMotionStr = System.Math.Clamp(tuning.BoostMotionStrength, 0f, 2f);
-        float boostMotionSurgeMs2 = 0f;
-        if (active && boostMotionStr > 0.01f && (raw.BoostActive || _boostKickTimer > 0.001f))
+        float boostKickSurgeMs2 = 0f;
+        if (active && boostMotionStr > 0.01f && _boostKickTimer > 0.001f)
         {
-            float kickEnv = _boostKickTimer > 0f ? (_boostKickTimer / 0.25f) : 0f;
-            float sustain = raw.BoostActive ? 0.85f : 0f;
-            boostMotionSurgeMs2 = (sustain + 3.2f * kickEnv) * boostMotionStr;
-            if (MathF.Abs(boostMotionSurgeMs2) > 0.01f && tuning.SurgeGain > 0.01f && gain > 0.01f)
+            float kickEnv = _boostKickTimer / boostKickDuration;
+            boostKickSurgeMs2 = 5.2f * kickEnv * boostMotionStr;
+            if (MathF.Abs(boostKickSurgeMs2) > 0.01f && tuning.SurgeGain > 0.01f && gain > 0.01f)
                 activeEffects |= ActiveOutputEffects.MotionBoostKick;
+        }
+
+        // Phase 2: Motion Rig Afterburner Sustain Vibration (starts smoothly at 0.08s; 0.00x = ZERO vibration!)
+        float boostSustainMotionStr = System.Math.Clamp(tuning.BoostSustainMotionStrength, 0f, 2f);
+        float boostSustainSurgeMs2 = 0f;
+        float boostSustainHeaveMs2 = 0f;
+        float boostSustainSwayMs2 = 0f;
+        if (active && boostSustainMotionStr > 0.005f && boostSustainSmooth > 0.02f && gain > 0.01f)
+        {
+            float sustainAmp = boostSustainMotionStr * boostSustainSmooth * gain;
+            boostSustainSurgeMs2 = 1.25f * boostSustainMotionStr * boostSustainSmooth;
+            boostSustainHeaveMs2 = System.Math.Clamp(
+                (MathF.Sin(_boostVibPhase) * 0.72f + MathF.Sin(_boostVibPhase * 1.41f) * 0.28f) * sustainAmp * 2.0f * tuning.HeaveGain,
+                -2.4f, 2.4f);
+            boostSustainSwayMs2 = System.Math.Clamp(
+                MathF.Cos(_boostVibPhase * 0.83f) * sustainAmp * 1.1f * tuning.SwayGain,
+                -1.3f, 1.3f);
+            if (tuning.SurgeGain > 0.01f || tuning.HeaveGain > 0.01f || tuning.SwayGain > 0.01f)
+                activeEffects |= ActiveOutputEffects.MotionBoostSustain;
         }
 
         float skidMotionStr = System.Math.Clamp(tuning.SkidMotionStrength, 0f, 2f);
@@ -625,7 +667,7 @@ public sealed class TelemetryEngine : IDisposable
 
         float maxAccelMs2 = System.Math.Clamp(tuning.MaxGForceClamp, 0.3f, 6.0f) * GravityMs2;
         float surgeTarget = SlewRateLimiter.SoftClamp(
-            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2 + missileSurgeMs2 + boostMotionSurgeMs2 + hitSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
+            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2 + missileSurgeMs2 + boostKickSurgeMs2 + boostSustainSurgeMs2 + hitSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
         float swayTarget = SlewRateLimiter.SoftClamp(
             (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + buffetSwayMs2 + hitSwayMs2) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
         float heaveTarget = SlewRateLimiter.SoftClamp(
@@ -649,12 +691,14 @@ public sealed class TelemetryEngine : IDisposable
         float swayOut = _swaySlew.Update(swayTarget, dt, maxAccelSlewMs3);
         float heaveOut = _heaveSlew.Update(heaveTarget, dt, maxAccelSlewMs3);
 
-        // Layer crisp, safety-capped Engine RPM micro-vibration post-slew so 8.5..13.5 Hz engine texture
-        // stays sharp on the actuators without tripping the low-frequency slew limiter (always 0 on Standby/Stop/E-Stop/0% idle).
-        if (rumbleHeaveMs2 != 0f || rumbleSwayMs2 != 0f)
+        // Layer crisp, safety-capped Engine RPM + Afterburner Sustain micro-vibration post-slew so actuator texture
+        // stays sharp without tripping the low-frequency slew limiter (always 0 on Standby/Stop/E-Stop/0.00x).
+        float postHeaveVib = rumbleHeaveMs2 + boostSustainHeaveMs2;
+        float postSwayVib = rumbleSwayMs2 + boostSustainSwayMs2;
+        if (postHeaveVib != 0f || postSwayVib != 0f)
         {
-            heaveOut = System.Math.Clamp(heaveOut + rumbleHeaveMs2, -maxAccelMs2, maxAccelMs2);
-            swayOut = System.Math.Clamp(swayOut + rumbleSwayMs2, -maxAccelMs2, maxAccelMs2);
+            heaveOut = System.Math.Clamp(heaveOut + postHeaveVib, -maxAccelMs2, maxAccelMs2);
+            swayOut = System.Math.Clamp(swayOut + postSwayVib, -maxAccelMs2, maxAccelMs2);
         }
 
         bool slewEngaged =
@@ -794,22 +838,33 @@ public sealed class TelemetryEngine : IDisposable
 
             if (tuning.EnableSuspensionHaptics && active && hScale > 0.001f)
             {
-                float boostShakerScale = System.Math.Clamp(tuning.BoostShakerIntensity, 0f, 2f);
+                float boostKickShakerScale = System.Math.Clamp(tuning.BoostShakerIntensity, 0f, 2f);
+                float boostSustainShakerScale = System.Math.Clamp(tuning.BoostSustainShakerIntensity, 0f, 2f);
                 float driftBuffetScale = System.Math.Clamp(tuning.DriftBuffetShakerIntensity, 0f, 2f);
 
-                float boostRumble = (raw.BoostActive ? 0.65f : 0f) * boostShakerScale;
-                float kick = (_boostKickTimer > 0f ? 0.9f : 0f) * boostShakerScale;
+                // Phase 1 (0.00s..0.15s): Crisp Boost / Afterburner Ignition Kick
+                float kickEnv = _boostKickTimer > 0f ? (_boostKickTimer / boostKickDuration) : 0f;
+                float kick = kickEnv * 0.95f * boostKickShakerScale;
+
+                // Phase 2 (starts at 0.08s, full by 0.18s): Independently controlled Afterburner Sustain Vibration (0.00x = OFF!)
+                float boostSustainMod = 0.72f + 0.28f * MathF.Sin(_hapticClock * 44f);
+                float boostSustainRumble = boostSustainSmooth > 0.02f && boostSustainShakerScale > 0.005f
+                    ? boostSustainSmooth * 0.58f * boostSustainMod * boostSustainShakerScale
+                    : 0f;
+
                 float driftRumble = (raw.DriftActive ? 0.45f : 0f) * driftBuffetScale;
                 float jetBuffet = raw.OffRoadIntensity * 0.6f * driftBuffetScale;
 
-                if (boostRumble + kick > 0.01f)
+                if (kick > 0.01f)
                     activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
+                if (boostSustainRumble > 0.01f)
+                    activeEffects |= ActiveOutputEffects.ButtKickerBoostSustain;
                 if (driftRumble + jetBuffet > 0.01f)
                     activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
 
-                float rearMag = (boostRumble + kick + driftRumble + jetBuffet) * hScale;
-                suspFL += jetBuffet * 0.5f * hScale;
-                suspFR += jetBuffet * 0.5f * hScale;
+                float rearMag = (kick + boostSustainRumble + driftRumble + jetBuffet) * hScale;
+                suspFL += (jetBuffet * 0.5f + boostSustainRumble * 0.28f) * hScale;
+                suspFR += (jetBuffet * 0.5f + boostSustainRumble * 0.28f) * hScale;
                 suspRL += rearMag;
                 suspRR += rearMag;
             }
@@ -982,6 +1037,8 @@ public sealed class TelemetryEngine : IDisposable
         _heaveSlew.Reset(0f);
         _prevBoostActive = false;
         _boostKickTimer = 0f;
+        _boostElapsedSec = 0f;
+        _boostSustainFade = 0f;
         _missileLaunchTimer = 0f;
         _missileCooldownTimer = 0f;
         _activeFade = 0f;
@@ -997,6 +1054,8 @@ public sealed class TelemetryEngine : IDisposable
         _rollWashout.Reset();
         _prevBoostActive = false;
         _boostKickTimer = 0f;
+        _boostElapsedSec = 0f;
+        _boostSustainFade = 0f;
         _missileLaunchTimer = 0f;
     }
 

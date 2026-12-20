@@ -63,5 +63,6 @@ public enum ActiveStickFfbEffects : uint
     BoostRoar      = 1u << 3,
     DriftSkidBuffet = 1u << 4,
     HitImpact      = 1u << 5,
-    DynamicGLoad   = 1u << 6
+    DynamicGLoad   = 1u << 6,
+    BoostSustain   = 1u << 7
 }

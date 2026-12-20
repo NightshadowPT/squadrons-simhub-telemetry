@@ -148,6 +148,7 @@ public sealed class MotionTuningSettings
     public float WeaponShakerIntensity { get; set; } = 1.0f;
     public float MissileShakerIntensity { get; set; } = 1.0f;
     public float BoostShakerIntensity { get; set; } = 1.0f;
+    public float BoostSustainShakerIntensity { get; set; } = 0.55f;
     public float DriftBuffetShakerIntensity { get; set; } = 1.0f;
     public float OffRoadAndCrashShakerIntensity { get; set; } = 1.0f;
     public float RoadRumbleStrength { get; set; } = 0.70f;
@@ -158,6 +159,7 @@ public sealed class MotionTuningSettings
     public float WeaponRecoilMotionStrength { get; set; } = 0.60f;
     public float MissileLaunchStrength { get; set; } = 1.0f;
     public float BoostMotionStrength { get; set; } = 0.60f;
+    public float BoostSustainMotionStrength { get; set; } = 0.35f;
 
     // Legacy properties retained for backward-compatible JSON deserialization
     public bool EnableFlightAmbientRumble { get; set; } = false;
@@ -582,6 +584,7 @@ public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChan
     private float _gunRecoilGain = 1.00f;
     private float _missileKickGain = 1.00f;
     private float _boostRumbleGain = 0.80f;
+    private float _boostSustainGain = 0.55f;
     private float _engineAndBuffetGain = 0.50f;
     private float _buffetGain = 0.50f;
     private float _dynamicGLoadGain = 0.25f;
@@ -597,6 +600,10 @@ public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChan
     public float GunRecoilGain { get => _gunRecoilGain; set => SetField(ref _gunRecoilGain, value); }
     public float MissileKickGain { get => _missileKickGain; set => SetField(ref _missileKickGain, value); }
     public float BoostRumbleGain { get => _boostRumbleGain; set => SetField(ref _boostRumbleGain, value); }
+    /// <summary>
+    /// Independent sustained afterburner vibration strength on the stick after the initial kick (0 = OFF).
+    /// </summary>
+    public float BoostSustainGain { get => _boostSustainGain; set => SetField(ref _boostSustainGain, value); }
     /// <summary>
     /// Engine / jet-turbine hum strength on the flight stick (kept as EngineAndBuffetGain for backward-compatible config loading).
     /// </summary>

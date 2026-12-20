@@ -1417,8 +1417,11 @@
                                         <TextBlock Text="{Binding Config.Tuning.MissileLaunchStrength, StringFormat='Missile Launch (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionMissileLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.MissileLaunchStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.BoostMotionStrength, StringFormat='Boost / Afterburner: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionBoostLive, Mode=OneWay}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.BoostMotionStrength, StringFormat='Boost / Afterburner Kick: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionBoostLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.BoostMotionStrength}" Margin="0,2,0,7"/>
+
+                                        <TextBlock Text="{Binding Config.Tuning.BoostSustainMotionStrength, StringFormat='Afterburner Sustain Vibration: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionBoostSustainLive, Mode=OneWay}"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.BoostSustainMotionStrength}" Margin="0,2,0,7"/>
 
                                         <TextBlock Text="{Binding Config.Tuning.SkidMotionStrength, StringFormat='Drift / High-G / Skid Buffet: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionDriftSkidLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.SkidMotionStrength}" Margin="0,2,0,7"/>
@@ -1528,8 +1531,11 @@
                                         <TextBlock Text="{Binding Config.StickFfb.MissileKickGain, StringFormat='Missile Launch (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickMissileLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.MissileKickGain}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.StickFfb.BoostRumbleGain, StringFormat='Boost / Afterburner: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickBoostLive, Mode=OneWay}"/>
+                                        <TextBlock Text="{Binding Config.StickFfb.BoostRumbleGain, StringFormat='Boost / Afterburner Kick: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickBoostLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.BoostRumbleGain}" Margin="0,2,0,7"/>
+
+                                        <TextBlock Text="{Binding Config.StickFfb.BoostSustainGain, StringFormat='Afterburner Sustain Vibration: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickBoostSustainLive, Mode=OneWay}"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.BoostSustainGain}" Margin="0,2,0,7"/>
 
                                         <TextBlock Text="{Binding Config.StickFfb.BuffetGain, StringFormat='Drift / High-G / Skid Buffet: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickDriftSkidLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.BuffetGain}" Margin="0,2,0,7"/>
@@ -1585,8 +1591,11 @@
                                         <TextBlock Text="{Binding Config.Tuning.MissileShakerIntensity, StringFormat='Missile Launch (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkMissileLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.MissileShakerIntensity}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.BoostShakerIntensity, StringFormat='Boost / Afterburner: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkBoostLive, Mode=OneWay}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.BoostShakerIntensity, StringFormat='Boost / Afterburner Kick: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkBoostLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.BoostShakerIntensity}" Margin="0,2,0,7"/>
+
+                                        <TextBlock Text="{Binding Config.Tuning.BoostSustainShakerIntensity, StringFormat='Afterburner Sustain Vibration: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkBoostSustainLive, Mode=OneWay}"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.BoostSustainShakerIntensity}" Margin="0,2,0,7"/>
 
                                         <TextBlock Text="{Binding Config.Tuning.DriftBuffetShakerIntensity, StringFormat='Drift / High-G / Skid Buffet: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkDriftSkidLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.DriftBuffetShakerIntensity}" Margin="0,2,0,7"/>
