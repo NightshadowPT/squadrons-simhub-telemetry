@@ -681,6 +681,38 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string RawPressedButtonsText => _liveInput.PressedButtonsText;
 
     public bool IsFlightRumbleActive => _liveFrame.IsFlightRumbleActive;
+
+    // ── Live Per-Output Active Effect Flags (drives flashing green labels in Tab 3) ──
+    private ActiveOutputEffects _prevOutputEffects;
+    private ActiveStickFfbEffects _prevStickEffects;
+
+    // Section 1: Motion Rig
+    public bool IsMotionEngineLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionEngineRumble) != 0;
+    public bool IsMotionGunLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionGunRecoil) != 0;
+    public bool IsMotionMissileLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionMissileKick) != 0;
+    public bool IsMotionBoostLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionBoostKick) != 0;
+    public bool IsMotionDriftSkidLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionDriftSkidBuffet) != 0;
+    public bool IsMotionHitLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionHitImpact) != 0;
+
+    // Section 2: Stick Force Feedback (MOZA AB9 / DirectInput FFB)
+    public bool IsStickEngineLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.EngineHum) != 0;
+    public bool IsStickGunLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.GunRecoil) != 0;
+    public bool IsStickMissileLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.MissileKick) != 0;
+    public bool IsStickBoostLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.BoostRoar) != 0;
+    public bool IsStickDriftSkidLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.DriftSkidBuffet) != 0;
+    public bool IsStickHitLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.HitImpact) != 0;
+    public bool IsStickGLoadLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.DynamicGLoad) != 0;
+
+    // Section 3: ButtKicker / ShakeIt Haptics
+    public bool IsBkEngineHumLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerEngineHum) != 0;
+    public bool IsBkGunLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerGunShaker) != 0;
+    public bool IsBkMissileLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerMissileShaker) != 0;
+    public bool IsBkBoostLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerBoostShaker) != 0;
+    public bool IsBkDriftSkidLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerDriftSkid) != 0;
+    public bool IsBkHitLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerHitImpact) != 0;
+    public bool IsBkEngineRpmLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerEngineRpm) != 0;
+    public bool IsBkRoadRumbleLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerRoadRumble) != 0;
+    public bool IsBkOffRoadCrashLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerOffRoadCrash) != 0;
     public string FlightRumbleStatusText
     {
         get
@@ -958,6 +990,43 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(IsOutputTransmitting));
         OnPropertyChanged(nameof(IsOutputStopping));
         OnPropertyChanged(nameof(OutputButtonText));
+
+        var outEffects = _liveFrame.ActiveEffects;
+        var outDiff = outEffects ^ _prevOutputEffects;
+        if (outDiff != ActiveOutputEffects.None)
+        {
+            _prevOutputEffects = outEffects;
+            if ((outDiff & ActiveOutputEffects.MotionEngineRumble) != 0) OnPropertyChanged(nameof(IsMotionEngineLive));
+            if ((outDiff & ActiveOutputEffects.MotionGunRecoil) != 0) OnPropertyChanged(nameof(IsMotionGunLive));
+            if ((outDiff & ActiveOutputEffects.MotionMissileKick) != 0) OnPropertyChanged(nameof(IsMotionMissileLive));
+            if ((outDiff & ActiveOutputEffects.MotionBoostKick) != 0) OnPropertyChanged(nameof(IsMotionBoostLive));
+            if ((outDiff & ActiveOutputEffects.MotionDriftSkidBuffet) != 0) OnPropertyChanged(nameof(IsMotionDriftSkidLive));
+            if ((outDiff & ActiveOutputEffects.MotionHitImpact) != 0) OnPropertyChanged(nameof(IsMotionHitLive));
+
+            if ((outDiff & ActiveOutputEffects.ButtKickerEngineHum) != 0) OnPropertyChanged(nameof(IsBkEngineHumLive));
+            if ((outDiff & ActiveOutputEffects.ButtKickerGunShaker) != 0) OnPropertyChanged(nameof(IsBkGunLive));
+            if ((outDiff & ActiveOutputEffects.ButtKickerMissileShaker) != 0) OnPropertyChanged(nameof(IsBkMissileLive));
+            if ((outDiff & ActiveOutputEffects.ButtKickerBoostShaker) != 0) OnPropertyChanged(nameof(IsBkBoostLive));
+            if ((outDiff & ActiveOutputEffects.ButtKickerDriftSkid) != 0) OnPropertyChanged(nameof(IsBkDriftSkidLive));
+            if ((outDiff & ActiveOutputEffects.ButtKickerHitImpact) != 0) OnPropertyChanged(nameof(IsBkHitLive));
+            if ((outDiff & ActiveOutputEffects.ButtKickerEngineRpm) != 0) OnPropertyChanged(nameof(IsBkEngineRpmLive));
+            if ((outDiff & ActiveOutputEffects.ButtKickerRoadRumble) != 0) OnPropertyChanged(nameof(IsBkRoadRumbleLive));
+            if ((outDiff & ActiveOutputEffects.ButtKickerOffRoadCrash) != 0) OnPropertyChanged(nameof(IsBkOffRoadCrashLive));
+        }
+
+        var stickEffects = _liveFfbCommand.ActiveEffects;
+        var stickDiff = stickEffects ^ _prevStickEffects;
+        if (stickDiff != ActiveStickFfbEffects.None)
+        {
+            _prevStickEffects = stickEffects;
+            if ((stickDiff & ActiveStickFfbEffects.EngineHum) != 0) OnPropertyChanged(nameof(IsStickEngineLive));
+            if ((stickDiff & ActiveStickFfbEffects.GunRecoil) != 0) OnPropertyChanged(nameof(IsStickGunLive));
+            if ((stickDiff & ActiveStickFfbEffects.MissileKick) != 0) OnPropertyChanged(nameof(IsStickMissileLive));
+            if ((stickDiff & ActiveStickFfbEffects.BoostRoar) != 0) OnPropertyChanged(nameof(IsStickBoostLive));
+            if ((stickDiff & ActiveStickFfbEffects.DriftSkidBuffet) != 0) OnPropertyChanged(nameof(IsStickDriftSkidLive));
+            if ((stickDiff & ActiveStickFfbEffects.HitImpact) != 0) OnPropertyChanged(nameof(IsStickHitLive));
+            if ((stickDiff & ActiveStickFfbEffects.DynamicGLoad) != 0) OnPropertyChanged(nameof(IsStickGLoadLive));
+        }
 
         return _engine.GetHistorySnapshot();
     }

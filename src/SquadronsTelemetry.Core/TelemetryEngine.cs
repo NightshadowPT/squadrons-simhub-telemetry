@@ -548,10 +548,16 @@ public sealed class TelemetryEngine : IDisposable
             }
         }
 
+        var activeEffects = ActiveOutputEffects.None;
+
         // Motion Rig: Primary Gun Recoil (Fire 1 Surge), Boost Kick, Drift/Skid Buffet, & Jet-Turbine Micro-Vibration
         float gunRecoilSurgeMs2 = weaponFirePulse && tuning.WeaponRecoilMotionStrength > 0.01f
             ? -3.8f * System.Math.Clamp(tuning.WeaponRecoilMotionStrength, 0f, 2f)
             : 0f;
+        if (!isRacing && raw.WeaponsFiring && active && tuning.WeaponRecoilMotionStrength > 0.01f && tuning.SurgeGain > 0.01f && gain > 0.01f)
+            activeEffects |= ActiveOutputEffects.MotionGunRecoil;
+        if (!isRacing && _missileLaunchTimer > 0.001f && active && missileStr > 0.01f && gain > 0.01f)
+            activeEffects |= ActiveOutputEffects.MotionMissileKick;
 
         float boostMotionStr = System.Math.Clamp(tuning.BoostMotionStrength, 0f, 2f);
         float boostMotionSurgeMs2 = 0f;
@@ -560,6 +566,8 @@ public sealed class TelemetryEngine : IDisposable
             float kickEnv = _boostKickTimer > 0f ? (_boostKickTimer / 0.25f) : 0f;
             float sustain = raw.BoostActive ? 0.85f : 0f;
             boostMotionSurgeMs2 = (sustain + 3.2f * kickEnv) * boostMotionStr;
+            if (MathF.Abs(boostMotionSurgeMs2) > 0.01f && tuning.SurgeGain > 0.01f && gain > 0.01f)
+                activeEffects |= ActiveOutputEffects.MotionBoostKick;
         }
 
         float skidMotionStr = System.Math.Clamp(tuning.SkidMotionStrength, 0f, 2f);
@@ -574,6 +582,8 @@ public sealed class TelemetryEngine : IDisposable
             {
                 buffetSwayMs2 = MathF.Sin(_hapticClock * 38f) * motionBuffetLvl * 1.35f * skidMotionStr;
                 buffetHeaveMs2 = MathF.Cos(_hapticClock * 29f) * motionBuffetLvl * 0.85f * skidMotionStr;
+                if (gain > 0.01f && (tuning.SwayGain > 0.01f || tuning.HeaveGain > 0.01f))
+                    activeEffects |= ActiveOutputEffects.MotionDriftSkidBuffet;
             }
         }
 
@@ -586,6 +596,8 @@ public sealed class TelemetryEngine : IDisposable
         float rumbleSwayMs2 = rigRumbleStr > 0.001f
             ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 1.10f * tuning.SwayGain, -1.4f, 1.4f)
             : 0f;
+        if (rigRumbleStr > 0.005f && (tuning.HeaveGain > 0.01f || tuning.SwayGain > 0.01f))
+            activeEffects |= ActiveOutputEffects.MotionEngineRumble;
 
         // Hybrid Incoming Hit Impact (directional safety-bounded jolt on Surge, Sway, Heave)
         float hitEnv = active ? impactState.HitEnvelope01 : 0f;
@@ -599,6 +611,8 @@ public sealed class TelemetryEngine : IDisposable
             hitSurgeMs2 = -6.5f * hitEnv * hitMotionStr * hullRing;
             hitSwayMs2 = impactState.HitDirectionX * 5.8f * hitEnv * hitMotionStr;
             hitHeaveMs2 = (-3.0f + impactState.HitDirectionY * 2.2f) * hitEnv * hitMotionStr;
+            if (gain > 0.01f)
+                activeEffects |= ActiveOutputEffects.MotionHitImpact;
         }
 
         // Layer 4: Asymptotic soft-knee tanh clamps (angles, angular rates, linear G-forces)
@@ -701,11 +715,12 @@ public sealed class TelemetryEngine : IDisposable
                 suspFR += roadBase;
                 suspRL += roadBase * 1.15f;
                 suspRR += roadBase * 1.15f;
+                activeEffects |= ActiveOutputEffects.ButtKickerRoadRumble;
             }
 
             // 2. Car Skidding / Tire Slip reaction (ABS pulses + lateral tire chatter on ButtKicker — independent of Motion Rig!)
             float skidShakerScale = System.Math.Clamp(tuning.DriftBuffetShakerIntensity, 0f, 2f);
-            if (raw.SkidIntensity > 0.12f && skidShakerScale > 0.001f)
+            if (raw.SkidIntensity > 0.12f && skidShakerScale > 0.001f && hScale > 0.001f)
             {
                 float skidMag = raw.SkidIntensity * skidShakerScale;
                 _weaponPulseTimer += dt;
@@ -726,11 +741,13 @@ public sealed class TelemetryEngine : IDisposable
                     suspFL += chatter * 0.6f;
                     suspFR += chatter * 0.6f;
                 }
+                if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
+                    activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
             }
 
             // 3. Off-road gravel / curbs / crash impact thumps
             float offRoadScale = System.Math.Clamp(tuning.OffRoadAndCrashShakerIntensity, 0f, 2f);
-            if (tuning.EnableSuspensionHaptics && offRoadScale > 0.001f && (raw.OffRoadIntensity > 0.05f || raw.CrashImpact > 0.05f))
+            if (tuning.EnableSuspensionHaptics && offRoadScale > 0.001f && hScale > 0.001f && (raw.OffRoadIntensity > 0.05f || raw.CrashImpact > 0.05f))
             {
                 float offL = raw.OffRoadIntensity * (0.5f + 0.5f * MathF.Abs(MathF.Sin(_hapticClock * 37f))) * 0.9f * offRoadScale * hScale;
                 float offR = raw.OffRoadIntensity * (0.5f + 0.5f * MathF.Abs(MathF.Cos(_hapticClock * 31f))) * 0.9f * offRoadScale * hScale;
@@ -739,12 +756,18 @@ public sealed class TelemetryEngine : IDisposable
                 suspFR += offR + crash;
                 suspRL += offL + crash;
                 suspRR += offR + crash;
+                activeEffects |= ActiveOutputEffects.ButtKickerOffRoadCrash;
             }
         }
         else
         {
             // Flight / Space / Combat Jet haptics
             float weaponShakerScale = System.Math.Clamp(tuning.WeaponShakerIntensity, 0f, 2f);
+            if (raw.WeaponsFiring && active && weaponShakerScale > 0.01f && hScale > 0.001f &&
+                (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics))
+            {
+                activeEffects |= ActiveOutputEffects.ButtKickerGunShaker;
+            }
             if (weaponFirePulse)
             {
                 absPulse = tuning.EnableWeaponAbsHaptics && weaponShakerScale > 0.01f && hScale > 0.001f;
@@ -771,9 +794,11 @@ public sealed class TelemetryEngine : IDisposable
                     suspRL += mRear;
                     suspRR += mRear;
                 }
+                if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
+                    activeEffects |= ActiveOutputEffects.ButtKickerMissileShaker;
             }
 
-            if (tuning.EnableSuspensionHaptics && active)
+            if (tuning.EnableSuspensionHaptics && active && hScale > 0.001f)
             {
                 float boostShakerScale = System.Math.Clamp(tuning.BoostShakerIntensity, 0f, 2f);
                 float driftBuffetScale = System.Math.Clamp(tuning.DriftBuffetShakerIntensity, 0f, 2f);
@@ -783,11 +808,18 @@ public sealed class TelemetryEngine : IDisposable
                 float driftRumble = (raw.DriftActive ? 0.45f : 0f) * driftBuffetScale;
                 float jetBuffet = raw.OffRoadIntensity * 0.6f * driftBuffetScale;
 
+                if (boostRumble + kick > 0.01f)
+                    activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
+                if (driftRumble + jetBuffet > 0.01f)
+                    activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
+
                 // Jet-turbine ambient hum while actively flying (0 at 0% throttle, swells on accel, dips on decel; scaled by ButtKicker Master)
                 float bkRumbleStr = System.Math.Clamp(tuning.FlightRumbleButtKickerStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale;
                 float ambientHum = bkRumbleStr > 0.001f
                     ? bkRumbleStr * 0.58f * hScale * (0.76f + 0.24f * MathF.Sin(_turbinePhasePrimary))
                     : 0f;
+                if (ambientHum > 0.005f)
+                    activeEffects |= ActiveOutputEffects.ButtKickerEngineHum;
 
                 float rearMag = (boostRumble + kick + driftRumble + jetBuffet) * hScale + ambientHum;
                 suspFL += (jetBuffet * 0.5f * hScale) + (ambientHum * 0.45f);
@@ -799,7 +831,7 @@ public sealed class TelemetryEngine : IDisposable
 
         // Hybrid Incoming Hit Impact on ButtKicker / ShakeIt (directional 4-corner thump + ABS pulse)
         float hitBkStr = System.Math.Clamp(Config.Impact.ButtKickerHitStrength, 0f, 2f);
-        if (hitEnv > 0.02f && hitBkStr > 0.01f)
+        if (hitEnv > 0.02f && hitBkStr > 0.01f && hScale > 0.001f)
         {
             if (hitEnv > 0.45f && tuning.EnableWeaponAbsHaptics)
                 absPulse = true;
@@ -815,12 +847,16 @@ public sealed class TelemetryEngine : IDisposable
                 suspFR += hitShakerBase * rightBias;
                 suspRR += hitShakerBase * rightBias;
             }
+            if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
+                activeEffects |= ActiveOutputEffects.ButtKickerHitImpact;
         }
 
         float rpmScale = System.Math.Clamp(tuning.EngineRpmIntensity, 0f, 2f);
         float rpmOut = tuning.EnableEngineRpmVibration && rpmScale > 0.001f
             ? System.Math.Clamp(raw.EngineRpm * rpmScale * smoothFade, 0f, raw.EngineMaxRpm)
             : 0f;
+        if (active && rpmOut > 100f)
+            activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
 
         string gearOut = isRacing
             ? (string.IsNullOrWhiteSpace(raw.Gear) ? "1" : raw.Gear)
@@ -855,6 +891,7 @@ public sealed class TelemetryEngine : IDisposable
             HitDirectionX = impactState.HitDirectionX,
             IsMissileLaunching = _missileLaunchTimer > 0.01f,
             IsFlightRumbleActive = rumbleSmooth > 0.05f && throttleRumbleScale > 0.01f,
+            ActiveEffects = activeEffects,
             SafetyLimiterEngaged = safetyEngaged,
             IsEmergencyParked = _emergencyParked
         };

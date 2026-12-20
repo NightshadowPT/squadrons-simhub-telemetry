@@ -47,5 +47,21 @@ public readonly record struct StickFfbCommand
     /// <summary>Human-readable summary of active FFB cues (e.g. "GUNS", "MISSILE LAUNCH", "BOOST + ENGINE").</summary>
     public string ActiveCueSummary { get; init; }
 
-    public static StickFfbCommand Zero => new() { ActiveCueSummary = "IDLE" };
+    /// <summary>Bitmask of individual Stick FFB effects actively firing in this command.</summary>
+    public ActiveStickFfbEffects ActiveEffects { get; init; }
+
+    public static StickFfbCommand Zero => new() { ActiveCueSummary = "IDLE", ActiveEffects = ActiveStickFfbEffects.None };
+}
+
+[Flags]
+public enum ActiveStickFfbEffects : uint
+{
+    None           = 0,
+    EngineHum      = 1u << 0,
+    GunRecoil      = 1u << 1,
+    MissileKick    = 1u << 2,
+    BoostRoar      = 1u << 3,
+    DriftSkidBuffet = 1u << 4,
+    HitImpact      = 1u << 5,
+    DynamicGLoad   = 1u << 6
 }

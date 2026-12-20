@@ -99,12 +99,41 @@ public sealed record TelemetryFrame
     // Diagnostics & Safety
     public bool DirectStickAngles { get; init; }
     public bool IsFlightRumbleActive { get; init; }
+    public ActiveOutputEffects ActiveEffects { get; init; }
     public bool DiscontinuityTriggered { get; init; }
     public bool SafetyLimiterEngaged { get; init; }
     public bool IsEmergencyParked { get; init; }
     public float SurgeG => LocalSurgeMs2 / 9.80665f;
     public float SwayG => LocalSwayMs2 / 9.80665f;
     public float HeaveG => LocalHeaveMs2 / 9.80665f;
+}
+
+/// <summary>
+/// Per-device bitmask indicating which Motion Rig and ButtKicker / ShakeIt effects are actively firing right now.
+/// </summary>
+[Flags]
+public enum ActiveOutputEffects : uint
+{
+    None = 0,
+
+    // Section 1: Motion Rig
+    MotionEngineRumble     = 1u << 0,
+    MotionGunRecoil        = 1u << 1,
+    MotionMissileKick      = 1u << 2,
+    MotionBoostKick        = 1u << 3,
+    MotionDriftSkidBuffet  = 1u << 4,
+    MotionHitImpact        = 1u << 5,
+
+    // Section 3: ButtKicker / ShakeIt Haptics
+    ButtKickerEngineHum      = 1u << 10,
+    ButtKickerGunShaker      = 1u << 11,
+    ButtKickerMissileShaker  = 1u << 12,
+    ButtKickerBoostShaker    = 1u << 13,
+    ButtKickerDriftSkid      = 1u << 14,
+    ButtKickerHitImpact      = 1u << 15,
+    ButtKickerEngineRpm      = 1u << 16,
+    ButtKickerRoadRumble     = 1u << 17,
+    ButtKickerOffRoadCrash   = 1u << 18
 }
 
 /// <summary>

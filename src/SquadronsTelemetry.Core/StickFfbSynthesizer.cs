@@ -114,6 +114,7 @@ public sealed class StickFfbSynthesizer
         float eVibFreq = 18f;
 
         var cues = new List<string>(5);
+        var activeEffects = ActiveStickFfbEffects.None;
 
         // 1) Primary Guns (Fire 1 — Machine Gun / Autocannon / Laser Recoil)
         float gunGain = System.Math.Clamp(settings.GunRecoilGain, 0f, 2f);
@@ -145,6 +146,7 @@ public sealed class StickFfbSynthesizer
             }
 
             cues.Add(testGuns ? "TEST GUNS" : "GUNS");
+            activeEffects |= ActiveStickFfbEffects.GunRecoil;
         }
         else
         {
@@ -195,6 +197,7 @@ public sealed class StickFfbSynthesizer
                 }
             }
             cues.Add("MISSILE");
+            activeEffects |= ActiveStickFfbEffects.MissileKick;
         }
 
         // 2b) Incoming Hit Impact (Hybrid Audio + Screen Shield/Flash Detector)
@@ -214,6 +217,7 @@ public sealed class StickFfbSynthesizer
                 wDirY = -0.85f * pitchSign;
             }
             cues.Add("HIT IMPACT!");
+            activeEffects |= ActiveStickFfbEffects.HitImpact;
         }
 
         // 3) Afterburner / Boost Roar
@@ -231,6 +235,7 @@ public sealed class StickFfbSynthesizer
             eVibMag = System.Math.Max(eVibMag, (0.44f + kickExtra * 0.6f) * boostGain);
             eVibFreq = 25f;
             cues.Add("BOOST");
+            activeEffects |= ActiveStickFfbEffects.BoostRoar;
         }
 
         // 4a) Ambient In-Flight Jet-Turbine Hum (independently tunable via EngineAndBuffetGain; 0 = OFF)
@@ -248,6 +253,7 @@ public sealed class StickFfbSynthesizer
                     eVibFreq = 22f + 12f * throttle; // Quicker 22..34 Hz jet-turbine buzz
                 }
                 cues.Add("TURBINE");
+                activeEffects |= ActiveStickFfbEffects.EngineHum;
             }
         }
 
@@ -272,6 +278,7 @@ public sealed class StickFfbSynthesizer
                     eVibFreq = isRacing ? 18f + buffetLevel * 12f : 14f + buffetLevel * 10f;
                 }
                 cues.Add(isRacing ? "SKID" : "BUFFET");
+                activeEffects |= ActiveStickFfbEffects.DriftSkidBuffet;
             }
         }
 
@@ -286,6 +293,8 @@ public sealed class StickFfbSynthesizer
             _smoothLoadY += (targetLoadY - _smoothLoadY) * alpha;
             cfX += _smoothLoadX;
             cfY += _smoothLoadY;
+            if (MathF.Abs(_smoothLoadX) + MathF.Abs(_smoothLoadY) > 0.015f)
+                activeEffects |= ActiveStickFfbEffects.DynamicGLoad;
         }
         else
         {
@@ -310,7 +319,8 @@ public sealed class StickFfbSynthesizer
             WeaponVibDirY = MathF.Abs(wDirX) + MathF.Abs(wDirY) < 0.01f ? -1f : wDirY,
             EngineVibMagnitude = finalEVib,
             EngineVibFreqHz = System.Math.Clamp(eVibFreq, 8f, 60f),
-            ActiveCueSummary = cues.Count > 0 ? string.Join(" + ", cues) : "IDLE"
+            ActiveCueSummary = cues.Count > 0 ? string.Join(" + ", cues) : "IDLE",
+            ActiveEffects = activeEffects
         };
     }
 }

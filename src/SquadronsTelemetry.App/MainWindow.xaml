@@ -12,6 +12,26 @@
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <!-- Flashes bright emerald green while an output effect is actively firing on its device -->
+        <Style x:Key="ActiveEffectLabel" TargetType="TextBlock" BasedOn="{StaticResource MutedLabel}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}" Value="True">
+                    <Setter Property="Foreground" Value="#4ADE80"/>
+                    <Setter Property="FontWeight" Value="Bold"/>
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard x:Name="EffectFlashStoryboard">
+                            <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                 From="1.0" To="0.36" Duration="0:0:0.26"/>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <RemoveStoryboard BeginStoryboardName="EffectFlashStoryboard"/>
+                    </DataTrigger.ExitActions>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </Window.Resources>
 
     <Window.InputBindings>
@@ -1385,25 +1405,25 @@
                                             </StackPanel>
                                         </Border>
 
-                                        <!-- Independent Motion Rig Effects (0.00x = OFF on Motion Rig Only) -->
+                                        <!-- Independent Motion Rig Effects (0.00x = OFF on Motion Rig Only; flashes green while active) -->
                                         <TextBlock Text="MOTION RIG EFFECTS (0.00x = OFF ON RIG)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,6"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.FlightRumbleMotionStrength, StringFormat='Engine / Jet-Turbine Rumble: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.FlightRumbleMotionStrength, StringFormat='Engine / Jet-Turbine Rumble: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionEngineLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="1.5" Value="{Binding Config.Tuning.FlightRumbleMotionStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.WeaponRecoilMotionStrength, StringFormat='Primary Gun Recoil (Fire 1): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.WeaponRecoilMotionStrength, StringFormat='Primary Gun Recoil (Fire 1): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionGunLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.WeaponRecoilMotionStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.MissileLaunchStrength, StringFormat='Missile Launch Kick (Fire 2): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.MissileLaunchStrength, StringFormat='Missile Launch Kick (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionMissileLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.MissileLaunchStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.BoostMotionStrength, StringFormat='Boost / Afterburner Kick: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.BoostMotionStrength, StringFormat='Boost / Afterburner Kick: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionBoostLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.BoostMotionStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.SkidMotionStrength, StringFormat='Drift / High-G / Skid Buffet: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.SkidMotionStrength, StringFormat='Drift / High-G / Skid Buffet: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionDriftSkidLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.SkidMotionStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Impact.MotionHitStrength, StringFormat='Incoming Hit Jolt: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Impact.MotionHitStrength, StringFormat='Incoming Hit Jolt: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionHitLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.MotionHitStrength}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </Border>
@@ -1496,28 +1516,28 @@
                                         <TextBlock Text="{Binding Config.StickFfb.MasterGain, StringFormat='Master Stick FFB Strength: {0:P0} (Safe 12 Nm Cap)'}" Style="{StaticResource MutedLabel}" FontWeight="SemiBold"/>
                                         <Slider Minimum="0.0" Maximum="1.0" Value="{Binding Config.StickFfb.MasterGain}" Margin="0,2,0,10"/>
 
-                                        <!-- Independent Stick FFB Effects (0.00x = OFF on Stick Only) -->
+                                        <!-- Independent Stick FFB Effects (0.00x = OFF on Stick Only; flashes green while active) -->
                                         <TextBlock Text="STICK FFB EFFECTS (0.00x = OFF ON STICK)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,6"/>
 
-                                        <TextBlock Text="{Binding Config.StickFfb.EngineAndBuffetGain, StringFormat='Engine / Jet-Turbine Hum: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.StickFfb.EngineAndBuffetGain, StringFormat='Engine / Jet-Turbine Hum: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickEngineLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.EngineAndBuffetGain}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.StickFfb.GunRecoilGain, StringFormat='Primary Gun Recoil (Fire 1): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.StickFfb.GunRecoilGain, StringFormat='Primary Gun Recoil (Fire 1): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickGunLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.GunRecoilGain}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.StickFfb.MissileKickGain, StringFormat='Missile Kick &amp; Whoosh (Fire 2): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.StickFfb.MissileKickGain, StringFormat='Missile Kick &amp; Whoosh (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickMissileLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.MissileKickGain}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.StickFfb.BoostRumbleGain, StringFormat='Boost / Afterburner Roar: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.StickFfb.BoostRumbleGain, StringFormat='Boost / Afterburner Roar: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickBoostLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.BoostRumbleGain}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.StickFfb.BuffetGain, StringFormat='Drift / High-G / Skid Buffet: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.StickFfb.BuffetGain, StringFormat='Drift / High-G / Skid Buffet: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickDriftSkidLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.BuffetGain}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Impact.StickFfbHitStrength, StringFormat='Incoming Hit Kick: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Impact.StickFfbHitStrength, StringFormat='Incoming Hit Kick: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickHitLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.StickFfbHitStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.StickFfb.DynamicGLoadGain, StringFormat='Dynamic G-Load Stick Weight: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.StickFfb.DynamicGLoadGain, StringFormat='Dynamic G-Load Stick Weight: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickGLoadLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="1.5" Value="{Binding Config.StickFfb.DynamicGLoadGain}" Margin="0,2,0,8"/>
 
                                         <CheckBox Content="Invert Pitch Recoil Direction" IsChecked="{Binding Config.StickFfb.InvertPitchForce}" Margin="0,0,0,8"/>
@@ -1552,34 +1572,34 @@
                                         <TextBlock Text="{Binding Config.Tuning.HapticsStrength, StringFormat='Master ButtKicker Strength: {0:F2}x'}" Style="{StaticResource MutedLabel}" FontWeight="SemiBold"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.HapticsStrength}" Margin="0,2,0,10"/>
 
-                                        <!-- Independent ButtKicker Effects (0.00x = OFF on ButtKicker Only) -->
+                                        <!-- Independent ButtKicker Effects (0.00x = OFF on ButtKicker Only; flashes green while active) -->
                                         <TextBlock Text="BUTTKICKER EFFECTS (0.00x = OFF ON SHAKER)" FontSize="10" FontWeight="Bold" Foreground="#FB923C" Margin="0,0,0,6"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.FlightRumbleButtKickerStrength, StringFormat='Engine / Jet-Turbine Hum: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.FlightRumbleButtKickerStrength, StringFormat='Engine / Jet-Turbine Hum: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkEngineHumLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="1.5" Value="{Binding Config.Tuning.FlightRumbleButtKickerStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.WeaponShakerIntensity, StringFormat='Primary Gun Shaker (Fire 1): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.WeaponShakerIntensity, StringFormat='Primary Gun Shaker (Fire 1): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkGunLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.WeaponShakerIntensity}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.MissileShakerIntensity, StringFormat='Missile Shaker &amp; Whoosh (Fire 2): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.MissileShakerIntensity, StringFormat='Missile Shaker &amp; Whoosh (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkMissileLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.MissileShakerIntensity}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.BoostShakerIntensity, StringFormat='Boost / Afterburner Shaker: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.BoostShakerIntensity, StringFormat='Boost / Afterburner Shaker: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkBoostLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.BoostShakerIntensity}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.DriftBuffetShakerIntensity, StringFormat='Drift / High-G / Skid Shaker: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.DriftBuffetShakerIntensity, StringFormat='Drift / High-G / Skid Shaker: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkDriftSkidLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.DriftBuffetShakerIntensity}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Impact.ButtKickerHitStrength, StringFormat='Incoming Hit Thump: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Impact.ButtKickerHitStrength, StringFormat='Incoming Hit Thump: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkHitLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.ButtKickerHitStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.EngineRpmIntensity, StringFormat='Engine RPM Vibration: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.EngineRpmIntensity, StringFormat='Engine RPM Vibration: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkEngineRpmLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.EngineRpmIntensity}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.RoadRumbleStrength, StringFormat='Speed / Road Texture Rumble: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.RoadRumbleStrength, StringFormat='Speed / Road Texture Rumble: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkRoadRumbleLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.RoadRumbleStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.OffRoadAndCrashShakerIntensity, StringFormat='Off-Road &amp; Crash Shaker: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.OffRoadAndCrashShakerIntensity, StringFormat='Off-Road &amp; Crash Shaker: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkOffRoadCrashLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.OffRoadAndCrashShakerIntensity}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </Border>
