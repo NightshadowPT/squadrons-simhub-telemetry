@@ -416,27 +416,11 @@ public sealed class TelemetryEngine : IDisposable
         else if (_recentActivityTimer > 0f)
             _recentActivityTimer = System.Math.Max(0f, _recentActivityTimer - dt);
 
-        bool gameFocused = false;
-        try { gameFocused = _isGameFocused(); } catch { gameFocused = true; }
-
-        bool flightRumbleGateMet = !isRacing && tuning.EnableFlightAmbientRumble && active && tuning.FlightRumbleGate switch
-        {
-            FlightRumbleGateMode.AlwaysWhenEngaged => true,
-            FlightRumbleGateMode.GameFocusedOnly => gameFocused,
-            _ => gameFocused && (raw.Throttle > 0.10f || raw.SpeedKmh > 25f || _recentActivityTimer > 0f)
-        };
-
-        float rumbleFadeTarget = flightRumbleGateMet ? 1f : 0f;
-        float rumbleRate = 1.0f / 0.55f; // Smooth 0.55s spool-in / fade-out
-        _ambientRumbleFade += System.Math.Clamp(rumbleFadeTarget - _ambientRumbleFade, -rumbleRate * dt, rumbleRate * dt);
-        _ambientRumbleFade = System.Math.Clamp(_ambientRumbleFade, 0f, 1f);
-        float rumbleSmooth = _ambientRumbleFade * _ambientRumbleFade * (3f - 2f * _ambientRumbleFade);
-
-        // Throttle-mapped jet-turbine response:
-        // - Zero throttle (<= 2%): ZERO rumble
-        // - Moving throttle forward (accelerating): slight increase (+up to 45%) & higher turbine pitch
-        // - Pulling throttle back (decelerating): slight drop (-up to 38%) & lower turbine pitch
-        // - Throttle untouched: smoothly settles back to steady baseline proportional to throttle
+        // Engine RPM Vibration (unified across Flight & Racing — driven by EngineRpm / Throttle with accel swell & decel dip):
+        // - Silent at 0% throttle / 0 RPM
+        // - Moving throttle forward (accelerating): slight increase (+up to 45%) & higher pitch
+        // - Pulling throttle back (decelerating): slight drop (-up to 38%) & lower pitch
+        // - Untouched: smoothly settles back to steady baseline proportional to Engine RPM / throttle
         float throttle = System.Math.Clamp(raw.Throttle, 0f, 1f);
         if (!_hasPrevThrottleForRumble)
         {
@@ -462,19 +446,29 @@ public sealed class TelemetryEngine : IDisposable
         if (MathF.Abs(_throttleDynamicMod) < 0.002f && targetDynMod == 0f)
             _throttleDynamicMod = 0f;
 
+        float rpmRatio = raw.EngineMaxRpm > 0f ? System.Math.Clamp(raw.EngineRpm / raw.EngineMaxRpm, 0f, 1f) : 0f;
         float baseThrottleLevel = throttle <= 0.02f
             ? 0f
             : (throttle < 0.08f
                 ? ((throttle - 0.02f) / 0.06f) * 0.25f
                 : 0.25f + 0.75f * ((throttle - 0.08f) / 0.92f));
 
-        float dynamicThrottleFactor = System.Math.Clamp(1.0f + _throttleDynamicMod, 0.58f, 1.48f);
-        float throttleRumbleScale = baseThrottleLevel * dynamicThrottleFactor;
+        float baseEngineLevel = isRacing
+            ? (raw.EngineRpm > 50f ? rpmRatio : 0f)
+            : System.Math.Max(baseThrottleLevel, raw.EngineRpm > 100f ? rpmRatio : 0f);
 
-        // Jet-turbine frequencies tuned for real motion-rig actuator response (8.5..13.5 Hz primary shaft
-        // + 1.45x compressor harmonic — 2.5x..3.7x quicker than the old 3.6 Hz car chug, without losing
-        // displacement to 1/f^2 rolloff or SimHub's high-frequency motion filter!)
-        float turbineFreqHz = 8.5f + 4.2f * throttle + System.Math.Clamp(_throttleDynamicMod * 3.0f, -1.4f, 1.8f);
+        float dynamicThrottleFactor = System.Math.Clamp(1.0f + _throttleDynamicMod, 0.58f, 1.48f);
+        float engineRumbleScale = baseEngineLevel * dynamicThrottleFactor;
+
+        // Smooth 0.35s spool-in / fade-out when Engine RPM Vibration activates or stops
+        float rumbleFadeTarget = (active && baseEngineLevel > 0.01f) ? 1f : 0f;
+        float rumbleRate = 1.0f / 0.35f;
+        _ambientRumbleFade += System.Math.Clamp(rumbleFadeTarget - _ambientRumbleFade, -rumbleRate * dt, rumbleRate * dt);
+        _ambientRumbleFade = System.Math.Clamp(_ambientRumbleFade, 0f, 1f);
+        float rumbleSmooth = _ambientRumbleFade * _ambientRumbleFade * (3f - 2f * _ambientRumbleFade);
+
+        // Motion-rig tuned Engine RPM vibration frequency (8.5..13.5 Hz primary + 1.45x harmonic)
+        float turbineFreqHz = 8.5f + 4.8f * baseEngineLevel + System.Math.Clamp(_throttleDynamicMod * 3.0f, -1.4f, 1.8f);
         const float TwoPi = MathF.PI * 2f;
         _turbinePhasePrimary = (_turbinePhasePrimary + TwoPi * turbineFreqHz * dt) % TwoPi;
         _turbinePhaseHarmonic = (_turbinePhaseHarmonic + TwoPi * (turbineFreqHz * 1.45f) * dt) % TwoPi;
@@ -550,7 +544,7 @@ public sealed class TelemetryEngine : IDisposable
 
         var activeEffects = ActiveOutputEffects.None;
 
-        // Motion Rig: Primary Gun Recoil (Fire 1 Surge), Boost Kick, Drift/Skid Buffet, & Jet-Turbine Micro-Vibration
+        // Motion Rig: Engine RPM Vibration, Primary Gun Recoil, Missile Kick, Boost Kick, Drift/Skid Buffet
         float gunRecoilSurgeMs2 = weaponFirePulse && tuning.WeaponRecoilMotionStrength > 0.01f
             ? -3.8f * System.Math.Clamp(tuning.WeaponRecoilMotionStrength, 0f, 2f)
             : 0f;
@@ -588,7 +582,7 @@ public sealed class TelemetryEngine : IDisposable
         }
 
         float rigRumbleStr = active
-            ? System.Math.Clamp(tuning.FlightRumbleMotionStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale * gain
+            ? System.Math.Clamp(tuning.EngineRpmMotionStrength, 0f, 2.0f) * rumbleSmooth * engineRumbleScale * gain
             : 0f;
         float rumbleHeaveMs2 = rigRumbleStr > 0.001f
             ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.72f + MathF.Sin(_turbinePhaseHarmonic) * 0.28f) * rigRumbleStr * 2.15f * tuning.HeaveGain, -2.6f, 2.6f)
@@ -655,8 +649,8 @@ public sealed class TelemetryEngine : IDisposable
         float swayOut = _swaySlew.Update(swayTarget, dt, maxAccelSlewMs3);
         float heaveOut = _heaveSlew.Update(heaveTarget, dt, maxAccelSlewMs3);
 
-        // Layer crisp, safety-capped jet-turbine micro-vibration post-slew so 8.5..13.5 Hz turbine texture
-        // stays sharp on the actuators without tripping the low-frequency slew limiter (always 0 on Standby/Stop/E-Stop/0% throttle).
+        // Layer crisp, safety-capped Engine RPM micro-vibration post-slew so 8.5..13.5 Hz engine texture
+        // stays sharp on the actuators without tripping the low-frequency slew limiter (always 0 on Standby/Stop/E-Stop/0% idle).
         if (rumbleHeaveMs2 != 0f || rumbleSwayMs2 != 0f)
         {
             heaveOut = System.Math.Clamp(heaveOut + rumbleHeaveMs2, -maxAccelMs2, maxAccelMs2);
@@ -813,17 +807,9 @@ public sealed class TelemetryEngine : IDisposable
                 if (driftRumble + jetBuffet > 0.01f)
                     activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
 
-                // Jet-turbine ambient hum while actively flying (0 at 0% throttle, swells on accel, dips on decel; scaled by ButtKicker Master)
-                float bkRumbleStr = System.Math.Clamp(tuning.FlightRumbleButtKickerStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale;
-                float ambientHum = bkRumbleStr > 0.001f
-                    ? bkRumbleStr * 0.58f * hScale * (0.76f + 0.24f * MathF.Sin(_turbinePhasePrimary))
-                    : 0f;
-                if (ambientHum > 0.005f)
-                    activeEffects |= ActiveOutputEffects.ButtKickerEngineHum;
-
-                float rearMag = (boostRumble + kick + driftRumble + jetBuffet) * hScale + ambientHum;
-                suspFL += (jetBuffet * 0.5f * hScale) + (ambientHum * 0.45f);
-                suspFR += (jetBuffet * 0.5f * hScale) + (ambientHum * 0.45f);
+                float rearMag = (boostRumble + kick + driftRumble + jetBuffet) * hScale;
+                suspFL += jetBuffet * 0.5f * hScale;
+                suspFR += jetBuffet * 0.5f * hScale;
                 suspRL += rearMag;
                 suspRR += rearMag;
             }
@@ -852,7 +838,7 @@ public sealed class TelemetryEngine : IDisposable
         }
 
         float rpmScale = System.Math.Clamp(tuning.EngineRpmIntensity, 0f, 2f);
-        float rpmOut = tuning.EnableEngineRpmVibration && rpmScale > 0.001f
+        float rpmOut = tuning.EnableEngineRpmVibration && rpmScale > 0.001f && hScale > 0.001f
             ? System.Math.Clamp(raw.EngineRpm * rpmScale * smoothFade, 0f, raw.EngineMaxRpm)
             : 0f;
         if (active && rpmOut > 100f)
@@ -890,7 +876,7 @@ public sealed class TelemetryEngine : IDisposable
             HitImpactIntensity = impactState.HitEnvelope01,
             HitDirectionX = impactState.HitDirectionX,
             IsMissileLaunching = _missileLaunchTimer > 0.01f,
-            IsFlightRumbleActive = rumbleSmooth > 0.05f && throttleRumbleScale > 0.01f,
+            IsFlightRumbleActive = rumbleSmooth > 0.05f && engineRumbleScale > 0.01f,
             ActiveEffects = activeEffects,
             SafetyLimiterEngaged = safetyEngaged,
             IsEmergencyParked = _emergencyParked

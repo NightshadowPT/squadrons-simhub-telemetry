@@ -238,21 +238,24 @@ public sealed class StickFfbSynthesizer
             activeEffects |= ActiveStickFfbEffects.BoostRoar;
         }
 
-        // 4a) Ambient In-Flight Jet-Turbine Hum (independently tunable via EngineAndBuffetGain; 0 = OFF)
+        // 4a) Engine RPM Vibration (works in both Flight & Racing; driven directly by raw.EngineRpm; 0.00x = OFF)
         float engGain = System.Math.Clamp(settings.EngineAndBuffetGain, 0f, 2f);
         if (motionEnabled && engGain > 0.01f)
         {
-            float throttle = System.Math.Clamp(raw.Throttle, 0f, 1f);
-            if (!isRacing && processed.IsFlightRumbleActive && throttle > 0.02f)
+            float rpmNorm = raw.EngineMaxRpm > 0f && raw.EngineRpm > 100f
+                ? System.Math.Clamp(raw.EngineRpm / raw.EngineMaxRpm, 0f, 1f)
+                : 0f;
+
+            if (rpmNorm > 0.02f)
             {
-                float throttleFactor = 0.25f + 0.75f * throttle;
-                float hum = 0.14f * throttleFactor * engGain;
+                float levelFactor = 0.25f + 0.75f * rpmNorm;
+                float hum = 0.14f * levelFactor * engGain;
                 if (hum > eVibMag)
                 {
                     eVibMag = hum;
-                    eVibFreq = 22f + 12f * throttle; // Quicker 22..34 Hz jet-turbine buzz
+                    eVibFreq = isRacing ? (18f + 14f * rpmNorm) : (22f + 12f * rpmNorm);
                 }
-                cues.Add("TURBINE");
+                cues.Add("ENGINE RPM");
                 activeEffects |= ActiveStickFfbEffects.EngineHum;
             }
         }

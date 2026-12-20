@@ -153,14 +153,17 @@ public sealed class MotionTuningSettings
     public float RoadRumbleStrength { get; set; } = 0.70f;
     public float SkidMotionStrength { get; set; } = 1.0f;
 
-    // Ambient low flight rumble (shared activity gate + independent per-device strengths) & motion rig effects
-    public bool EnableFlightAmbientRumble { get; set; } = true;
-    public FlightRumbleGateMode FlightRumbleGate { get; set; } = FlightRumbleGateMode.GameFocusedAndActive;
-    public float FlightRumbleButtKickerStrength { get; set; } = 0.35f;
-    public float FlightRumbleMotionStrength { get; set; } = 0.25f;
+    // Motion rig per-effect strengths (0.00x = OFF on Motion Rig only)
+    public float EngineRpmMotionStrength { get; set; } = 0.25f;
     public float WeaponRecoilMotionStrength { get; set; } = 0.60f;
     public float MissileLaunchStrength { get; set; } = 1.0f;
     public float BoostMotionStrength { get; set; } = 0.60f;
+
+    // Legacy properties retained for backward-compatible JSON deserialization
+    public bool EnableFlightAmbientRumble { get; set; } = false;
+    public FlightRumbleGateMode FlightRumbleGate { get; set; } = FlightRumbleGateMode.AlwaysWhenEngaged;
+    public float FlightRumbleButtKickerStrength { get; set; } = 0.0f;
+    public float FlightRumbleMotionStrength { get; set; } = 0.25f;
 }
 
 public sealed class HotasBindingSettings : System.ComponentModel.INotifyPropertyChanged

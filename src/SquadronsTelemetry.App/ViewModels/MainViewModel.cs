@@ -1227,6 +1227,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.Tuning.FlightRumbleGate = safe.FlightRumbleGate;
         Config.Tuning.FlightRumbleButtKickerStrength = safe.FlightRumbleButtKickerStrength;
         Config.Tuning.FlightRumbleMotionStrength = safe.FlightRumbleMotionStrength;
+        Config.Tuning.EngineRpmMotionStrength = safe.EngineRpmMotionStrength;
         Config.Tuning.WeaponRecoilMotionStrength = safe.WeaponRecoilMotionStrength;
         Config.Tuning.MissileLaunchStrength = safe.MissileLaunchStrength;
         Config.Tuning.BoostMotionStrength = safe.BoostMotionStrength;

@@ -1342,7 +1342,7 @@
                                 <Button Style="{StaticResource PrimaryButton}" Content="Save All Settings" Command="{Binding SaveConfigCommand}" Margin="0,0,8,0"/>
                                 <Button Content="Restore Safe Defaults" Command="{Binding RestoreSafeDefaultsCommand}"/>
                             </StackPanel>
-                            <TextBlock Text="Tune every effect independently per output below — drag any slider to 0.00x to turn an effect OFF on that device only (e.g. Engine Rumble ON for ButtKicker &amp; Stick, OFF on Motion Rig)."
+                            <TextBlock Text="All 3 output sections share the exact same effects in the same order — drag any slider to 0.00x to turn an effect OFF on that device only. Active effects flash green live."
                                        Style="{StaticResource MutedLabel}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="2,0,14,0"/>
                         </DockPanel>
 
@@ -1406,24 +1406,24 @@
                                         </Border>
 
                                         <!-- Independent Motion Rig Effects (0.00x = OFF on Motion Rig Only; flashes green while active) -->
-                                        <TextBlock Text="MOTION RIG EFFECTS (0.00x = OFF ON RIG)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,6"/>
+                                        <TextBlock Text="EFFECTS (0.00x = OFF ON MOTION RIG)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,6"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.FlightRumbleMotionStrength, StringFormat='Engine / Jet-Turbine Rumble: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionEngineLive, Mode=OneWay}"/>
-                                        <Slider Minimum="0.0" Maximum="1.5" Value="{Binding Config.Tuning.FlightRumbleMotionStrength}" Margin="0,2,0,7"/>
+                                        <TextBlock Text="{Binding Config.Tuning.EngineRpmMotionStrength, StringFormat='Engine RPM Vibration: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionEngineLive, Mode=OneWay}"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.EngineRpmMotionStrength}" Margin="0,2,0,7"/>
 
                                         <TextBlock Text="{Binding Config.Tuning.WeaponRecoilMotionStrength, StringFormat='Primary Gun Recoil (Fire 1): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionGunLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.WeaponRecoilMotionStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.MissileLaunchStrength, StringFormat='Missile Launch Kick (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionMissileLive, Mode=OneWay}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.MissileLaunchStrength, StringFormat='Missile Launch (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionMissileLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.MissileLaunchStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.BoostMotionStrength, StringFormat='Boost / Afterburner Kick: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionBoostLive, Mode=OneWay}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.BoostMotionStrength, StringFormat='Boost / Afterburner: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionBoostLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.BoostMotionStrength}" Margin="0,2,0,7"/>
 
                                         <TextBlock Text="{Binding Config.Tuning.SkidMotionStrength, StringFormat='Drift / High-G / Skid Buffet: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionDriftSkidLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.SkidMotionStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Impact.MotionHitStrength, StringFormat='Incoming Hit Jolt: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionHitLive, Mode=OneWay}"/>
+                                        <TextBlock Text="{Binding Config.Impact.MotionHitStrength, StringFormat='Incoming Hit Impact: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsMotionHitLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.MotionHitStrength}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </Border>
@@ -1516,27 +1516,28 @@
                                         <TextBlock Text="{Binding Config.StickFfb.MasterGain, StringFormat='Master Stick FFB Strength: {0:P0} (Safe 12 Nm Cap)'}" Style="{StaticResource MutedLabel}" FontWeight="SemiBold"/>
                                         <Slider Minimum="0.0" Maximum="1.0" Value="{Binding Config.StickFfb.MasterGain}" Margin="0,2,0,10"/>
 
-                                        <!-- Independent Stick FFB Effects (0.00x = OFF on Stick Only; flashes green while active) -->
-                                        <TextBlock Text="STICK FFB EFFECTS (0.00x = OFF ON STICK)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,6"/>
+                                        <!-- Independent Stick FFB Effects (exact same names & order; flashes green while active) -->
+                                        <TextBlock Text="EFFECTS (0.00x = OFF ON STICK)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,6"/>
 
-                                        <TextBlock Text="{Binding Config.StickFfb.EngineAndBuffetGain, StringFormat='Engine / Jet-Turbine Hum: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickEngineLive, Mode=OneWay}"/>
+                                        <TextBlock Text="{Binding Config.StickFfb.EngineAndBuffetGain, StringFormat='Engine RPM Vibration: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickEngineLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.EngineAndBuffetGain}" Margin="0,2,0,7"/>
 
                                         <TextBlock Text="{Binding Config.StickFfb.GunRecoilGain, StringFormat='Primary Gun Recoil (Fire 1): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickGunLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.GunRecoilGain}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.StickFfb.MissileKickGain, StringFormat='Missile Kick &amp; Whoosh (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickMissileLive, Mode=OneWay}"/>
+                                        <TextBlock Text="{Binding Config.StickFfb.MissileKickGain, StringFormat='Missile Launch (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickMissileLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.MissileKickGain}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.StickFfb.BoostRumbleGain, StringFormat='Boost / Afterburner Roar: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickBoostLive, Mode=OneWay}"/>
+                                        <TextBlock Text="{Binding Config.StickFfb.BoostRumbleGain, StringFormat='Boost / Afterburner: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickBoostLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.BoostRumbleGain}" Margin="0,2,0,7"/>
 
                                         <TextBlock Text="{Binding Config.StickFfb.BuffetGain, StringFormat='Drift / High-G / Skid Buffet: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickDriftSkidLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.BuffetGain}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Impact.StickFfbHitStrength, StringFormat='Incoming Hit Kick: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickHitLive, Mode=OneWay}"/>
-                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.StickFfbHitStrength}" Margin="0,2,0,7"/>
+                                        <TextBlock Text="{Binding Config.Impact.StickFfbHitStrength, StringFormat='Incoming Hit Impact: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickHitLive, Mode=OneWay}"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.StickFfbHitStrength}" Margin="0,2,0,10"/>
 
+                                        <TextBlock Text="STICK-SPECIFIC FORCE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5"/>
                                         <TextBlock Text="{Binding Config.StickFfb.DynamicGLoadGain, StringFormat='Dynamic G-Load Stick Weight: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickGLoadLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="1.5" Value="{Binding Config.StickFfb.DynamicGLoadGain}" Margin="0,2,0,8"/>
 
@@ -1572,34 +1573,32 @@
                                         <TextBlock Text="{Binding Config.Tuning.HapticsStrength, StringFormat='Master ButtKicker Strength: {0:F2}x'}" Style="{StaticResource MutedLabel}" FontWeight="SemiBold"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.HapticsStrength}" Margin="0,2,0,10"/>
 
-                                        <!-- Independent ButtKicker Effects (0.00x = OFF on ButtKicker Only; flashes green while active) -->
-                                        <TextBlock Text="BUTTKICKER EFFECTS (0.00x = OFF ON SHAKER)" FontSize="10" FontWeight="Bold" Foreground="#FB923C" Margin="0,0,0,6"/>
-
-                                        <TextBlock Text="{Binding Config.Tuning.FlightRumbleButtKickerStrength, StringFormat='Engine / Jet-Turbine Hum: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkEngineHumLive, Mode=OneWay}"/>
-                                        <Slider Minimum="0.0" Maximum="1.5" Value="{Binding Config.Tuning.FlightRumbleButtKickerStrength}" Margin="0,2,0,7"/>
-
-                                        <TextBlock Text="{Binding Config.Tuning.WeaponShakerIntensity, StringFormat='Primary Gun Shaker (Fire 1): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkGunLive, Mode=OneWay}"/>
-                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.WeaponShakerIntensity}" Margin="0,2,0,7"/>
-
-                                        <TextBlock Text="{Binding Config.Tuning.MissileShakerIntensity, StringFormat='Missile Shaker &amp; Whoosh (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkMissileLive, Mode=OneWay}"/>
-                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.MissileShakerIntensity}" Margin="0,2,0,7"/>
-
-                                        <TextBlock Text="{Binding Config.Tuning.BoostShakerIntensity, StringFormat='Boost / Afterburner Shaker: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkBoostLive, Mode=OneWay}"/>
-                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.BoostShakerIntensity}" Margin="0,2,0,7"/>
-
-                                        <TextBlock Text="{Binding Config.Tuning.DriftBuffetShakerIntensity, StringFormat='Drift / High-G / Skid Shaker: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkDriftSkidLive, Mode=OneWay}"/>
-                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.DriftBuffetShakerIntensity}" Margin="0,2,0,7"/>
-
-                                        <TextBlock Text="{Binding Config.Impact.ButtKickerHitStrength, StringFormat='Incoming Hit Thump: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkHitLive, Mode=OneWay}"/>
-                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.ButtKickerHitStrength}" Margin="0,2,0,7"/>
+                                        <!-- Independent ButtKicker Effects (exact same names & order; flashes green while active) -->
+                                        <TextBlock Text="EFFECTS (0.00x = OFF ON BUTTKICKER)" FontSize="10" FontWeight="Bold" Foreground="#FB923C" Margin="0,0,0,6"/>
 
                                         <TextBlock Text="{Binding Config.Tuning.EngineRpmIntensity, StringFormat='Engine RPM Vibration: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkEngineRpmLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.EngineRpmIntensity}" Margin="0,2,0,7"/>
 
+                                        <TextBlock Text="{Binding Config.Tuning.WeaponShakerIntensity, StringFormat='Primary Gun Recoil (Fire 1): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkGunLive, Mode=OneWay}"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.WeaponShakerIntensity}" Margin="0,2,0,7"/>
+
+                                        <TextBlock Text="{Binding Config.Tuning.MissileShakerIntensity, StringFormat='Missile Launch (Fire 2): {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkMissileLive, Mode=OneWay}"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.MissileShakerIntensity}" Margin="0,2,0,7"/>
+
+                                        <TextBlock Text="{Binding Config.Tuning.BoostShakerIntensity, StringFormat='Boost / Afterburner: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkBoostLive, Mode=OneWay}"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.BoostShakerIntensity}" Margin="0,2,0,7"/>
+
+                                        <TextBlock Text="{Binding Config.Tuning.DriftBuffetShakerIntensity, StringFormat='Drift / High-G / Skid Buffet: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkDriftSkidLive, Mode=OneWay}"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.DriftBuffetShakerIntensity}" Margin="0,2,0,7"/>
+
+                                        <TextBlock Text="{Binding Config.Impact.ButtKickerHitStrength, StringFormat='Incoming Hit Impact: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkHitLive, Mode=OneWay}"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.ButtKickerHitStrength}" Margin="0,2,0,10"/>
+
+                                        <TextBlock Text="RACING HAPTICS" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5"/>
                                         <TextBlock Text="{Binding Config.Tuning.RoadRumbleStrength, StringFormat='Speed / Road Texture Rumble: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkRoadRumbleLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.RoadRumbleStrength}" Margin="0,2,0,7"/>
 
-                                        <TextBlock Text="{Binding Config.Tuning.OffRoadAndCrashShakerIntensity, StringFormat='Off-Road &amp; Crash Shaker: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkOffRoadCrashLive, Mode=OneWay}"/>
+                                        <TextBlock Text="{Binding Config.Tuning.OffRoadAndCrashShakerIntensity, StringFormat='Off-Road &amp; Crash Impact: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsBkOffRoadCrashLive, Mode=OneWay}"/>
                                         <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.OffRoadAndCrashShakerIntensity}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </Border>
@@ -1619,136 +1618,96 @@
                         </Grid>
 
                         <!-- ═══════════════════════════════════════════════════════════════════ -->
-                        <!-- SHARED DETECTION & GATING INPUTS (NO DUPLICATE OUTPUT SLIDERS!)     -->
+                        <!-- SHARED HYBRID HIT DETECTOR SENSORS (AUDIO + SCREEN)                 -->
                         <!-- ═══════════════════════════════════════════════════════════════════ -->
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="380"/>
-                                <ColumnDefinition Width="12"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource HudCard}" BorderBrush="#991B1B">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock Text="INCOMING HIT DETECTOR — SENSORS (AUDIO + SCREEN)" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding ImpactLastHitReason}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="340">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsHitImpactActive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#F87171"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </DockPanel>
 
-                            <!-- Shared Flight Engine Activity Gate -->
-                            <Border Grid.Column="0" Style="{StaticResource HudCard}">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="ENGINE RUMBLE GATE (SHARED)" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="{Binding FlightRumbleStatusText}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsFlightRumbleActive}" Value="True">
-                                                            <Setter Property="Foreground" Value="{StaticResource AccentGreenBrush}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </DockPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
 
-                                    <CheckBox Content="Enable In-Flight Jet-Turbine Engine Rumble" IsChecked="{Binding Config.Tuning.EnableFlightAmbientRumble}" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                    <StackPanel Grid.Column="0">
+                                        <CheckBox Content="Enable Incoming Hit Detection (feeds Motion Rig, Stick FFB &amp; ButtKicker)"
+                                                  IsChecked="{Binding Config.Impact.Enabled}" FontWeight="SemiBold" Margin="0,0,0,6"/>
 
-                                    <DockPanel Margin="0,0,0,8">
-                                        <TextBlock Text="When Active:" Style="{StaticResource MutedLabel}" Width="86" VerticalAlignment="Center"/>
-                                        <ComboBox ItemsSource="{Binding FlightRumbleGateModes}" SelectedItem="{Binding Config.Tuning.FlightRumbleGate}"/>
-                                    </DockPanel>
+                                        <DockPanel Margin="0,0,0,6">
+                                            <TextBlock Text="Mode:" Style="{StaticResource MutedLabel}" Width="46" VerticalAlignment="Center"/>
+                                            <ComboBox ItemsSource="{Binding ImpactDetectionModes}" SelectedItem="{Binding Config.Impact.Mode}"/>
+                                        </DockPanel>
 
-                                    <TextBlock Text="Throttle-mapped: silent at 0% throttle, swells when accelerating, dips when decelerating, and settles cleanly when untouched. Adjust intensity independently in Motion Rig, Stick FFB, and ButtKicker above."
-                                               Style="{StaticResource MutedLabel}" FontSize="10" TextWrapping="Wrap"/>
-                                </StackPanel>
-                            </Border>
+                                        <UniformGrid Columns="2" Margin="0,0,0,8">
+                                            <CheckBox Content="Require Game Focus" IsChecked="{Binding Config.Impact.RequireGameFocus}"/>
+                                            <CheckBox Content="Duck During Self-Fire" IsChecked="{Binding Config.Impact.SuppressDuringSelfFire}"/>
+                                        </UniformGrid>
 
-                            <!-- Shared Hybrid Incoming Hit Sensor Setup (Per-Device Hit Strengths live in Columns 1/2/3 above!) -->
-                            <Border Grid.Column="2" Style="{StaticResource HudCard}" BorderBrush="#991B1B">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="INCOMING HIT DETECTOR — SENSORS (AUDIO + SCREEN)" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="{Binding ImpactLastHitReason}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="260">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsHitImpactActive}" Value="True">
-                                                            <Setter Property="Foreground" Value="#F87171"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </DockPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Style="{StaticResource PrimaryButton}" Content="Pick Shield / Hull Bar" Command="{Binding PickShieldRegionCommand}" Margin="0,0,6,0"/>
+                                            <Button Content="Clear" Command="{Binding ClearShieldRegionCommand}" Margin="0,0,6,0"/>
+                                            <Button Content="Test Hit Impact" Command="{Binding TestHitImpactCommand}"/>
+                                        </StackPanel>
+                                    </StackPanel>
 
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="12"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-
-                                        <StackPanel Grid.Column="0">
-                                            <CheckBox Content="Enable Incoming Hit Detection (feeds Rig, Stick &amp; ButtKicker)"
-                                                      IsChecked="{Binding Config.Impact.Enabled}" FontWeight="SemiBold" Margin="0,0,0,6"/>
-
-                                            <DockPanel Margin="0,0,0,6">
-                                                <TextBlock Text="Mode:" Style="{StaticResource MutedLabel}" Width="46" VerticalAlignment="Center"/>
-                                                <ComboBox ItemsSource="{Binding ImpactDetectionModes}" SelectedItem="{Binding Config.Impact.Mode}"/>
-                                            </DockPanel>
-
-                                            <UniformGrid Columns="2" Margin="0,0,0,8">
-                                                <CheckBox Content="Require Game Focus" IsChecked="{Binding Config.Impact.RequireGameFocus}"/>
-                                                <CheckBox Content="Duck Self-Fire" IsChecked="{Binding Config.Impact.SuppressDuringSelfFire}"/>
-                                            </UniformGrid>
-
-                                            <StackPanel Orientation="Horizontal">
-                                                <Button Style="{StaticResource PrimaryButton}" Content="Pick Shield Bar" Command="{Binding PickShieldRegionCommand}" Margin="0,0,6,0"/>
-                                                <Button Content="Clear" Command="{Binding ClearShieldRegionCommand}" Margin="0,0,6,0"/>
-                                                <Button Content="Test Hit Impact" Command="{Binding TestHitImpactCommand}"/>
+                                    <StackPanel Grid.Column="2">
+                                        <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,6">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,1">
+                                                    <TextBlock Text="AUDIO SPIKE" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Width="84"/>
+                                                    <TextBlock Text="{Binding ImpactAudioPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="10" DockPanel.Dock="Right" Width="34" TextAlignment="Right"/>
+                                                    <ProgressBar Value="{Binding ImpactAudioPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" Height="6" VerticalAlignment="Center" Margin="4,0"/>
+                                                </DockPanel>
+                                                <DockPanel Margin="0,2">
+                                                    <TextBlock Text="SCREEN FLASH" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Width="84"/>
+                                                    <TextBlock Text="{Binding ImpactScreenFlashPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="10" DockPanel.Dock="Right" Width="34" TextAlignment="Right"/>
+                                                    <ProgressBar Value="{Binding ImpactScreenFlashPct, Mode=OneWay}" Maximum="100" Foreground="#F87171" Height="6" VerticalAlignment="Center" Margin="4,0"/>
+                                                </DockPanel>
+                                                <DockPanel Margin="0,1">
+                                                    <TextBlock Text="SHIELD BAR" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Width="84"/>
+                                                    <TextBlock Text="{Binding ImpactShieldFillPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="10" DockPanel.Dock="Right" Width="34" TextAlignment="Right"/>
+                                                    <ProgressBar Value="{Binding ImpactShieldFillPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Height="6" VerticalAlignment="Center" Margin="4,0"/>
+                                                </DockPanel>
+                                                <TextBlock Text="{Binding ImpactShieldRegionSummary, StringFormat='Shield ROI: {0}'}" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="#94A3B8" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding ImpactAudioStatusText, StringFormat='Audio: {0}'}" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="#64748B" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding ImpactScreenStatusText, StringFormat='Screen: {0}'}" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="#64748B" TextTrimming="CharacterEllipsis"/>
                                             </StackPanel>
-                                        </StackPanel>
+                                        </Border>
 
-                                        <StackPanel Grid.Column="2">
-                                            <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,6">
-                                                <StackPanel>
-                                                    <DockPanel Margin="0,1">
-                                                        <TextBlock Text="AUDIO SPIKE" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Width="84"/>
-                                                        <TextBlock Text="{Binding ImpactAudioPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="10" DockPanel.Dock="Right" Width="34" TextAlignment="Right"/>
-                                                        <ProgressBar Value="{Binding ImpactAudioPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" Height="6" VerticalAlignment="Center" Margin="4,0"/>
-                                                    </DockPanel>
-                                                    <DockPanel Margin="0,2">
-                                                        <TextBlock Text="SCREEN FLASH" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Width="84"/>
-                                                        <TextBlock Text="{Binding ImpactScreenFlashPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="10" DockPanel.Dock="Right" Width="34" TextAlignment="Right"/>
-                                                        <ProgressBar Value="{Binding ImpactScreenFlashPct, Mode=OneWay}" Maximum="100" Foreground="#F87171" Height="6" VerticalAlignment="Center" Margin="4,0"/>
-                                                    </DockPanel>
-                                                    <DockPanel Margin="0,1">
-                                                        <TextBlock Text="SHIELD BAR" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Width="84"/>
-                                                        <TextBlock Text="{Binding ImpactShieldFillPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="10" DockPanel.Dock="Right" Width="34" TextAlignment="Right"/>
-                                                        <ProgressBar Value="{Binding ImpactShieldFillPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Height="6" VerticalAlignment="Center" Margin="4,0"/>
-                                                    </DockPanel>
-                                                    <TextBlock Text="{Binding ImpactShieldRegionSummary, StringFormat='Shield ROI: {0}'}" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="#94A3B8" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding ImpactAudioStatusText, StringFormat='Audio: {0}'}" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="#64748B" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding ImpactScreenStatusText, StringFormat='Screen: {0}'}" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="#64748B" TextTrimming="CharacterEllipsis"/>
-                                                </StackPanel>
-                                            </Border>
-
-                                            <UniformGrid Columns="3">
-                                                <StackPanel Margin="0,0,6,0">
-                                                    <TextBlock Text="{Binding Config.Impact.AudioSensitivity, StringFormat='Audio: {0:P0}'}" Style="{StaticResource MutedLabel}" FontSize="10"/>
-                                                    <Slider Minimum="0.1" Maximum="1.0" Value="{Binding Config.Impact.AudioSensitivity}"/>
-                                                </StackPanel>
-                                                <StackPanel Margin="3,0,3,0">
-                                                    <TextBlock Text="{Binding Config.Impact.ScreenFlashSensitivity, StringFormat='Flash: {0:P0}'}" Style="{StaticResource MutedLabel}" FontSize="10"/>
-                                                    <Slider Minimum="0.1" Maximum="1.0" Value="{Binding Config.Impact.ScreenFlashSensitivity}"/>
-                                                </StackPanel>
-                                                <StackPanel Margin="6,0,0,0">
-                                                    <TextBlock Text="{Binding Config.Impact.ShieldDropThresholdPct, StringFormat='Shield: {0:F1}%'}" Style="{StaticResource MutedLabel}" FontSize="10"/>
-                                                    <Slider Minimum="1.5" Maximum="20.0" Value="{Binding Config.Impact.ShieldDropThresholdPct}"/>
-                                                </StackPanel>
-                                            </UniformGrid>
-                                        </StackPanel>
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
+                                        <UniformGrid Columns="3">
+                                            <StackPanel Margin="0,0,6,0">
+                                                <TextBlock Text="{Binding Config.Impact.AudioSensitivity, StringFormat='Audio: {0:P0}'}" Style="{StaticResource MutedLabel}" FontSize="10"/>
+                                                <Slider Minimum="0.1" Maximum="1.0" Value="{Binding Config.Impact.AudioSensitivity}"/>
+                                            </StackPanel>
+                                            <StackPanel Margin="3,0,3,0">
+                                                <TextBlock Text="{Binding Config.Impact.ScreenFlashSensitivity, StringFormat='Flash: {0:P0}'}" Style="{StaticResource MutedLabel}" FontSize="10"/>
+                                                <Slider Minimum="0.1" Maximum="1.0" Value="{Binding Config.Impact.ScreenFlashSensitivity}"/>
+                                            </StackPanel>
+                                            <StackPanel Margin="6,0,0,0">
+                                                <TextBlock Text="{Binding Config.Impact.ShieldDropThresholdPct, StringFormat='Shield: {0:F1}%'}" Style="{StaticResource MutedLabel}" FontSize="10"/>
+                                                <Slider Minimum="1.5" Maximum="20.0" Value="{Binding Config.Impact.ShieldDropThresholdPct}"/>
+                                            </StackPanel>
+                                        </UniformGrid>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

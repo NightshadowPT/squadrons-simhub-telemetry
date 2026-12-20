@@ -697,42 +697,42 @@ public sealed class TelemetryCoreTests
     }
 
     [Fact]
-    public void AmbientFlightRumble_RespectsGameFocusGate_AndGunFireInjectsSurgeRecoil()
+    public void EngineRpmVibration_IsSilentAtIdle_ActiveWhileCruising_AndGunFireInjectsSurgeRecoil()
     {
-        bool focused = false;
         var cfg = new AppConfig();
         cfg.Tuning.MasterGain = 1.0f;
         cfg.Tuning.SoftStartSeconds = 0.1f;
-        cfg.Tuning.EnableFlightAmbientRumble = true;
-        cfg.Tuning.FlightRumbleGate = FlightRumbleGateMode.GameFocusedAndActive;
-        cfg.Tuning.FlightRumbleButtKickerStrength = 0.8f;
-        cfg.Tuning.FlightRumbleMotionStrength = 0.6f;
+        cfg.Tuning.EngineRpmMotionStrength = 0.6f;
+        cfg.Tuning.EngineRpmIntensity = 1.0f;
         cfg.Tuning.WeaponRecoilMotionStrength = 1.0f;
 
-        using var engine = new TelemetryEngine(cfg, () => focused);
+        using var engine = new TelemetryEngine(cfg, () => true);
         engine.EngageOutput();
 
-        var cruising = new TelemetryFrame
+        var idleFrame = new TelemetryFrame
         {
             SourceMode = TelemetrySourceMode.ControllerPhysics,
             Genre = GameGenre.SpaceFlight,
             DirectStickAngles = true,
             IsSessionRunning = true,
             IsDataValid = true,
-            Throttle = 0.6f,
-            SpeedKmh = 140f
+            Throttle = 0f,
+            EngineRpm = 0f,
+            EngineMaxRpm = 10000f
         };
 
-        // 1. Game NOT focused -> rumble must remain silent!
-        TelemetryFrame unfocused = cruising;
-        for (int i = 0; i < 60; i++)
-            unfocused = engine.ProcessFrame(cruising, 1f / 60f);
+        // 1. At 0% throttle / 0 RPM -> Engine RPM Vibration must remain silent!
+        TelemetryFrame idleOut = idleFrame;
+        for (int i = 0; i < 40; i++)
+            idleOut = engine.ProcessFrame(idleFrame, 1f / 60f);
 
-        Assert.False(unfocused.IsFlightRumbleActive);
-        Assert.Equal(0f, unfocused.SuspVelRL, 3);
+        Assert.Equal(0f, idleOut.LocalHeaveMs2, 4);
+        Assert.Equal(0f, idleOut.EngineRpm, 3);
+        Assert.False(idleOut.ActiveEffects.HasFlag(ActiveOutputEffects.MotionEngineRumble));
+        Assert.False(idleOut.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerEngineRpm));
 
-        // 2. Game focused + throttle > 10% -> rumble smoothly turns ON for both ButtKicker & subtle Heave micro-vibration!
-        focused = true;
+        // 2. Cruising with throttle & EngineRpm -> Engine RPM Vibration activates on BOTH Motion Rig & ButtKicker!
+        var cruising = idleFrame with { Throttle = 0.6f, SpeedKmh = 140f, EngineRpm = 5400f };
         float maxHeaveAbs = 0f;
         TelemetryFrame inFlight = cruising;
         for (int i = 0; i < 80; i++)
@@ -741,9 +741,10 @@ public sealed class TelemetryCoreTests
             maxHeaveAbs = System.Math.Max(maxHeaveAbs, MathF.Abs(inFlight.LocalHeaveMs2));
         }
 
-        Assert.True(inFlight.IsFlightRumbleActive);
-        Assert.True(inFlight.SuspVelRL > 0.10f, "Expected ambient ButtKicker low hum while focused & flying.");
-        Assert.True(maxHeaveAbs > 0.05f, "Expected subtle motion-rig micro-vibration while focused & flying.");
+        Assert.True(inFlight.EngineRpm > 4000f, "Expected ButtKicker Engine RPM output while cruising.");
+        Assert.True(maxHeaveAbs > 0.05f, "Expected subtle motion-rig Engine RPM micro-vibration while cruising.");
+        Assert.True(inFlight.ActiveEffects.HasFlag(ActiveOutputEffects.MotionEngineRumble));
+        Assert.True(inFlight.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerEngineRpm));
 
         // 3. Firing guns -> must inject a negative Surge recoil kick!
         var firing = cruising with { WeaponsFiring = true };
@@ -1400,16 +1401,14 @@ public sealed class TelemetryCoreTests
     }
 
     [Fact]
-    public void JetTurbineRumble_IsZeroAtIdle_FasterFrequency_SwellsOnAccel_DipsOnDecel_AndReturnsToBaseline()
+    public void EngineRpmMotionVibration_IsZeroAtIdle_FasterFrequency_SwellsOnAccel_DipsOnDecel_AndReturnsToBaseline()
     {
         var cfg = new AppConfig();
         cfg.Tuning.MasterGain = 1.0f;
         cfg.Tuning.HeaveGain = 1.0f;
         cfg.Tuning.SoftStartSeconds = 0.05f;
-        cfg.Tuning.EnableFlightAmbientRumble = true;
-        cfg.Tuning.FlightRumbleGate = FlightRumbleGateMode.AlwaysWhenEngaged;
-        cfg.Tuning.FlightRumbleMotionStrength = 1.0f;
-        cfg.Tuning.FlightRumbleButtKickerStrength = 1.0f;
+        cfg.Tuning.EngineRpmMotionStrength = 1.0f;
+        cfg.Tuning.EngineRpmIntensity = 1.0f;
 
         using var engine = new TelemetryEngine(cfg, () => true);
         engine.EngageOutput();
@@ -1421,12 +1420,14 @@ public sealed class TelemetryCoreTests
             DirectStickAngles = true,
             IsSessionRunning = true,
             IsDataValid = true,
-            Throttle = throttle
+            Throttle = throttle,
+            EngineRpm = throttle <= 0.02f ? 0f : 1200f + throttle * 6600f,
+            EngineMaxRpm = 10000f
         };
 
         const float dt = 0.01f; // 100 Hz
 
-        // 1. At 0% throttle -> ZERO motion micro-vibration and ZERO ButtKicker hum!
+        // 1. At 0% throttle -> ZERO motion micro-vibration and ZERO ButtKicker Engine RPM!
         TelemetryFrame idleOut = MakeFrame(0f);
         float maxIdleHeave = 0f;
         for (int i = 0; i < 80; i++)
@@ -1435,10 +1436,10 @@ public sealed class TelemetryCoreTests
             maxIdleHeave = System.Math.Max(maxIdleHeave, MathF.Abs(idleOut.LocalHeaveMs2));
         }
         Assert.Equal(0f, maxIdleHeave, 4);
-        Assert.Equal(0f, idleOut.SuspVelRL, 4);
-        Assert.False(idleOut.IsFlightRumbleActive);
+        Assert.Equal(0f, idleOut.EngineRpm, 4);
+        Assert.False(idleOut.ActiveEffects.HasFlag(ActiveOutputEffects.MotionEngineRumble));
 
-        // 2. Steady 50% throttle -> faster jet-turbine oscillation (>12 Hz => >24 zero crossings per sec)
+        // 2. Steady 50% throttle -> crisp oscillation (>=9 Hz => >=18 zero crossings per sec)
         for (int i = 0; i < 120; i++)
             engine.ProcessFrame(MakeFrame(0.50f), dt);
 
@@ -1456,11 +1457,11 @@ public sealed class TelemetryCoreTests
                 prevSign = sign;
         }
         float steady50Rms = MathF.Sqrt(steady50SumSq / 100f);
-        Assert.True(zeroCrossings >= 18, $"Expected jet-turbine frequency (>=9 Hz => >=18 zero crossings/sec), got {zeroCrossings}");
-        Assert.True(steady50Rms > 0.35f, $"Expected clear steady 50% turbine RMS for physical rig actuators, got {steady50Rms:F3}");
+        Assert.True(zeroCrossings >= 18, $"Expected crisp engine frequency (>=9 Hz => >=18 zero crossings/sec), got {zeroCrossings}");
+        Assert.True(steady50Rms > 0.35f, $"Expected clear steady 50% Engine RPM RMS for physical rig actuators, got {steady50Rms:F3}");
         Assert.Equal("STECS: Axis Z", HotasBindingSettings.FormatThrottleBindingDisplay("VKBsim STECS THROTTLE MAX", 2));
 
-        // 3. Accelerating smoothly across 50% (0.35 -> 0.65) -> average rumble around 50% must EXCEED steady 50% baseline!
+        // 3. Accelerating smoothly across 50% (0.35 -> 0.65) -> average vibration must EXCEED steady 50% baseline!
         for (int i = 0; i < 120; i++)
             engine.ProcessFrame(MakeFrame(0.35f), dt);
 
@@ -1473,9 +1474,9 @@ public sealed class TelemetryCoreTests
         }
         float accelRms = MathF.Sqrt(accelSumSq / 40f);
         Assert.True(accelRms > steady50Rms * 1.15f,
-            $"Expected accelerating turbine RMS ({accelRms:F3}) to exceed steady 50% baseline ({steady50Rms:F3})");
+            $"Expected accelerating Engine RPM RMS ({accelRms:F3}) to exceed steady 50% baseline ({steady50Rms:F3})");
 
-        // 4. Decelerating smoothly across 50% (0.65 -> 0.35) -> average rumble must DIP BELOW steady 50% baseline!
+        // 4. Decelerating smoothly across 50% (0.65 -> 0.35) -> average vibration must DIP BELOW steady 50% baseline!
         for (int i = 0; i < 120; i++)
             engine.ProcessFrame(MakeFrame(0.65f), dt);
 
@@ -1488,7 +1489,7 @@ public sealed class TelemetryCoreTests
         }
         float decelRms = MathF.Sqrt(decelSumSq / 40f);
         Assert.True(decelRms < steady50Rms * 0.88f,
-            $"Expected decelerating turbine RMS ({decelRms:F3}) to dip below steady 50% baseline ({steady50Rms:F3})");
+            $"Expected decelerating Engine RPM RMS ({decelRms:F3}) to dip below steady 50% baseline ({steady50Rms:F3})");
 
         // 5. Stop moving throttle at 50% -> smoothly settles right back to the 50% steady baseline!
         for (int i = 0; i < 150; i++)
@@ -1510,13 +1511,11 @@ public sealed class TelemetryCoreTests
         var cfg = new AppConfig();
         cfg.Tuning.MasterGain = 1.0f;
         cfg.Tuning.SoftStartSeconds = 0.05f;
-        cfg.Tuning.EnableFlightAmbientRumble = true;
-        cfg.Tuning.FlightRumbleGate = FlightRumbleGateMode.AlwaysWhenEngaged;
 
-        // Example requested by user: Engine Rumble & Missiles OFF (0.00x) on Motion Rig,
+        // Example requested by user: Engine RPM Vibration & Missiles OFF (0.00x) on Motion Rig,
         // but ON for ButtKicker AND MOZA AB9 Stick FFB!
-        cfg.Tuning.FlightRumbleMotionStrength = 0.0f;
-        cfg.Tuning.FlightRumbleButtKickerStrength = 1.0f;
+        cfg.Tuning.EngineRpmMotionStrength = 0.0f;
+        cfg.Tuning.EngineRpmIntensity = 1.0f;
         cfg.Tuning.MissileLaunchStrength = 0.0f;
         cfg.Tuning.MissileShakerIntensity = 1.0f;
         cfg.Tuning.HapticsStrength = 1.0f;
@@ -1539,10 +1538,12 @@ public sealed class TelemetryCoreTests
             DirectStickAngles = true,
             IsSessionRunning = true,
             IsDataValid = true,
-            Throttle = 0.70f
+            Throttle = 0.70f,
+            EngineRpm = 6200f,
+            EngineMaxRpm = 10000f
         };
 
-        // 1. Settle steady flight: Motion Rig heave/sway = EXACT 0, ButtKicker hum > 0, Stick FFB turbine hum > 0
+        // 1. Settle steady flight: Motion Rig heave/sway = EXACT 0, ButtKicker EngineRpm > 0, Stick FFB Engine RPM > 0
         TelemetryFrame processed = steadyFlightRaw;
         StickFfbCommand ffb = StickFfbCommand.Zero;
         for (int i = 0; i < 100; i++)
@@ -1553,11 +1554,11 @@ public sealed class TelemetryCoreTests
 
         Assert.Equal(0f, processed.LocalHeaveMs2, 4);
         Assert.Equal(0f, processed.LocalSwayMs2, 4);
-        Assert.True(processed.SuspVelRL > 0.15f, $"Expected ButtKicker engine hum even with Motion Rig engine rumble at 0.00x, got {processed.SuspVelRL:F3}");
-        Assert.True(ffb.EngineVibMagnitude > 0.01f, $"Expected Stick FFB turbine hum even with Motion Rig engine rumble at 0.00x, got {ffb.EngineVibMagnitude:F3}");
-        Assert.Contains("TURBINE", ffb.ActiveCueSummary);
+        Assert.True(processed.EngineRpm > 5000f, $"Expected ButtKicker Engine RPM even with Motion Rig Engine RPM at 0.00x, got {processed.EngineRpm:F0}");
+        Assert.True(ffb.EngineVibMagnitude > 0.01f, $"Expected Stick FFB Engine RPM vibration even with Motion Rig at 0.00x, got {ffb.EngineVibMagnitude:F3}");
+        Assert.Contains("ENGINE RPM", ffb.ActiveCueSummary);
         Assert.False(processed.ActiveEffects.HasFlag(ActiveOutputEffects.MotionEngineRumble));
-        Assert.True(processed.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerEngineHum));
+        Assert.True(processed.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerEngineRpm));
         Assert.True(ffb.ActiveEffects.HasFlag(ActiveStickFfbEffects.EngineHum));
 
         // 2. Fire missile with Motion Rig MissileLaunchStrength = 0.00x -> Motion Rig surge/heave = 0, ButtKicker & Stick FFB BOTH fire!
@@ -1575,7 +1576,7 @@ public sealed class TelemetryCoreTests
         Assert.True(missileProc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerMissileShaker));
         Assert.True(missileFfb.ActiveEffects.HasFlag(ActiveStickFfbEffects.MissileKick));
 
-        // 3. Stick FFB Engine Hum (0.00x) vs Drift/High-G Buffet (1.00x) are independently decoupled!
+        // 3. Stick FFB Engine RPM (0.00x) vs Drift/High-G Buffet (1.00x) are independently decoupled!
         cfg.StickFfb.EngineAndBuffetGain = 0.0f;
         cfg.StickFfb.BuffetGain = 1.0f;
         var steadyNoHumFfb = synth.Synthesize(steadyFlightRaw, processed, cfg.StickFfb, isEmergencyParked: false, dt, motionEnabled: true);
@@ -1584,7 +1585,7 @@ public sealed class TelemetryCoreTests
 
         var driftRaw = steadyFlightRaw with { DriftActive = true };
         var driftFfb = synth.Synthesize(driftRaw, processed, cfg.StickFfb, isEmergencyParked: false, dt, motionEnabled: true);
-        Assert.True(driftFfb.EngineVibMagnitude > 0.05f, "Expected independent Stick FFB Drift/High-G buffet when Engine Hum is 0.00x");
+        Assert.True(driftFfb.EngineVibMagnitude > 0.05f, "Expected independent Stick FFB Drift/High-G buffet when Engine RPM is 0.00x");
         Assert.Contains("BUFFET", driftFfb.ActiveCueSummary);
         Assert.True(driftFfb.ActiveEffects.HasFlag(ActiveStickFfbEffects.DriftSkidBuffet));
         Assert.False(driftFfb.ActiveEffects.HasFlag(ActiveStickFfbEffects.EngineHum));

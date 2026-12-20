@@ -345,7 +345,7 @@ public sealed class SimulatorTelemetrySource : ITelemetrySource
         SpeedKmh = 0f,
         Throttle = 0f,
         BoostLevel = 0.7f,
-        EngineRpm = 1800f,
+        EngineRpm = 0f,
         EngineMaxRpm = 10000f,
         Gear = "1",
         VehicleName = "T-65B X-Wing (Test Sim)",

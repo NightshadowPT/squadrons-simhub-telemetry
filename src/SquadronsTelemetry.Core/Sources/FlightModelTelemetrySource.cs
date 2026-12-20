@@ -233,8 +233,9 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         _worldPosition.X += MathF.Sin(yawRad) * _directSpeedMps * dt;
 
         float speedKmh = _directSpeedMps * 3.6f;
-        float rpm = 1400f + effThrottle * (spec.MaxRpm - 3600f) + (boostActive ? 2200f : 0f) + (driftActive ? 700f : 0f);
-        rpm = System.Math.Clamp(rpm, 1000f, spec.MaxRpm);
+        float rpm = (effThrottle <= 0.02f && !boostActive && !driftActive)
+            ? 0f
+            : System.Math.Clamp(1200f + effThrottle * (spec.MaxRpm - 3400f) + (boostActive ? 2200f : 0f) + (driftActive ? 700f : 0f), 0f, spec.MaxRpm);
 
         return new TelemetryFrame
         {
@@ -349,8 +350,9 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         var (pitchDeg, yawDeg, rollDeg) = AngleMath.ExtractSimHubEulerDegrees(_orientation);
         float speedKmh = _worldVelocity.Length() * 3.6f;
 
-        float rpm = 1600f + effThrottle * (spec.MaxRpm - 3800f) + (boostActive ? 2200f : 0f) + (driftActive ? 700f : 0f);
-        rpm = System.Math.Clamp(rpm, 1000f, spec.MaxRpm);
+        float rpm = (effThrottle <= 0.02f && !boostActive && !driftActive)
+            ? 0f
+            : System.Math.Clamp(1200f + effThrottle * (spec.MaxRpm - 3400f) + (boostActive ? 2200f : 0f) + (driftActive ? 700f : 0f), 0f, spec.MaxRpm);
 
         return new TelemetryFrame
         {
