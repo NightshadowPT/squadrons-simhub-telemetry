@@ -471,12 +471,14 @@ public sealed class TelemetryEngine : IDisposable
         float dynamicThrottleFactor = System.Math.Clamp(1.0f + _throttleDynamicMod, 0.58f, 1.48f);
         float throttleRumbleScale = baseThrottleLevel * dynamicThrottleFactor;
 
-        // Quicker phase-integrated jet-turbine frequencies (14..26 Hz primary shaft + 1.55x compressor harmonic)
-        float turbineFreqHz = 14.0f + 9.5f * throttle + System.Math.Clamp(_throttleDynamicMod * 6.5f, -2.5f, 3.5f);
+        // Jet-turbine frequencies tuned for real motion-rig actuator response (8.5..13.5 Hz primary shaft
+        // + 1.45x compressor harmonic — 2.5x..3.7x quicker than the old 3.6 Hz car chug, without losing
+        // displacement to 1/f^2 rolloff or SimHub's high-frequency motion filter!)
+        float turbineFreqHz = 8.5f + 4.2f * throttle + System.Math.Clamp(_throttleDynamicMod * 3.0f, -1.4f, 1.8f);
         const float TwoPi = MathF.PI * 2f;
         _turbinePhasePrimary = (_turbinePhasePrimary + TwoPi * turbineFreqHz * dt) % TwoPi;
-        _turbinePhaseHarmonic = (_turbinePhaseHarmonic + TwoPi * (turbineFreqHz * 1.55f) * dt) % TwoPi;
-        _turbinePhaseLateral = (_turbinePhaseLateral + TwoPi * (turbineFreqHz * 0.82f) * dt) % TwoPi;
+        _turbinePhaseHarmonic = (_turbinePhaseHarmonic + TwoPi * (turbineFreqHz * 1.45f) * dt) % TwoPi;
+        _turbinePhaseLateral = (_turbinePhaseLateral + TwoPi * (turbineFreqHz * 0.78f) * dt) % TwoPi;
 
         bool weaponFirePulse = false;
         if (!isRacing && raw.WeaponsFiring && active)
@@ -544,10 +546,10 @@ public sealed class TelemetryEngine : IDisposable
             ? System.Math.Clamp(tuning.FlightRumbleMotionStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale * gain
             : 0f;
         float rumbleHeaveMs2 = rigRumbleStr > 0.001f
-            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.68f + MathF.Sin(_turbinePhaseHarmonic) * 0.32f) * rigRumbleStr * 0.85f * tuning.HeaveGain, -0.95f, 0.95f)
+            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.72f + MathF.Sin(_turbinePhaseHarmonic) * 0.28f) * rigRumbleStr * 2.15f * tuning.HeaveGain, -2.6f, 2.6f)
             : 0f;
         float rumbleSwayMs2 = rigRumbleStr > 0.001f
-            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 0.42f * tuning.SwayGain, -0.55f, 0.55f)
+            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 1.10f * tuning.SwayGain, -1.4f, 1.4f)
             : 0f;
 
         // Hybrid Incoming Hit Impact (directional safety-bounded jolt on Surge, Sway, Heave)

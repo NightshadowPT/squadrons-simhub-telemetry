@@ -200,6 +200,11 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     private int _driftJoystickIndex = -1;
     private int _auxFireJoystickIndex = -1;
 
+    // Optional DirectInput8 separate throttle device (e.g. VKB STECS throttle paired with MOZA AB9 stick)
+    private string _throttleDeviceId = string.Empty;
+    private string _throttleDeviceName = string.Empty;
+    private int _throttleDirectInputAxisIndex = -1; // -1 = use primary JoystickIndex + ThrottleAxis
+
     // Optional DirectInput8 device identity per action (supports 128-button devices like VKB STECS, Virpil, WinWing, MOZA AB9)
     private string _primaryFireDeviceId = string.Empty;
     private string _primaryFireDeviceName = string.Empty;
@@ -263,6 +268,10 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     public int DriftJoystickIndex { get => _driftJoystickIndex; set => SetField(ref _driftJoystickIndex, value); }
     public int AuxFireJoystickIndex { get => _auxFireJoystickIndex; set => SetField(ref _auxFireJoystickIndex, value); }
 
+    public string ThrottleDeviceId { get => _throttleDeviceId; set => SetField(ref _throttleDeviceId, value ?? string.Empty); }
+    public string ThrottleDeviceName { get => _throttleDeviceName; set => SetField(ref _throttleDeviceName, value ?? string.Empty); }
+    public int ThrottleDirectInputAxisIndex { get => _throttleDirectInputAxisIndex; set => SetField(ref _throttleDirectInputAxisIndex, value); }
+
     public string PrimaryFireDeviceId { get => _primaryFireDeviceId; set => SetField(ref _primaryFireDeviceId, value ?? string.Empty); }
     public string PrimaryFireDeviceName { get => _primaryFireDeviceName; set => SetField(ref _primaryFireDeviceName, value ?? string.Empty); }
     public string BoostDeviceId { get => _boostDeviceId; set => SetField(ref _boostDeviceId, value ?? string.Empty); }
@@ -278,6 +287,26 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     public int AuxFireKeyVk { get => _auxFireKeyVk; set => SetField(ref _auxFireKeyVk, value); }
 
     public string ShipPresetName { get => _shipPresetName; set => SetField(ref _shipPresetName, value); }
+
+    public static string FormatAxisName(int axisIndex) => axisIndex switch
+    {
+        0 => "Axis X",
+        1 => "Axis Y",
+        2 => "Axis Z",
+        3 => "Axis Rx",
+        4 => "Axis Ry",
+        5 => "Axis Rz",
+        6 => "Slider 1",
+        7 => "Slider 2",
+        _ => $"Axis {axisIndex}"
+    };
+
+    public static string FormatThrottleBindingDisplay(string? deviceName, int diAxisIndex)
+    {
+        if (diAxisIndex >= 0 && !string.IsNullOrWhiteSpace(deviceName))
+            return $"{ShortenDeviceName(deviceName)}: {FormatAxisName(diAxisIndex)}";
+        return "Detect Throttle";
+    }
 
     public static string FormatButtonSlotName(int slot)
     {
@@ -460,6 +489,9 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         _boostJoystickIndex = _boostJoystickIndex,
         _driftJoystickIndex = _driftJoystickIndex,
         _auxFireJoystickIndex = _auxFireJoystickIndex,
+        _throttleDeviceId = _throttleDeviceId,
+        _throttleDeviceName = _throttleDeviceName,
+        _throttleDirectInputAxisIndex = _throttleDirectInputAxisIndex,
         _primaryFireDeviceId = _primaryFireDeviceId,
         _primaryFireDeviceName = _primaryFireDeviceName,
         _boostDeviceId = _boostDeviceId,
@@ -502,6 +534,9 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         BoostJoystickIndex = source.BoostJoystickIndex;
         DriftJoystickIndex = source.DriftJoystickIndex;
         AuxFireJoystickIndex = source.AuxFireJoystickIndex;
+        ThrottleDeviceId = source.ThrottleDeviceId;
+        ThrottleDeviceName = source.ThrottleDeviceName;
+        ThrottleDirectInputAxisIndex = source.ThrottleDirectInputAxisIndex;
         PrimaryFireDeviceId = source.PrimaryFireDeviceId;
         PrimaryFireDeviceName = source.PrimaryFireDeviceName;
         BoostDeviceId = source.BoostDeviceId;

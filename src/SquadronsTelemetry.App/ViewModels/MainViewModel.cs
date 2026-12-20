@@ -70,7 +70,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private DateTime _autosaveDeadlineUtc = DateTime.MaxValue;
     private string _perShipAutosaveStatus = "Auto-Save Per Ship: Active";
 
-    private enum ActionBindSlot { None = 0, PrimaryFire = 1, Boost = 2, Drift = 3, AuxFire = 4 }
+    private enum ActionBindSlot { None = 0, PrimaryFire = 1, Boost = 2, Drift = 3, AuxFire = 4, ThrottleAxis = 5 }
     private ActionBindSlot _listeningBindSlot = ActionBindSlot.None;
     private DateTime _bindListenExpiresUtc = DateTime.MinValue;
     private WindowsInputReader.ButtonCaptureBaseline? _bindBaseline;
@@ -165,7 +165,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         TestHitImpactCommand = new RelayCommand(TestHitImpact);
         StartBindBtnCommand = new RelayCommand(StartBindSlot);
         ClearBindBtnCommand = new RelayCommand(ClearBindSlot);
-        CancelBindListenCommand = new RelayCommand(() => CancelBindListen("Button binding canceled."));
+        StartBindThrottleCommand = new RelayCommand(StartBindThrottleAxis);
+        ClearBindThrottleCommand = new RelayCommand(ClearBindThrottleAxis);
+        CancelBindListenCommand = new RelayCommand(() => CancelBindListen("Binding canceled."));
         ResetCurrentShipHotasCommand = new RelayCommand(ResetCurrentShipHotas);
         ResetFlightAttitudeCommand = new RelayCommand(() => _flightModelSource.ResetFlightState());
         InstallMamePluginCommand = new RelayCommand(InstallMamePlugin);
@@ -527,18 +529,25 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand TestHitImpactCommand { get; }
     public RelayCommand StartBindBtnCommand { get; }
     public RelayCommand ClearBindBtnCommand { get; }
+    public RelayCommand StartBindThrottleCommand { get; }
+    public RelayCommand ClearBindThrottleCommand { get; }
     public RelayCommand CancelBindListenCommand { get; }
     public RelayCommand ResetCurrentShipHotasCommand { get; }
     public RelayCommand ResetFlightAttitudeCommand { get; }
     public RelayCommand InstallMamePluginCommand { get; }
     public RelayCommand OpenHooksFolderCommand { get; }
 
-    // ── 1-Click Listen-to-Bind Action Button State ────────────────────────────
+    // ── 1-Click Listen-to-Bind Action Button & Throttle Axis State ───────────
     public bool IsListeningForBind => _listeningBindSlot != ActionBindSlot.None;
     public bool IsListeningBtn1 => _listeningBindSlot == ActionBindSlot.PrimaryFire;
     public bool IsListeningBtn2 => _listeningBindSlot == ActionBindSlot.Boost;
     public bool IsListeningBtn3 => _listeningBindSlot == ActionBindSlot.Drift;
     public bool IsListeningBtn4 => _listeningBindSlot == ActionBindSlot.AuxFire;
+    public bool IsListeningThrottle => _listeningBindSlot == ActionBindSlot.ThrottleAxis;
+
+    public string ThrottleBindButtonText => IsListeningThrottle
+        ? "MOVE THROTTLE..."
+        : HotasBindingSettings.FormatThrottleBindingDisplay(Config.Hotas.ThrottleDeviceName, Config.Hotas.ThrottleDirectInputAxisIndex);
 
     public string Btn1BindingDisplay => IsListeningBtn1
         ? "PRESS BTN / KEY..."
@@ -553,9 +562,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ? "PRESS BTN / KEY..."
         : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.AuxFireButton, Config.Hotas.AuxFireKeyVk, Config.Hotas.AuxFireJoystickIndex, Config.Hotas.JoystickIndex, Config.Hotas.AuxFireDeviceName);
 
-    public string BindListenHintText => IsListeningForBind
-        ? $"Listening for {GetBindSlotDisplayName(_listeningBindSlot)} — press ANY button/hat on ANY USB stick/throttle (AB9, VKB STECS, etc.) or keyboard key (Esc cancels)..."
-        : "Click any action button below, then press a button on ANY USB controller (AB9, VKB STECS, throttle, gamepad) or keyboard key (auto-saves per ship).";
+    public string BindListenHintText => IsListeningThrottle
+        ? "Listening for Throttle Axis — slide your VKB STECS / USB throttle lever forward or back (Esc cancels)..."
+        : (IsListeningForBind
+            ? $"Listening for {GetBindSlotDisplayName(_listeningBindSlot)} — press ANY button/hat on ANY USB stick/throttle (AB9, VKB STECS, etc.) or keyboard key (Esc cancels)..."
+            : "Click any action button below (or Detect Throttle above), then press a button/lever on ANY USB controller (AB9, VKB STECS, etc.) or keyboard key (auto-saves per ship).");
 
     // ── Genre-Aware Dynamic Labels ────────────────────────────────────────────
     public bool IsRacingGenre => _liveFrame.Genre == GameGenre.ArcadeRacing || _selectedGameProfile.Genre == GameGenre.ArcadeRacing;
@@ -1408,6 +1419,48 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ScheduleDebouncedAutosave();
     }
 
+    private void StartBindThrottleAxis()
+    {
+        if (_listeningBindSlot == ActionBindSlot.ThrottleAxis)
+        {
+            CancelBindListen("Throttle axis detection canceled.");
+            return;
+        }
+
+        _inputReader.EndInputCapture();
+        _bindBaseline = null;
+        _inputReader.BeginThrottleAxisCapture();
+        _listeningBindSlot = ActionBindSlot.ThrottleAxis;
+        _bindListenExpiresUtc = DateTime.UtcNow.AddSeconds(10.0);
+        NotifyActionBindingDisplayProperties();
+        SaveBanner = BindListenHintText;
+    }
+
+    private void ClearBindThrottleAxis()
+    {
+        if (_listeningBindSlot == ActionBindSlot.ThrottleAxis)
+        {
+            _listeningBindSlot = ActionBindSlot.None;
+            _inputReader.EndThrottleAxisCapture();
+        }
+
+        _suppressHotasAutosave = true;
+        try
+        {
+            Config.Hotas.ThrottleDeviceId = string.Empty;
+            Config.Hotas.ThrottleDeviceName = string.Empty;
+            Config.Hotas.ThrottleDirectInputAxisIndex = -1;
+        }
+        finally
+        {
+            _suppressHotasAutosave = false;
+        }
+
+        FlushAutosaveNow();
+        NotifyActionBindingDisplayProperties();
+        SaveBanner = $"Reset throttle axis to primary stick (saved for {Config.Hotas.ShipPresetName})";
+    }
+
     private void StartBindSlot(object? parameter)
     {
         ActionBindSlot slot = ParseBindSlot(parameter);
@@ -1421,6 +1474,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return;
         }
 
+        _inputReader.EndThrottleAxisCapture();
         _bindBaseline = _inputReader.CaptureAllInputBaselines();
         _listeningBindSlot = slot;
         _bindListenExpiresUtc = DateTime.UtcNow.AddSeconds(10.0);
@@ -1455,6 +1509,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _listeningBindSlot = ActionBindSlot.None;
         _bindBaseline = null;
         _inputReader.EndInputCapture();
+        _inputReader.EndThrottleAxisCapture();
         NotifyActionBindingDisplayProperties();
         if (!string.IsNullOrWhiteSpace(bannerMessage))
             SaveBanner = bannerMessage;
@@ -1478,9 +1533,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         if (virtualKey == 0x1B) // Esc cancels
         {
-            CancelBindListen("Button binding canceled.");
+            CancelBindListen("Binding canceled.");
             return true;
         }
+
+        // Throttle axis capture only binds analog USB axes, not keyboard keys
+        if (_listeningBindSlot == ActionBindSlot.ThrottleAxis)
+            return true;
 
         ActionBindSlot slot = _listeningBindSlot;
         _listeningBindSlot = ActionBindSlot.None;
@@ -1511,7 +1570,37 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         if (DateTime.UtcNow >= _bindListenExpiresUtc)
         {
-            CancelBindListen("Listen timed out — click a button again to bind.");
+            CancelBindListen("Listen timed out — click again to bind.");
+            return;
+        }
+
+        if (_listeningBindSlot == ActionBindSlot.ThrottleAxis)
+        {
+            var movedAxis = _inputReader.PollCapturedThrottleAxis();
+            if (movedAxis is not { } ax)
+                return;
+
+            _listeningBindSlot = ActionBindSlot.None;
+            _inputReader.EndThrottleAxisCapture();
+
+            _suppressHotasAutosave = true;
+            try
+            {
+                Config.Hotas.ThrottleDeviceId = ax.DeviceGuid;
+                Config.Hotas.ThrottleDeviceName = ax.DeviceName;
+                Config.Hotas.ThrottleDirectInputAxisIndex = ax.AxisIndex;
+                if (ax.AxisIndex >= 0 && ax.AxisIndex < AxisSlotNames.Length)
+                    Config.Hotas.ThrottleAxis = ax.AxisIndex;
+            }
+            finally
+            {
+                _suppressHotasAutosave = false;
+            }
+
+            FlushAutosaveNow();
+            NotifyActionBindingDisplayProperties();
+            string label = HotasBindingSettings.FormatThrottleBindingDisplay(ax.DeviceName, ax.AxisIndex);
+            SaveBanner = $"Bound Throttle Axis → {label} (saved for {Config.Hotas.ShipPresetName})";
             return;
         }
 
@@ -1700,6 +1789,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(IsListeningBtn2));
         OnPropertyChanged(nameof(IsListeningBtn3));
         OnPropertyChanged(nameof(IsListeningBtn4));
+        OnPropertyChanged(nameof(IsListeningThrottle));
+        OnPropertyChanged(nameof(ThrottleBindButtonText));
         OnPropertyChanged(nameof(Btn1BindingDisplay));
         OnPropertyChanged(nameof(Btn2BindingDisplay));
         OnPropertyChanged(nameof(Btn3BindingDisplay));

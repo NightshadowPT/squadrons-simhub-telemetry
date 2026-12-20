@@ -202,6 +202,117 @@ public sealed class DirectInputButtonHub : IDisposable
         }
     }
 
+    public readonly record struct CapturedDeviceAxis(
+        string DeviceGuid,
+        string DeviceName,
+        int AxisIndex);
+
+    private Dictionary<string, int[]>? _axisCaptureBaselines;
+
+    /// <summary>
+    /// Reads a normalized 0..1 axis value from a bound DirectInput controller (e.g. a separate VKB STECS throttle
+    /// paired with a MOZA AB9 stick).
+    /// </summary>
+    public bool TryGetAxisNormalized01(string? deviceGuid, string? deviceName, int axisIndex, bool invert, out float value01)
+    {
+        value01 = 0f;
+        if (axisIndex < 0 || axisIndex >= AxisCount)
+            return false;
+
+        lock (_lock)
+        {
+            if (_disposed || _devices.Count == 0)
+                return false;
+
+            DeviceEntry? match = FindDeviceLocked(deviceGuid, deviceName);
+            if (match == null || !match.IsValid)
+                return false;
+
+            float norm = System.Math.Clamp(match.Axes[axisIndex] / 65535f, 0f, 1f);
+            value01 = invert ? (1f - norm) : norm;
+            return true;
+        }
+    }
+
+    public void BeginAxisCapture()
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+                return;
+
+            RefreshDevicesLocked(forceReapplyCoopLevel: false);
+            PollAllLocked();
+
+            var snap = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in _devices)
+            {
+                var arr = new int[AxisCount];
+                if (d.IsValid)
+                    Array.Copy(d.Axes, arr, AxisCount);
+                else
+                    Array.Fill(arr, 32767);
+                snap[d.InstanceGuidString] = arr;
+            }
+            _axisCaptureBaselines = snap;
+        }
+    }
+
+    public void EndAxisCapture()
+    {
+        lock (_lock)
+        {
+            _axisCaptureBaselines = null;
+        }
+    }
+
+    /// <summary>
+    /// Detects the first DirectInput axis across ANY connected USB controller (VKB STECS, Warthog, pedals, etc.)
+    /// that moves by at least ~15% full travel from its starting position.
+    /// </summary>
+    public CapturedDeviceAxis? PollCapturedAxis()
+    {
+        lock (_lock)
+        {
+            if (_disposed || _axisCaptureBaselines == null || _devices.Count == 0)
+                return null;
+
+            PollAllLocked();
+
+            int bestDelta = 10000; // ~15% of 65535 full range
+            CapturedDeviceAxis? best = null;
+
+            foreach (var d in _devices)
+            {
+                if (!d.IsValid)
+                    continue;
+
+                if (!_axisCaptureBaselines.TryGetValue(d.InstanceGuidString, out var baseAxes))
+                {
+                    baseAxes = new int[AxisCount];
+                    Array.Copy(d.Axes, baseAxes, AxisCount);
+                    _axisCaptureBaselines[d.InstanceGuidString] = baseAxes;
+                    continue;
+                }
+
+                for (int a = 0; a < AxisCount; a++)
+                {
+                    int delta = System.Math.Abs(d.Axes[a] - baseAxes[a]);
+                    if (delta > bestDelta)
+                    {
+                        bestDelta = delta;
+                        best = new CapturedDeviceAxis(d.InstanceGuidString, d.ProductName, a);
+                    }
+                }
+            }
+
+            if (best != null)
+                _axisCaptureBaselines = null;
+
+            return best;
+        }
+    }
+
     /// <summary>
     /// Starts a 100 Hz latched listen-to-bind capture session across ALL attached DirectInput controllers.
     /// Snapshots every button (1..128), POV hat (1..4), and axis (0..7) so already-held toggle switches

@@ -218,9 +218,19 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                 float roll = ApplyDeadzone(GetAxis(axes, bindings.RollAxis), bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f);
                 float yaw = ApplyDeadzone(GetAxis(axes, bindings.YawAxis), bindings.Deadzone) * (bindings.InvertYawAxis ? -1f : 1f);
 
-                float rawThrottle = GetAxis(axes, bindings.ThrottleAxis);
-                if (bindings.InvertThrottleAxis) rawThrottle = -rawThrottle;
-                float throttle = System.Math.Clamp((rawThrottle + 1f) * 0.5f, 0f, 1f);
+                float throttle;
+                if (bindings.ThrottleDirectInputAxisIndex >= 0 &&
+                    (!string.IsNullOrWhiteSpace(bindings.ThrottleDeviceId) || !string.IsNullOrWhiteSpace(bindings.ThrottleDeviceName)) &&
+                    _diHub.TryGetAxisNormalized01(bindings.ThrottleDeviceId, bindings.ThrottleDeviceName, bindings.ThrottleDirectInputAxisIndex, bindings.InvertThrottleAxis, out float diThrottle))
+                {
+                    throttle = diThrottle;
+                }
+                else
+                {
+                    float rawThrottle = GetAxis(axes, bindings.ThrottleAxis);
+                    if (bindings.InvertThrottleAxis) rawThrottle = -rawThrottle;
+                    throttle = System.Math.Clamp((rawThrottle + 1f) * 0.5f, 0f, 1f);
+                }
 
                 float brake = 0f;
                 if (bindings.BrakeAxis >= 0 && bindings.BrakeAxis < axes.Length)
@@ -378,12 +388,20 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                 if (IsVirtualKeyDown(driftVk)) keys.Add($"Drift({HotasBindingSettings.FormatVirtualKeyName(driftVk)})");
                 if (IsVirtualKeyDown(auxVk)) keys.Add($"Aux({HotasBindingSettings.FormatVirtualKeyName(auxVk)})");
 
+                float throttleVal = _keyboardThrottle;
+                if (bindings.ThrottleDirectInputAxisIndex >= 0 &&
+                    (!string.IsNullOrWhiteSpace(bindings.ThrottleDeviceId) || !string.IsNullOrWhiteSpace(bindings.ThrottleDeviceName)) &&
+                    _diHub.TryGetAxisNormalized01(bindings.ThrottleDeviceId, bindings.ThrottleDeviceName, bindings.ThrottleDirectInputAxisIndex, bindings.InvertThrottleAxis, out float diKbThrottle))
+                {
+                    throttleVal = diKbThrottle;
+                }
+
                 return new FlightControlInput
                 {
                     Pitch = pitch,
                     Roll = roll,
                     Yaw = yaw,
-                    Throttle = _keyboardThrottle,
+                    Throttle = throttleVal,
                     Brake = brake,
                     BoostHeld = boost,
                     DriftHeld = drift,
@@ -402,6 +420,10 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
 
         return new FlightControlInput { ActiveDeviceName = "None", HasActiveDevice = false };
     }
+
+    public void BeginThrottleAxisCapture() => _diHub.BeginAxisCapture();
+    public void EndThrottleAxisCapture() => _diHub.EndAxisCapture();
+    public DirectInputButtonHub.CapturedDeviceAxis? PollCapturedThrottleAxis() => _diHub.PollCapturedAxis();
 
     /// <summary>
     /// Starts a 100 Hz latched DirectInput8 capture session across ALL attached USB HID controllers

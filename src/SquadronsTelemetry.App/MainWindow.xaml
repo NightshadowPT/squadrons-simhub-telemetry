@@ -946,7 +946,35 @@
 
                                         <StackPanel Margin="10,0,0,8">
                                             <TextBlock Text="{Binding ThrottleOrGasAxisLabel}" Style="{StaticResource MutedLabel}"/>
-                                            <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.ThrottleAxis}" Margin="0,3,0,2"/>
+                                            <Grid Margin="0,3,0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ComboBox Grid.Column="0" ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.ThrottleAxis}"/>
+                                                <Button Grid.Column="1"
+                                                        Content="{Binding ThrottleBindButtonText}"
+                                                        Command="{Binding StartBindThrottleCommand}"
+                                                        FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="SemiBold"
+                                                        Padding="8,4" Margin="4,0,0,0"
+                                                        ToolTip="Click, then move your separate USB throttle lever (e.g., VKB STECS) to bind it automatically!">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsListeningThrottle}" Value="True">
+                                                                    <Setter Property="Background" Value="#B45309"/>
+                                                                    <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <Button Grid.Column="2" Content="×" Command="{Binding ClearBindThrottleCommand}"
+                                                        Width="22" Padding="0" Margin="3,0,0,0" FontSize="11"
+                                                        ToolTip="Reset throttle axis back to primary joystick"/>
+                                            </Grid>
                                             <CheckBox Content="{Binding ThrottleOrGasInvertLabel}" IsChecked="{Binding Config.Hotas.InvertThrottleAxis}"/>
                                         </StackPanel>
 

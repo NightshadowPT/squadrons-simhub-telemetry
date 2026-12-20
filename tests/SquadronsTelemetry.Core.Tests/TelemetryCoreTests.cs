@@ -1456,8 +1456,9 @@ public sealed class TelemetryCoreTests
                 prevSign = sign;
         }
         float steady50Rms = MathF.Sqrt(steady50SumSq / 100f);
-        Assert.True(zeroCrossings >= 28, $"Expected jet-turbine frequency (>14 Hz => >=28 zero crossings/sec), got {zeroCrossings}");
-        Assert.True(steady50Rms > 0.15f, $"Expected clear steady 50% turbine RMS, got {steady50Rms:F3}");
+        Assert.True(zeroCrossings >= 18, $"Expected jet-turbine frequency (>=9 Hz => >=18 zero crossings/sec), got {zeroCrossings}");
+        Assert.True(steady50Rms > 0.35f, $"Expected clear steady 50% turbine RMS for physical rig actuators, got {steady50Rms:F3}");
+        Assert.Equal("STECS: Axis Z", HotasBindingSettings.FormatThrottleBindingDisplay("VKBsim STECS THROTTLE MAX", 2));
 
         // 3. Accelerating smoothly across 50% (0.35 -> 0.65) -> average rumble around 50% must EXCEED steady 50% baseline!
         for (int i = 0; i < 120; i++)
