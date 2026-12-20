@@ -10,8 +10,20 @@ namespace SquadronsTelemetry.Windows.Input;
 /// 2) XInput (Xbox / standard gamepads)
 /// 3) Keyboard / Mouse fallback (W/S/A/D, Arrow keys, Shift=Boost, C=Drift, Space/LMB=Fire)
 /// </summary>
-public sealed class WindowsInputReader : IFlightInputProvider
+public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
 {
+    public sealed class ButtonCaptureBaseline
+    {
+        public required Dictionary<string, bool[]> DirectInputSlots { get; init; }
+        public required uint[] WinMmMasks { get; init; }
+    }
+
+    public readonly record struct CapturedControllerInput(
+        string DeviceGuid,
+        string DeviceName,
+        int WinMmJoystickIndex,
+        int ButtonNumber);
+
     private const uint JOY_RETURNALL = 0x000000FF;
     private const int JOYERR_NOERROR = 0;
 
@@ -99,11 +111,27 @@ public sealed class WindowsInputReader : IFlightInputProvider
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
+    private readonly DirectInputButtonHub _diHub = new();
     private float _keyboardThrottle = 0.5f;
+
+    public void SetWindowHandle(IntPtr hwnd) => _diHub.SetWindowHandle(hwnd);
 
     public IReadOnlyList<string> EnumerateDevices()
     {
         var list = new List<string>();
+
+        // 1. Enumerate all DirectInput8 controllers (supports 128-button devices like VKB STECS, MOZA AB9, Virpil, WinWing)
+        try
+        {
+            foreach (string diDev in _diHub.EnumerateDeviceDescriptions())
+                list.Add(diDev);
+        }
+        catch
+        {
+            // DirectInput unavailable
+        }
+
+        // 2. Also list WinMM axis indices [0..15] for axis slot reference
         try
         {
             uint max = System.Math.Min(joyGetNumDevs(), 16u);
@@ -117,11 +145,11 @@ public sealed class WindowsInputReader : IFlightInputProvider
             {
                 if (joyGetPosEx(i, ref info) == JOYERR_NOERROR)
                 {
-                    string name = $"Joystick #{i}";
+                    string name = $"[WinMM {i}] Joystick #{i}";
                     if (joyGetDevCapsW(i, out var caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR &&
                         !string.IsNullOrWhiteSpace(caps.szPname))
                     {
-                        name = $"[{i}] {caps.szPname} ({caps.wNumAxes} axes, {caps.wNumButtons} btns)";
+                        name = $"[WinMM {i}] {caps.szPname} ({caps.wNumAxes} axes, {caps.wNumButtons} btns)";
                     }
                     list.Add(name);
                 }
@@ -153,7 +181,10 @@ public sealed class WindowsInputReader : IFlightInputProvider
 
     public FlightControlInput ReadInput(HotasBindingSettings bindings)
     {
-        // 1. Try WinMM HOTAS / Joystick first
+        // Always poll DirectInput8 multi-device hub (covers VKB STECS 128 buttons, MOZA AB9, button boxes, etc.)
+        _diHub.PollAll();
+
+        // 1. Try WinMM HOTAS / Joystick for primary axes + combined multi-device buttons
         try
         {
             var joy = new JOYINFOEX
@@ -198,16 +229,21 @@ public sealed class WindowsInputReader : IFlightInputProvider
                     brake = System.Math.Clamp((rawBrake + 1f) * 0.5f, 0f, 1f);
                 }
 
-                bool fire1 = IsActionJoyButtonDown(joyId, joy.dwButtons, bindings.PrimaryFireJoystickIndex, bindings.PrimaryFireButton);
-                bool boost = IsActionJoyButtonDown(joyId, joy.dwButtons, bindings.BoostJoystickIndex, bindings.BoostButton);
-                bool drift = IsActionJoyButtonDown(joyId, joy.dwButtons, bindings.DriftJoystickIndex, bindings.DriftButton);
-                bool fire2 = IsActionJoyButtonDown(joyId, joy.dwButtons, bindings.AuxFireJoystickIndex, bindings.AuxFireButton);
+                bool fire1 = EvaluateActionButton(joyId, devName, joy.dwButtons, bindings.PrimaryFireDeviceId, bindings.PrimaryFireDeviceName, bindings.PrimaryFireJoystickIndex, bindings.PrimaryFireButton);
+                bool boost = EvaluateActionButton(joyId, devName, joy.dwButtons, bindings.BoostDeviceId, bindings.BoostDeviceName, bindings.BoostJoystickIndex, bindings.BoostButton);
+                bool drift = EvaluateActionButton(joyId, devName, joy.dwButtons, bindings.DriftDeviceId, bindings.DriftDeviceName, bindings.DriftJoystickIndex, bindings.DriftButton);
+                bool fire2 = EvaluateActionButton(joyId, devName, joy.dwButtons, bindings.AuxFireDeviceId, bindings.AuxFireDeviceName, bindings.AuxFireJoystickIndex, bindings.AuxFireButton);
 
                 var pressedList = new List<string>();
-                for (int b = 1; b <= 32; b++)
+                // Show live pressed buttons from ALL DirectInput devices (VKB STECS, MOZA AB9, button boxes, etc.)
+                _diHub.AppendAllPressedButtons(pressedList, maxToAdd: 6);
+                if (pressedList.Count == 0)
                 {
-                    if (IsJoyButtonDown(joy.dwButtons, b))
-                        pressedList.Add($"Btn #{b}");
+                    for (int b = 1; b <= 32; b++)
+                    {
+                        if (IsJoyButtonDown(joy.dwButtons, b))
+                            pressedList.Add($"Btn #{b}");
+                    }
                 }
 
                 // Check custom bound keyboard keys (always active when an action is explicitly bound to a keyboard key,
@@ -329,16 +365,17 @@ public sealed class WindowsInputReader : IFlightInputProvider
                 int driftVk = bindings.DriftKeyVk > 0 ? bindings.DriftKeyVk : 0x43;
                 int auxVk = bindings.AuxFireKeyVk > 0 ? bindings.AuxFireKeyVk : 0x46;
 
-                bool boost = IsVirtualKeyDown(boostVk);
-                bool drift = IsVirtualKeyDown(driftVk);
-                bool fire = IsVirtualKeyDown(fireVk) || (fireVk == 0x20 && IsKeyDown(0x01));
-                bool aux = IsVirtualKeyDown(auxVk) || (auxVk == 0x46 && IsKeyDown(0x02));
+                bool boost = IsVirtualKeyDown(boostVk) || _diHub.IsButtonDown(bindings.BoostDeviceId, bindings.BoostDeviceName, bindings.BoostButton);
+                bool drift = IsVirtualKeyDown(driftVk) || _diHub.IsButtonDown(bindings.DriftDeviceId, bindings.DriftDeviceName, bindings.DriftButton);
+                bool fire = IsVirtualKeyDown(fireVk) || (fireVk == 0x20 && IsKeyDown(0x01)) || _diHub.IsButtonDown(bindings.PrimaryFireDeviceId, bindings.PrimaryFireDeviceName, bindings.PrimaryFireButton);
+                bool aux = IsVirtualKeyDown(auxVk) || (auxVk == 0x46 && IsKeyDown(0x02)) || _diHub.IsButtonDown(bindings.AuxFireDeviceId, bindings.AuxFireDeviceName, bindings.AuxFireButton);
 
                 var keys = new List<string>();
-                if (fire) keys.Add($"Fire({HotasBindingSettings.FormatVirtualKeyName(fireVk)})");
-                if (boost) keys.Add($"Boost({HotasBindingSettings.FormatVirtualKeyName(boostVk)})");
-                if (drift) keys.Add($"Drift({HotasBindingSettings.FormatVirtualKeyName(driftVk)})");
-                if (aux) keys.Add($"Aux({HotasBindingSettings.FormatVirtualKeyName(auxVk)})");
+                _diHub.AppendAllPressedButtons(keys, maxToAdd: 6);
+                if (IsVirtualKeyDown(fireVk)) keys.Add($"Fire({HotasBindingSettings.FormatVirtualKeyName(fireVk)})");
+                if (IsVirtualKeyDown(boostVk)) keys.Add($"Boost({HotasBindingSettings.FormatVirtualKeyName(boostVk)})");
+                if (IsVirtualKeyDown(driftVk)) keys.Add($"Drift({HotasBindingSettings.FormatVirtualKeyName(driftVk)})");
+                if (IsVirtualKeyDown(auxVk)) keys.Add($"Aux({HotasBindingSettings.FormatVirtualKeyName(auxVk)})");
 
                 return new FlightControlInput
                 {
@@ -366,8 +403,62 @@ public sealed class WindowsInputReader : IFlightInputProvider
     }
 
     /// <summary>
-    /// Snapshots the 32-bit button bitmasks of all connected WinMM joysticks (0..15) so click-to-bind
-    /// can detect newly pressed buttons cleanly without false-triggering on held toggle switches.
+    /// Snapshots all DirectInput8 controllers (up to 128 buttons + 4 POV hats per device — covers VKB STECS,
+    /// MOZA AB9, Virpil, WinWing, button boxes, etc.) AND legacy WinMM joysticks (0..15) so click-to-bind
+    /// detects only NEW button presses without false-triggering on held toggle switches.
+    /// </summary>
+    public ButtonCaptureBaseline CaptureAllInputBaselines() => new()
+    {
+        DirectInputSlots = _diHub.CaptureAllBaselines(),
+        WinMmMasks = CaptureAllJoystickButtonMasks()
+    };
+
+    /// <summary>
+    /// Detects the first newly pressed button or POV hat across ANY connected DirectInput8 or WinMM controller.
+    /// </summary>
+    public CapturedControllerInput? DetectNewlyPressedControllerButton(ButtonCaptureBaseline baseline, int preferredJoystickIndex)
+    {
+        if (baseline == null)
+            return null;
+
+        // 1. DirectInput8 first — sees EVERY USB HID controller & all 128 buttons + 4 POV hats (VKB STECS, MOZA AB9, etc.)
+        var diHit = _diHub.DetectNewlyPressed(baseline.DirectInputSlots);
+        if (diHit is { } di)
+        {
+            return new CapturedControllerInput(
+                DeviceGuid: di.DeviceGuid,
+                DeviceName: di.DeviceName,
+                WinMmJoystickIndex: -1,
+                ButtonNumber: di.ButtonNumber);
+        }
+
+        // 2. Legacy WinMM fallback (for virtual/legacy drivers not exposed through DirectInput)
+        var winMmHit = DetectNewlyPressedJoystickButton(baseline.WinMmMasks, preferredJoystickIndex);
+        if (winMmHit is { } wm)
+        {
+            string wmName = string.Empty;
+            try
+            {
+                if (joyGetDevCapsW((uint)wm.JoystickIndex, out var caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR &&
+                    !string.IsNullOrWhiteSpace(caps.szPname))
+                {
+                    wmName = caps.szPname.Trim();
+                }
+            }
+            catch { }
+
+            return new CapturedControllerInput(
+                DeviceGuid: string.Empty,
+                DeviceName: wmName,
+                WinMmJoystickIndex: wm.JoystickIndex,
+                ButtonNumber: wm.ButtonNumber);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Snapshots the 32-bit button bitmasks of all connected WinMM joysticks (0..15).
     /// </summary>
     public uint[] CaptureAllJoystickButtonMasks()
     {
@@ -393,11 +484,6 @@ public sealed class WindowsInputReader : IFlightInputProvider
         return masks;
     }
 
-    /// <summary>
-    /// Detects the first newly pressed WinMM joystick button (edge-triggered against <paramref name="baselineMasks"/>),
-    /// preferring <paramref name="preferredJoystickIndex"/> first and falling back to any other connected joystick/throttle.
-    /// Also updates <paramref name="baselineMasks"/> for released buttons so re-pressing works immediately.
-    /// </summary>
     public (int JoystickIndex, int ButtonNumber)? DetectNewlyPressedJoystickButton(uint[] baselineMasks, int preferredJoystickIndex)
     {
         if (baselineMasks == null || baselineMasks.Length < 16)
@@ -421,7 +507,7 @@ public sealed class WindowsInputReader : IFlightInputProvider
                 if (joyGetPosEx((uint)preferredJoystickIndex, ref info) == JOYERR_NOERROR)
                 {
                     uint newlyPressed = info.dwButtons & ~baselineMasks[preferredJoystickIndex];
-                    baselineMasks[preferredJoystickIndex] &= info.dwButtons; // allow released switches to re-trigger
+                    baselineMasks[preferredJoystickIndex] &= info.dwButtons;
                     int btn = FindFirstSetButton(newlyPressed);
                     if (btn > 0)
                         return (preferredJoystickIndex, btn);
@@ -449,6 +535,41 @@ public sealed class WindowsInputReader : IFlightInputProvider
         }
 
         return null;
+    }
+
+    private bool EvaluateActionButton(
+        uint primaryJoyId,
+        string primaryDevName,
+        uint primaryButtonsMask,
+        string boundDeviceId,
+        string boundDeviceName,
+        int joyIndexOverride,
+        int oneBasedButton)
+    {
+        if (oneBasedButton < 1 || oneBasedButton > DirectInputButtonHub.TotalSlotsPerDevice)
+            return false;
+
+        bool hasDiIdentity = !string.IsNullOrWhiteSpace(boundDeviceId) || !string.IsNullOrWhiteSpace(boundDeviceName);
+        if (hasDiIdentity)
+        {
+            if (_diHub.IsButtonDown(boundDeviceId, boundDeviceName, oneBasedButton))
+                return true;
+
+            // Only fall back to WinMM primary mask if the bound device name matches the primary WinMM device
+            // (so e.g. STECS: Btn #2 NEVER accidentally triggers on AB9: Btn #2!)
+            if (oneBasedButton <= 32 &&
+                !string.IsNullOrWhiteSpace(boundDeviceName) &&
+                !string.IsNullOrWhiteSpace(primaryDevName) &&
+                (primaryDevName.Contains(boundDeviceName, StringComparison.OrdinalIgnoreCase) ||
+                 boundDeviceName.Contains(primaryDevName, StringComparison.OrdinalIgnoreCase)))
+            {
+                return IsJoyButtonDown(primaryButtonsMask, oneBasedButton);
+            }
+
+            return false;
+        }
+
+        return IsActionJoyButtonDown(primaryJoyId, primaryButtonsMask, joyIndexOverride, oneBasedButton);
     }
 
     private static int FindFirstSetButton(uint mask)
@@ -532,4 +653,6 @@ public sealed class WindowsInputReader : IFlightInputProvider
     }
 
     private static bool IsKeyDown(int vKey) => (GetAsyncKeyState(vKey) & 0x8000) != 0;
+
+    public void Dispose() => _diHub.Dispose();
 }

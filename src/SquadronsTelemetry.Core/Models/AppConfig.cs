@@ -188,17 +188,27 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
 
     private float _deadzone = 0.05f;
 
-    // 1-based joystick button indices (0 = disabled)
+    // 1-based button indices (0 = disabled; 1..128 = controller buttons; 129..144 = POV Hats 1..4 Up/Right/Down/Left)
     private int _primaryFireButton = 1; // Or Shift Up in Racing
     private int _boostButton = 2;       // Or Nitro / Turbo
     private int _driftButton = 3;       // Or High Gear / Handbrake
     private int _auxFireButton = 4;     // Missiles / Fire 2 (or Shift Down in Racing)
 
-    // Optional WinMM joystick index override per action (-1 = use primary JoystickIndex, 0..15 = specific throttle/button-box device)
+    // Optional WinMM joystick index override per action (-1 = use primary JoystickIndex, 0..15 = specific device)
     private int _primaryFireJoystickIndex = -1;
     private int _boostJoystickIndex = -1;
     private int _driftJoystickIndex = -1;
     private int _auxFireJoystickIndex = -1;
+
+    // Optional DirectInput8 device identity per action (supports 128-button devices like VKB STECS, Virpil, WinWing, MOZA AB9)
+    private string _primaryFireDeviceId = string.Empty;
+    private string _primaryFireDeviceName = string.Empty;
+    private string _boostDeviceId = string.Empty;
+    private string _boostDeviceName = string.Empty;
+    private string _driftDeviceId = string.Empty;
+    private string _driftDeviceName = string.Empty;
+    private string _auxFireDeviceId = string.Empty;
+    private string _auxFireDeviceName = string.Empty;
 
     // Optional Windows Virtual-Key codes for keyboard bindings / fallback (0 = none)
     private int _primaryFireKeyVk = 0x20; // Space
@@ -253,6 +263,15 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     public int DriftJoystickIndex { get => _driftJoystickIndex; set => SetField(ref _driftJoystickIndex, value); }
     public int AuxFireJoystickIndex { get => _auxFireJoystickIndex; set => SetField(ref _auxFireJoystickIndex, value); }
 
+    public string PrimaryFireDeviceId { get => _primaryFireDeviceId; set => SetField(ref _primaryFireDeviceId, value ?? string.Empty); }
+    public string PrimaryFireDeviceName { get => _primaryFireDeviceName; set => SetField(ref _primaryFireDeviceName, value ?? string.Empty); }
+    public string BoostDeviceId { get => _boostDeviceId; set => SetField(ref _boostDeviceId, value ?? string.Empty); }
+    public string BoostDeviceName { get => _boostDeviceName; set => SetField(ref _boostDeviceName, value ?? string.Empty); }
+    public string DriftDeviceId { get => _driftDeviceId; set => SetField(ref _driftDeviceId, value ?? string.Empty); }
+    public string DriftDeviceName { get => _driftDeviceName; set => SetField(ref _driftDeviceName, value ?? string.Empty); }
+    public string AuxFireDeviceId { get => _auxFireDeviceId; set => SetField(ref _auxFireDeviceId, value ?? string.Empty); }
+    public string AuxFireDeviceName { get => _auxFireDeviceName; set => SetField(ref _auxFireDeviceName, value ?? string.Empty); }
+
     public int PrimaryFireKeyVk { get => _primaryFireKeyVk; set => SetField(ref _primaryFireKeyVk, value); }
     public int BoostKeyVk { get => _boostKeyVk; set => SetField(ref _boostKeyVk, value); }
     public int DriftKeyVk { get => _driftKeyVk; set => SetField(ref _driftKeyVk, value); }
@@ -260,13 +279,72 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
 
     public string ShipPresetName { get => _shipPresetName; set => SetField(ref _shipPresetName, value); }
 
-    public static string FormatBindingDisplay(int joyButton, int keyVk, int joyIndexOverride = -1, int primaryJoyIndex = 0)
+    public static string FormatButtonSlotName(int slot)
     {
-        if (joyButton >= 1 && joyButton <= 32)
+        if (slot >= 1 && slot <= 128)
+            return $"Btn #{slot}";
+        if (slot >= 129 && slot <= 144)
         {
+            int hatNum = ((slot - 129) / 4) + 1;
+            string dir = ((slot - 129) % 4) switch
+            {
+                0 => "Up",
+                1 => "Right",
+                2 => "Down",
+                _ => "Left"
+            };
+            return $"Hat{hatNum} {dir}";
+        }
+        return "Unbound";
+    }
+
+    public static string ShortenDeviceName(string? productName)
+    {
+        if (string.IsNullOrWhiteSpace(productName))
+            return string.Empty;
+
+        string name = productName.Trim();
+        if (name.Contains("STECS", StringComparison.OrdinalIgnoreCase))
+            return "STECS";
+        if (name.Contains("AB9", StringComparison.OrdinalIgnoreCase))
+            return "AB9";
+        if (name.Contains("AB6", StringComparison.OrdinalIgnoreCase))
+            return "AB6";
+        if (name.Contains("MOZA", StringComparison.OrdinalIgnoreCase))
+            return "MOZA";
+        if (name.Contains("Gladiator", StringComparison.OrdinalIgnoreCase))
+            return "VKB";
+        if (name.Contains("Gunfighter", StringComparison.OrdinalIgnoreCase))
+            return "VKB";
+        if (name.Contains("VKB", StringComparison.OrdinalIgnoreCase))
+            return "VKB";
+        if (name.Contains("VPC", StringComparison.OrdinalIgnoreCase) || name.Contains("VIRPIL", StringComparison.OrdinalIgnoreCase))
+            return "VPC";
+        if (name.Contains("WINWING", StringComparison.OrdinalIgnoreCase))
+            return "WW";
+        if (name.Contains("Warthog", StringComparison.OrdinalIgnoreCase))
+            return "Warthog";
+        if (name.Contains("Xbox", StringComparison.OrdinalIgnoreCase))
+            return "Xbox";
+
+        return name.Length <= 8 ? name : name[..8].TrimEnd();
+    }
+
+    public static string FormatBindingDisplay(
+        int joyButton,
+        int keyVk,
+        int joyIndexOverride = -1,
+        int primaryJoyIndex = 0,
+        string? deviceName = null)
+    {
+        if (joyButton >= 1 && joyButton <= 144)
+        {
+            string slotLabel = FormatButtonSlotName(joyButton);
+            if (!string.IsNullOrWhiteSpace(deviceName))
+                return $"{ShortenDeviceName(deviceName)}: {slotLabel}";
             if (joyIndexOverride >= 0 && joyIndexOverride != primaryJoyIndex)
-                return $"J{joyIndexOverride}: Btn #{joyButton}";
-            return $"Btn #{joyButton}";
+                return $"J{joyIndexOverride}: {slotLabel}";
+            return slotLabel;
         }
 
         if (keyVk > 0)
@@ -365,6 +443,14 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         _boostJoystickIndex = _boostJoystickIndex,
         _driftJoystickIndex = _driftJoystickIndex,
         _auxFireJoystickIndex = _auxFireJoystickIndex,
+        _primaryFireDeviceId = _primaryFireDeviceId,
+        _primaryFireDeviceName = _primaryFireDeviceName,
+        _boostDeviceId = _boostDeviceId,
+        _boostDeviceName = _boostDeviceName,
+        _driftDeviceId = _driftDeviceId,
+        _driftDeviceName = _driftDeviceName,
+        _auxFireDeviceId = _auxFireDeviceId,
+        _auxFireDeviceName = _auxFireDeviceName,
         _primaryFireKeyVk = _primaryFireKeyVk,
         _boostKeyVk = _boostKeyVk,
         _driftKeyVk = _driftKeyVk,
@@ -399,6 +485,14 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         BoostJoystickIndex = source.BoostJoystickIndex;
         DriftJoystickIndex = source.DriftJoystickIndex;
         AuxFireJoystickIndex = source.AuxFireJoystickIndex;
+        PrimaryFireDeviceId = source.PrimaryFireDeviceId;
+        PrimaryFireDeviceName = source.PrimaryFireDeviceName;
+        BoostDeviceId = source.BoostDeviceId;
+        BoostDeviceName = source.BoostDeviceName;
+        DriftDeviceId = source.DriftDeviceId;
+        DriftDeviceName = source.DriftDeviceName;
+        AuxFireDeviceId = source.AuxFireDeviceId;
+        AuxFireDeviceName = source.AuxFireDeviceName;
         PrimaryFireKeyVk = source.PrimaryFireKeyVk;
         BoostKeyVk = source.BoostKeyVk;
         DriftKeyVk = source.DriftKeyVk;

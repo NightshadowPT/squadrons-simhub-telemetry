@@ -73,7 +73,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private enum ActionBindSlot { None = 0, PrimaryFire = 1, Boost = 2, Drift = 3, AuxFire = 4 }
     private ActionBindSlot _listeningBindSlot = ActionBindSlot.None;
     private DateTime _bindListenExpiresUtc = DateTime.MinValue;
-    private uint[]? _bindBaselineMasks;
+    private WindowsInputReader.ButtonCaptureBaseline? _bindBaseline;
 
     public MainViewModel()
     {
@@ -192,7 +192,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public void AttachWindowHandle(IntPtr hwnd)
     {
+        _inputReader.SetWindowHandle(hwnd);
         _stickFfbService.SetWindowHandle(hwnd);
+        RefreshInputDevices();
         RefreshFfbDevices();
     }
 
@@ -531,20 +533,20 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public string Btn1BindingDisplay => IsListeningBtn1
         ? "PRESS BTN / KEY..."
-        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.PrimaryFireButton, Config.Hotas.PrimaryFireKeyVk, Config.Hotas.PrimaryFireJoystickIndex, Config.Hotas.JoystickIndex);
+        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.PrimaryFireButton, Config.Hotas.PrimaryFireKeyVk, Config.Hotas.PrimaryFireJoystickIndex, Config.Hotas.JoystickIndex, Config.Hotas.PrimaryFireDeviceName);
     public string Btn2BindingDisplay => IsListeningBtn2
         ? "PRESS BTN / KEY..."
-        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.BoostButton, Config.Hotas.BoostKeyVk, Config.Hotas.BoostJoystickIndex, Config.Hotas.JoystickIndex);
+        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.BoostButton, Config.Hotas.BoostKeyVk, Config.Hotas.BoostJoystickIndex, Config.Hotas.JoystickIndex, Config.Hotas.BoostDeviceName);
     public string Btn3BindingDisplay => IsListeningBtn3
         ? "PRESS BTN / KEY..."
-        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.DriftButton, Config.Hotas.DriftKeyVk, Config.Hotas.DriftJoystickIndex, Config.Hotas.JoystickIndex);
+        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.DriftButton, Config.Hotas.DriftKeyVk, Config.Hotas.DriftJoystickIndex, Config.Hotas.JoystickIndex, Config.Hotas.DriftDeviceName);
     public string Btn4BindingDisplay => IsListeningBtn4
         ? "PRESS BTN / KEY..."
-        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.AuxFireButton, Config.Hotas.AuxFireKeyVk, Config.Hotas.AuxFireJoystickIndex, Config.Hotas.JoystickIndex);
+        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.AuxFireButton, Config.Hotas.AuxFireKeyVk, Config.Hotas.AuxFireJoystickIndex, Config.Hotas.JoystickIndex, Config.Hotas.AuxFireDeviceName);
 
     public string BindListenHintText => IsListeningForBind
-        ? $"Listening for {GetBindSlotDisplayName(_listeningBindSlot)} — press any HOTAS / MOZA AB9 button or keyboard key (Esc cancels, Del clears)..."
-        : "Click any action button below, then press a HOTAS / MOZA AB9 button or keyboard key to bind (auto-saves per ship).";
+        ? $"Listening for {GetBindSlotDisplayName(_listeningBindSlot)} — press ANY button/hat on ANY USB stick/throttle (AB9, VKB STECS, etc.) or keyboard key (Esc cancels)..."
+        : "Click any action button below, then press a button on ANY USB controller (AB9, VKB STECS, throttle, gamepad) or keyboard key (auto-saves per ship).";
 
     // ── Genre-Aware Dynamic Labels ────────────────────────────────────────────
     public bool IsRacingGenre => _liveFrame.Genre == GameGenre.ArcadeRacing || _selectedGameProfile.Genre == GameGenre.ArcadeRacing;
@@ -1408,9 +1410,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        _bindBaselineMasks = _inputReader.CaptureAllJoystickButtonMasks();
+        _bindBaseline = _inputReader.CaptureAllInputBaselines();
         _listeningBindSlot = slot;
-        _bindListenExpiresUtc = DateTime.UtcNow.AddSeconds(8.0);
+        _bindListenExpiresUtc = DateTime.UtcNow.AddSeconds(10.0);
         NotifyActionBindingDisplayProperties();
         SaveBanner = BindListenHintText;
     }
@@ -1424,7 +1426,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (_listeningBindSlot == slot)
         {
             _listeningBindSlot = ActionBindSlot.None;
-            _bindBaselineMasks = null;
+            _bindBaseline = null;
         }
 
         ApplyClearBind(slot);
@@ -1439,7 +1441,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return;
 
         _listeningBindSlot = ActionBindSlot.None;
-        _bindBaselineMasks = null;
+        _bindBaseline = null;
         NotifyActionBindingDisplayProperties();
         if (!string.IsNullOrWhiteSpace(bannerMessage))
             SaveBanner = bannerMessage;
@@ -1469,7 +1471,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         ActionBindSlot slot = _listeningBindSlot;
         _listeningBindSlot = ActionBindSlot.None;
-        _bindBaselineMasks = null;
+        _bindBaseline = null;
 
         if (virtualKey == 0x2E || virtualKey == 0x08) // Del / Backspace clears
         {
@@ -1499,27 +1501,31 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        if (_bindBaselineMasks == null)
+        if (_bindBaseline == null)
             return;
 
-        var pressed = _inputReader.DetectNewlyPressedJoystickButton(_bindBaselineMasks, Config.Hotas.JoystickIndex);
+        var pressed = _inputReader.DetectNewlyPressedControllerButton(_bindBaseline, Config.Hotas.JoystickIndex);
         if (pressed is not { } hit)
             return;
 
         ActionBindSlot slot = _listeningBindSlot;
         _listeningBindSlot = ActionBindSlot.None;
-        _bindBaselineMasks = null;
+        _bindBaseline = null;
 
-        int joyIndexOverride = hit.JoystickIndex == Config.Hotas.JoystickIndex ? -1 : hit.JoystickIndex;
-        ApplyJoystickBind(slot, hit.ButtonNumber, joyIndexOverride);
+        int joyIndexOverride = hit.WinMmJoystickIndex >= 0 && hit.WinMmJoystickIndex != Config.Hotas.JoystickIndex
+            ? hit.WinMmJoystickIndex
+            : -1;
+
+        ApplyJoystickBind(slot, hit.ButtonNumber, joyIndexOverride, hit.DeviceGuid, hit.DeviceName);
         FlushAutosaveNow();
         NotifyActionBindingDisplayProperties();
 
-        string display = HotasBindingSettings.FormatBindingDisplay(hit.ButtonNumber, 0, joyIndexOverride, Config.Hotas.JoystickIndex);
+        string display = HotasBindingSettings.FormatBindingDisplay(
+            hit.ButtonNumber, 0, joyIndexOverride, Config.Hotas.JoystickIndex, hit.DeviceName);
         SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → {display} (saved for {Config.Hotas.ShipPresetName})";
     }
 
-    private void ApplyJoystickBind(ActionBindSlot slot, int buttonNumber, int joyIndexOverride)
+    private void ApplyJoystickBind(ActionBindSlot slot, int buttonNumber, int joyIndexOverride, string deviceId, string deviceName)
     {
         _suppressHotasAutosave = true;
         try
@@ -1529,18 +1535,26 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 case ActionBindSlot.PrimaryFire:
                     Config.Hotas.PrimaryFireButton = buttonNumber;
                     Config.Hotas.PrimaryFireJoystickIndex = joyIndexOverride;
+                    Config.Hotas.PrimaryFireDeviceId = deviceId;
+                    Config.Hotas.PrimaryFireDeviceName = deviceName;
                     break;
                 case ActionBindSlot.Boost:
                     Config.Hotas.BoostButton = buttonNumber;
                     Config.Hotas.BoostJoystickIndex = joyIndexOverride;
+                    Config.Hotas.BoostDeviceId = deviceId;
+                    Config.Hotas.BoostDeviceName = deviceName;
                     break;
                 case ActionBindSlot.Drift:
                     Config.Hotas.DriftButton = buttonNumber;
                     Config.Hotas.DriftJoystickIndex = joyIndexOverride;
+                    Config.Hotas.DriftDeviceId = deviceId;
+                    Config.Hotas.DriftDeviceName = deviceName;
                     break;
                 case ActionBindSlot.AuxFire:
                     Config.Hotas.AuxFireButton = buttonNumber;
                     Config.Hotas.AuxFireJoystickIndex = joyIndexOverride;
+                    Config.Hotas.AuxFireDeviceId = deviceId;
+                    Config.Hotas.AuxFireDeviceName = deviceName;
                     break;
             }
         }
@@ -1560,21 +1574,29 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 case ActionBindSlot.PrimaryFire:
                     Config.Hotas.PrimaryFireButton = 0;
                     Config.Hotas.PrimaryFireJoystickIndex = -1;
+                    Config.Hotas.PrimaryFireDeviceId = string.Empty;
+                    Config.Hotas.PrimaryFireDeviceName = string.Empty;
                     Config.Hotas.PrimaryFireKeyVk = virtualKey;
                     break;
                 case ActionBindSlot.Boost:
                     Config.Hotas.BoostButton = 0;
                     Config.Hotas.BoostJoystickIndex = -1;
+                    Config.Hotas.BoostDeviceId = string.Empty;
+                    Config.Hotas.BoostDeviceName = string.Empty;
                     Config.Hotas.BoostKeyVk = virtualKey;
                     break;
                 case ActionBindSlot.Drift:
                     Config.Hotas.DriftButton = 0;
                     Config.Hotas.DriftJoystickIndex = -1;
+                    Config.Hotas.DriftDeviceId = string.Empty;
+                    Config.Hotas.DriftDeviceName = string.Empty;
                     Config.Hotas.DriftKeyVk = virtualKey;
                     break;
                 case ActionBindSlot.AuxFire:
                     Config.Hotas.AuxFireButton = 0;
                     Config.Hotas.AuxFireJoystickIndex = -1;
+                    Config.Hotas.AuxFireDeviceId = string.Empty;
+                    Config.Hotas.AuxFireDeviceName = string.Empty;
                     Config.Hotas.AuxFireKeyVk = virtualKey;
                     break;
             }
@@ -1595,21 +1617,29 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 case ActionBindSlot.PrimaryFire:
                     Config.Hotas.PrimaryFireButton = 0;
                     Config.Hotas.PrimaryFireJoystickIndex = -1;
+                    Config.Hotas.PrimaryFireDeviceId = string.Empty;
+                    Config.Hotas.PrimaryFireDeviceName = string.Empty;
                     Config.Hotas.PrimaryFireKeyVk = 0;
                     break;
                 case ActionBindSlot.Boost:
                     Config.Hotas.BoostButton = 0;
                     Config.Hotas.BoostJoystickIndex = -1;
+                    Config.Hotas.BoostDeviceId = string.Empty;
+                    Config.Hotas.BoostDeviceName = string.Empty;
                     Config.Hotas.BoostKeyVk = 0;
                     break;
                 case ActionBindSlot.Drift:
                     Config.Hotas.DriftButton = 0;
                     Config.Hotas.DriftJoystickIndex = -1;
+                    Config.Hotas.DriftDeviceId = string.Empty;
+                    Config.Hotas.DriftDeviceName = string.Empty;
                     Config.Hotas.DriftKeyVk = 0;
                     break;
                 case ActionBindSlot.AuxFire:
                     Config.Hotas.AuxFireButton = 0;
                     Config.Hotas.AuxFireJoystickIndex = -1;
+                    Config.Hotas.AuxFireDeviceId = string.Empty;
+                    Config.Hotas.AuxFireDeviceName = string.Empty;
                     Config.Hotas.AuxFireKeyVk = 0;
                     break;
             }
@@ -1835,5 +1865,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
         Config.Save(_configPath);
         _engine.Dispose();
+        _inputReader.Dispose();
     }
 }

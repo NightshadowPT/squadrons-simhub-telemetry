@@ -1352,33 +1352,47 @@ public sealed class TelemetryCoreTests
     {
         Assert.Equal("Btn #5", HotasBindingSettings.FormatBindingDisplay(joyButton: 5, keyVk: 0x20, joyIndexOverride: -1, primaryJoyIndex: 0));
         Assert.Equal("J1: Btn #4", HotasBindingSettings.FormatBindingDisplay(joyButton: 4, keyVk: 0x10, joyIndexOverride: 1, primaryJoyIndex: 0));
+        Assert.Equal("STECS: Btn #47", HotasBindingSettings.FormatBindingDisplay(joyButton: 47, keyVk: 0, deviceName: "VKBsim STECS THROTTLE MAX"));
+        Assert.Equal("STECS: Hat1 Up", HotasBindingSettings.FormatBindingDisplay(joyButton: 129, keyVk: 0, deviceName: "VKBsim STECS THROTTLE MAX"));
+        Assert.Equal("AB9: Btn #1", HotasBindingSettings.FormatBindingDisplay(joyButton: 1, keyVk: 0, deviceName: "MOZA AB9 FFB Base"));
         Assert.Equal("Key: Space", HotasBindingSettings.FormatBindingDisplay(joyButton: 0, keyVk: 0x20));
         Assert.Equal("Key: M", HotasBindingSettings.FormatBindingDisplay(joyButton: 0, keyVk: 0x4D));
         Assert.Equal("Unbound", HotasBindingSettings.FormatBindingDisplay(joyButton: 0, keyVk: 0));
 
         var cfg = new AppConfig();
         cfg.SwitchShipHotasProfile("rebel_galaxy_outlaw", "Sandhawk", saveOutgoing: false);
-        cfg.Hotas.PrimaryFireButton = 6;
-        cfg.Hotas.PrimaryFireJoystickIndex = -1;
-        cfg.Hotas.BoostButton = 4;
-        cfg.Hotas.BoostJoystickIndex = 1; // secondary throttle device
+        cfg.Hotas.PrimaryFireButton = 1;
+        cfg.Hotas.PrimaryFireDeviceId = "11111111-1111-1111-1111-111111111111";
+        cfg.Hotas.PrimaryFireDeviceName = "MOZA AB9 FFB Base";
+        cfg.Hotas.BoostButton = 47; // High button on VKB STECS (>32, DirectInput8 only!)
+        cfg.Hotas.BoostDeviceId = "22222222-2222-2222-2222-222222222222";
+        cfg.Hotas.BoostDeviceName = "VKBsim STECS THROTTLE MAX";
+        cfg.Hotas.DriftButton = 129; // POV Hat1 Up on VKB STECS
+        cfg.Hotas.DriftDeviceId = "22222222-2222-2222-2222-222222222222";
+        cfg.Hotas.DriftDeviceName = "VKBsim STECS THROTTLE MAX";
         cfg.Hotas.AuxFireButton = 0;
-        cfg.Hotas.AuxFireKeyVk = 0x4D;    // Key: M for missiles!
+        cfg.Hotas.AuxFireKeyVk = 0x4D; // Key: M for missiles!
         cfg.SaveActiveShipHotasProfile("rebel_galaxy_outlaw");
 
         // Switch to Coyote and configure differently
         cfg.SwitchShipHotasProfile("rebel_galaxy_outlaw", "Coyote", saveOutgoing: true);
-        cfg.Hotas.PrimaryFireButton = 1;
+        cfg.Hotas.PrimaryFireButton = 2;
+        cfg.Hotas.BoostButton = 12;
+        cfg.Hotas.BoostDeviceId = string.Empty;
+        cfg.Hotas.BoostDeviceName = string.Empty;
         cfg.Hotas.AuxFireButton = 2;
         cfg.Hotas.AuxFireKeyVk = 0x46;
         cfg.SaveActiveShipHotasProfile("rebel_galaxy_outlaw");
 
-        // Switch back to Sandhawk and verify every custom button, secondary device, and keyboard key restored
+        // Switch back to Sandhawk and verify every AB9 / VKB STECS / POV / Keyboard binding restored
         bool restored = cfg.SwitchShipHotasProfile("rebel_galaxy_outlaw", "Sandhawk", saveOutgoing: true);
         Assert.True(restored);
-        Assert.Equal(6, cfg.Hotas.PrimaryFireButton);
-        Assert.Equal(4, cfg.Hotas.BoostButton);
-        Assert.Equal(1, cfg.Hotas.BoostJoystickIndex);
+        Assert.Equal(1, cfg.Hotas.PrimaryFireButton);
+        Assert.Equal("MOZA AB9 FFB Base", cfg.Hotas.PrimaryFireDeviceName);
+        Assert.Equal(47, cfg.Hotas.BoostButton);
+        Assert.Equal("22222222-2222-2222-2222-222222222222", cfg.Hotas.BoostDeviceId);
+        Assert.Equal("VKBsim STECS THROTTLE MAX", cfg.Hotas.BoostDeviceName);
+        Assert.Equal(129, cfg.Hotas.DriftButton);
         Assert.Equal(0, cfg.Hotas.AuxFireButton);
         Assert.Equal(0x4D, cfg.Hotas.AuxFireKeyVk);
     }
