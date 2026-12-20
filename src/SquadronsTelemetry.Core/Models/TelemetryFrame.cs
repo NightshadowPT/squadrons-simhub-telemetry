@@ -84,6 +84,7 @@ public sealed record TelemetryFrame
     public bool MissileFired { get; init; }
     public bool IsMissileLaunching { get; init; }
     public float EngineRpm { get; init; }
+    public float? SimHubEngineRpm { get; init; }
     public float EngineMaxRpm { get; init; } = 10000f;
     public string Gear { get; init; } = "1";
     public string VehicleName { get; init; } = "T-65B X-Wing";

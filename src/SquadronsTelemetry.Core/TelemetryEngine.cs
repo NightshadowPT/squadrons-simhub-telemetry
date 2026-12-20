@@ -85,6 +85,7 @@ public sealed class TelemetryEngine : IDisposable
     private float _turbinePhasePrimary;
     private float _turbinePhaseHarmonic;
     private float _turbinePhaseLateral;
+    private float _bkEnginePhase;
     private float _missileLaunchTimer;
     private float _missileCooldownTimer;
     private readonly Func<bool> _isGameFocused;
@@ -326,6 +327,7 @@ public sealed class TelemetryEngine : IDisposable
                 LocalSwayMs2 = 0f,
                 LocalHeaveMs2 = 0f,
                 EngineRpm = 0f,
+                SimHubEngineRpm = 0f,
                 Gear = "1",
                 AbsPulse = false,
                 SuspVelFL = 0f,
@@ -419,11 +421,12 @@ public sealed class TelemetryEngine : IDisposable
         else if (_recentActivityTimer > 0f)
             _recentActivityTimer = System.Math.Max(0f, _recentActivityTimer - dt);
 
-        // Engine RPM Vibration (unified across Flight & Racing — driven by EngineRpm / Throttle with accel swell & decel dip):
+        // Engine RPM Vibration (unified across Flight & Racing — strictly monotonic 0% -> 100% throttle/RPM):
         // - Silent at 0% throttle / 0 RPM
-        // - Moving throttle forward (accelerating): slight increase (+up to 45%) & higher pitch
-        // - Pulling throttle back (decelerating): slight drop (-up to 38%) & lower pitch
-        // - Untouched: smoothly settles back to steady baseline proportional to Engine RPM / throttle
+        // - Linearly and monotonically increases from 0% to 100% throttle (zero halfway dip, never stops at max!)
+        // - Moving throttle forward (accelerating): smooth swell (+up to 32%)
+        // - Pulling throttle back (decelerating): smooth dip (-up to 30%)
+        // - Untouched: smoothly settles back to steady baseline proportional to throttle / Engine RPM
         float throttle = System.Math.Clamp(raw.Throttle, 0f, 1f);
         if (!_hasPrevThrottleForRumble)
         {
@@ -439,9 +442,9 @@ public sealed class TelemetryEngine : IDisposable
             rawThrottleRate = 0f; // Ignore tiny ADC/potentiometer flicker when throttle isn't being touched
 
         float targetDynMod = rawThrottleRate > 0f
-            ? System.Math.Clamp(rawThrottleRate * 0.55f, 0f, 0.45f)
+            ? System.Math.Clamp(rawThrottleRate * 0.50f, 0f, 0.35f)
             : (rawThrottleRate < 0f
-                ? System.Math.Clamp(rawThrottleRate * 0.48f, -0.38f, 0f)
+                ? System.Math.Clamp(rawThrottleRate * 0.52f, -0.38f, 0f)
                 : 0f);
 
         float dynRate = MathF.Abs(targetDynMod) > MathF.Abs(_throttleDynamicMod) ? 12.0f : 4.5f;
@@ -450,32 +453,34 @@ public sealed class TelemetryEngine : IDisposable
             _throttleDynamicMod = 0f;
 
         float rpmRatio = raw.EngineMaxRpm > 0f ? System.Math.Clamp(raw.EngineRpm / raw.EngineMaxRpm, 0f, 1f) : 0f;
-        float baseThrottleLevel = throttle <= 0.02f
+        float baseThrottleLevel = throttle <= 0.015f
             ? 0f
-            : (throttle < 0.08f
-                ? ((throttle - 0.02f) / 0.06f) * 0.25f
-                : 0.25f + 0.75f * ((throttle - 0.08f) / 0.92f));
+            : System.Math.Clamp((throttle - 0.015f) / 0.985f, 0f, 1f);
 
         float baseEngineLevel = isRacing
             ? (raw.EngineRpm > 50f ? rpmRatio : 0f)
-            : System.Math.Max(baseThrottleLevel, raw.EngineRpm > 100f ? rpmRatio : 0f);
+            : (baseThrottleLevel > 0f ? baseThrottleLevel : (raw.EngineRpm > 100f ? rpmRatio : 0f));
 
-        float dynamicThrottleFactor = System.Math.Clamp(1.0f + _throttleDynamicMod, 0.58f, 1.48f);
+        float dynamicThrottleFactor = System.Math.Clamp(1.0f + _throttleDynamicMod, 0.62f, 1.35f);
         float engineRumbleScale = baseEngineLevel * dynamicThrottleFactor;
 
-        // Smooth 0.35s spool-in / fade-out when Engine RPM Vibration activates or stops
+        // Smooth 0.30s spool-in / fade-out when Engine RPM Vibration activates or stops
         float rumbleFadeTarget = (active && baseEngineLevel > 0.01f) ? 1f : 0f;
-        float rumbleRate = 1.0f / 0.35f;
+        float rumbleRate = 1.0f / 0.30f;
         _ambientRumbleFade += System.Math.Clamp(rumbleFadeTarget - _ambientRumbleFade, -rumbleRate * dt, rumbleRate * dt);
         _ambientRumbleFade = System.Math.Clamp(_ambientRumbleFade, 0f, 1f);
         float rumbleSmooth = _ambientRumbleFade * _ambientRumbleFade * (3f - 2f * _ambientRumbleFade);
 
-        // Motion-rig tuned Engine RPM vibration frequency (6.5..10.0 Hz physical actuator sweet spot — stays strong at 100% full throttle!)
-        float turbineFreqHz = 6.5f + 3.5f * baseEngineLevel + System.Math.Clamp(_throttleDynamicMod * 2.4f, -1.2f, 1.5f);
+        // Motion-rig tuned Engine RPM vibration frequency (6.2..9.4 Hz physical actuator sweet spot — stays strong at 100% full throttle!)
+        float turbineFreqHz = 6.2f + 3.2f * baseEngineLevel + System.Math.Clamp(_throttleDynamicMod * 1.8f, -0.8f, 1.0f);
         const float TwoPi = MathF.PI * 2f;
         _turbinePhasePrimary = (_turbinePhasePrimary + TwoPi * turbineFreqHz * dt) % TwoPi;
         _turbinePhaseHarmonic = (_turbinePhaseHarmonic + TwoPi * (turbineFreqHz * 1.45f) * dt) % TwoPi;
         _turbinePhaseLateral = (_turbinePhaseLateral + TwoPi * (turbineFreqHz * 0.78f) * dt) % TwoPi;
+
+        // Alias-free ButtKicker Engine RPM modulation phase (12.5..17.5 Hz — well below SimHub's 30 Hz Nyquist at 60 Hz polling!)
+        float bkEngineFreqHz = 12.5f + 5.0f * baseEngineLevel;
+        _bkEnginePhase = (_bkEnginePhase + TwoPi * bkEngineFreqHz * dt) % TwoPi;
 
         bool weaponFirePulse = false;
         if (!isRacing && raw.WeaponsFiring && active)
@@ -625,15 +630,15 @@ public sealed class TelemetryEngine : IDisposable
             }
         }
 
-        float freqComp = MathF.Pow(turbineFreqHz / 7.5f, 1.25f); // Prevents actuator displacement fade at 100% full throttle
+        float freqComp = MathF.Pow(turbineFreqHz / 7.2f, 1.50f); // Keeps physical actuator travel climbing smoothly all the way to 100% throttle
         float rigRumbleStr = active
             ? System.Math.Clamp(tuning.EngineRpmMotionStrength, 0f, 2.0f) * rumbleSmooth * engineRumbleScale * System.Math.Max(0.55f, gain) * freqComp
             : 0f;
         float rumbleHeaveMs2 = rigRumbleStr > 0.001f
-            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.72f + MathF.Sin(_turbinePhaseHarmonic) * 0.28f) * rigRumbleStr * 2.55f * tuning.HeaveGain, -3.6f, 3.6f)
+            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.72f + MathF.Sin(_turbinePhaseHarmonic) * 0.28f) * rigRumbleStr * 2.55f * tuning.HeaveGain, -4.8f, 4.8f)
             : 0f;
         float rumbleSwayMs2 = rigRumbleStr > 0.001f
-            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 1.35f * tuning.SwayGain, -1.9f, 1.9f)
+            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 1.35f * tuning.SwayGain, -2.5f, 2.5f)
             : 0f;
         if (rigRumbleStr > 0.005f && (tuning.HeaveGain > 0.01f || tuning.SwayGain > 0.01f))
             activeEffects |= ActiveOutputEffects.MotionEngineRumble;
@@ -896,17 +901,45 @@ public sealed class TelemetryEngine : IDisposable
                 activeEffects |= ActiveOutputEffects.ButtKickerHitImpact;
         }
 
+        // ButtKicker / ShakeIt Engine RPM Vibration:
+        // Synthesizes an alias-free, amplitude-linear 12.5..17.5 Hz pulsing wave directly onto SuspVelFL/FR/RL/RR
+        // (matching Afterburner Sustain's proven linear path!) so:
+        //   1) 0% -> 100% throttle increases smoothly & monotonically (ZERO halfway dip, NEVER stops at max throttle!)
+        //   2) EngineRpmIntensity (0.00x -> 2.00x) scales amplitude 100% linearly (ZERO SimHub RPM-curve/resonance pitch shifts!)
+        //   3) In Flight/Space with Suspension Haptics enabled, SimHubEngineRpm is zeroed so SimHub's own non-linear
+        //      RPMs / Engine Vibration (Parametric) curve & redline cutoff never interfere, while processed.EngineRpm
+        //      still reports the clean live RPM for Motion Forge's cockpit HUD!
         float rpmScale = System.Math.Clamp(tuning.EngineRpmIntensity, 0f, 2f);
-        float maxSafeRpm = (raw.EngineMaxRpm > 0f ? raw.EngineMaxRpm : 10000f) * 0.94f;
-        float rpmBaseOut = tuning.EnableEngineRpmVibration && rpmScale > 0.001f && hScale > 0.001f
-            ? System.Math.Clamp(raw.EngineRpm * rpmScale * smoothFade, 0f, maxSafeRpm)
+        float displayRpmMax = raw.EngineMaxRpm > 0f ? raw.EngineMaxRpm : 10000f;
+        float displayRpm = active && raw.EngineRpm > 0f
+            ? System.Math.Clamp(raw.EngineRpm * smoothFade, 0f, displayRpmMax)
             : 0f;
-        // Subtle +-1.2% live flutter + 94% ceiling keeps SimHub ShakeIt Engine Vibration active at 100% full throttle
-        float rpmOut = rpmBaseOut > 100f
-            ? System.Math.Clamp(rpmBaseOut * (1.0f + 0.012f * MathF.Sin(_turbinePhasePrimary)), 0f, maxSafeRpm)
-            : rpmBaseOut;
-        if (active && rpmOut > 100f)
+
+        bool bkEngineEnabled = active && tuning.EnableEngineRpmVibration && rpmScale > 0.005f && hScale > 0.005f;
+        float simHubRpmOut = 0f;
+
+        if (bkEngineEnabled && tuning.EnableSuspensionHaptics && raw.EngineRpm > 50f && baseEngineLevel > 0.01f && rumbleSmooth > 0.01f)
+        {
+            float bkWaveMod = 0.50f + 0.50f * MathF.Sin(_bkEnginePhase);
+            float bkChannelGain = isRacing ? 0.45f : 0.78f;
+            float bkEngineWave = engineRumbleScale * rumbleSmooth * rpmScale * bkChannelGain * hScale * bkWaveMod;
+            suspRL += bkEngineWave;
+            suspRR += bkEngineWave;
+            suspFL += bkEngineWave * 0.55f;
+            suspFR += bkEngineWave * 0.55f;
             activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
+
+            // Keep clean real car RPM in Arcade Racing for SimHub tachometers/shift lights;
+            // keep SimHubEngineRpm = 0 in Flight/Space so SimHub's car RPMs/Parametric cutoff never distorts or drops out!
+            if (isRacing && displayRpm > 50f)
+                simHubRpmOut = System.Math.Clamp(displayRpm, 0f, displayRpmMax * 0.88f);
+        }
+        else if (bkEngineEnabled && !tuning.EnableSuspensionHaptics && displayRpm > 50f)
+        {
+            // Fallback when user explicitly turns off Suspension Haptics: safe non-redline SimHub EngineRpm (<=78% MaxRpm)
+            simHubRpmOut = System.Math.Clamp(displayRpm, 0f, displayRpmMax * 0.78f);
+            activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
+        }
 
         string gearOut = isRacing
             ? (string.IsNullOrWhiteSpace(raw.Gear) ? "1" : raw.Gear)
@@ -930,7 +963,8 @@ public sealed class TelemetryEngine : IDisposable
             LocalSurgeMs2 = surgeOut,
             LocalSwayMs2 = swayOut,
             LocalHeaveMs2 = heaveOut,
-            EngineRpm = rpmOut,
+            EngineRpm = displayRpm,
+            SimHubEngineRpm = simHubRpmOut,
             Gear = gearOut,
             AbsPulse = absPulse,
             SuspVelFL = suspFL,
@@ -1055,6 +1089,7 @@ public sealed class TelemetryEngine : IDisposable
         _ambientRumbleFade = 0f;
         _throttleDynamicMod = 0f;
         _hasPrevThrottleForRumble = false;
+        _bkEnginePhase = 0f;
     }
 
     private void ResetDynamicFiltersKeepingSlewInternal()

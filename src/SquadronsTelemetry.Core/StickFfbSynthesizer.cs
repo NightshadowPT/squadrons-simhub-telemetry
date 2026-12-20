@@ -287,22 +287,28 @@ public sealed class StickFfbSynthesizer
             activeEffects |= ActiveStickFfbEffects.BoostSustain;
         }
 
-        // 4a) Engine RPM Vibration (works in both Flight & Racing; driven directly by raw.EngineRpm; 0.00x = OFF)
+        // 4a) Engine RPM Vibration (works in both Flight & Racing; strictly monotonic 0..100% throttle/RPM; 0.00x = OFF)
         float engGain = System.Math.Clamp(settings.EngineAndBuffetGain, 0f, 2f);
         if (motionEnabled && engGain > 0.01f)
         {
-            float rpmNorm = raw.EngineMaxRpm > 0f && raw.EngineRpm > 100f
+            float rpmNorm = raw.EngineMaxRpm > 0f && raw.EngineRpm > 50f
                 ? System.Math.Clamp(raw.EngineRpm / raw.EngineMaxRpm, 0f, 1f)
                 : 0f;
+            float throttleNorm = raw.Throttle <= 0.015f
+                ? 0f
+                : System.Math.Clamp((raw.Throttle - 0.015f) / 0.985f, 0f, 1f);
+            float engineLevel = isRacing
+                ? rpmNorm
+                : (raw.EngineRpm > 50f ? (throttleNorm > 0f ? throttleNorm : rpmNorm) : 0f);
 
-            if (rpmNorm > 0.02f)
+            if (engineLevel > 0.01f)
             {
-                float levelFactor = 0.25f + 0.75f * rpmNorm;
-                float hum = 0.14f * levelFactor * engGain;
+                float levelFactor = 0.18f + 0.82f * engineLevel;
+                float hum = 0.18f * levelFactor * engGain;
                 if (hum > eVibMag)
                 {
                     eVibMag = hum;
-                    eVibFreq = isRacing ? (18f + 14f * rpmNorm) : (22f + 12f * rpmNorm);
+                    eVibFreq = isRacing ? (18f + 14f * engineLevel) : (20f + 12f * engineLevel);
                 }
                 cues.Add("ENGINE RPM");
                 activeEffects |= ActiveStickFfbEffects.EngineHum;

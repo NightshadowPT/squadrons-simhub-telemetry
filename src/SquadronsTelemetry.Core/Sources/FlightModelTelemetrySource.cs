@@ -235,11 +235,15 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         _worldPosition.X += MathF.Sin(yawRad) * _directSpeedMps * dt;
 
         float speedKmh = _directSpeedMps * 3.6f;
-        // Keep EngineRpm cleanly throttle-proportional (no hidden +2200 RPM redline spike during boost —
-        // Afterburner Sustain Vibration sliders now own all afterburner rumble cleanly!)
-        float rpm = (effThrottle <= 0.02f && !driftActive)
+        // Keep EngineRpm smoothly proportional from 0% to 100% throttle (zero jump at 2% throttle, safely below redline)
+        float rpm = (effThrottle <= 0.015f && !driftActive)
             ? 0f
-            : System.Math.Clamp(1200f + effThrottle * (spec.MaxRpm - 3000f) + (driftActive ? 500f : 0f), 0f, spec.MaxRpm);
+            : System.Math.Clamp(
+                (effThrottle < 0.08f
+                    ? (effThrottle / 0.08f) * 1400f
+                    : 1400f + ((effThrottle - 0.08f) / 0.92f) * (spec.MaxRpm * 0.85f - 1400f))
+                + (driftActive ? 400f : 0f),
+                0f, spec.MaxRpm * 0.90f);
 
         return new TelemetryFrame
         {
@@ -351,9 +355,14 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         var (pitchDeg, yawDeg, rollDeg) = AngleMath.ExtractSimHubEulerDegrees(_orientation);
         float speedKmh = _worldVelocity.Length() * 3.6f;
 
-        float rpm = (effThrottle <= 0.02f && !driftActive)
+        float rpm = (effThrottle <= 0.015f && !driftActive)
             ? 0f
-            : System.Math.Clamp(1200f + effThrottle * (spec.MaxRpm - 3000f) + (driftActive ? 500f : 0f), 0f, spec.MaxRpm);
+            : System.Math.Clamp(
+                (effThrottle < 0.08f
+                    ? (effThrottle / 0.08f) * 1400f
+                    : 1400f + ((effThrottle - 0.08f) / 0.92f) * (spec.MaxRpm * 0.85f - 1400f))
+                + (driftActive ? 400f : 0f),
+                0f, spec.MaxRpm * 0.90f);
 
         return new TelemetryFrame
         {

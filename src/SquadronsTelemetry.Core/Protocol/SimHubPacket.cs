@@ -130,7 +130,7 @@ public unsafe struct SimHubTelemetryPacket
             SpeedKmh = Sanitize(frame.SpeedKmh),
             GroundSpeedKmh = frame.Genre == GameGenre.ArcadeRacing ? Sanitize(frame.SpeedKmh) : 0f,
 
-            EngineRpm = Sanitize(frame.EngineRpm),
+            EngineRpm = Sanitize(frame.SimHubEngineRpm ?? frame.EngineRpm),
             EngineMaxRpm = Sanitize(frame.EngineMaxRpm <= 0f ? 10000f : frame.EngineMaxRpm),
             Throttle = System.Math.Clamp(Sanitize(frame.Throttle), 0f, 1f),
             MaxGears = 2,

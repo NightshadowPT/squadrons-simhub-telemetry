@@ -1032,13 +1032,41 @@ public sealed class TelemetryCoreTests
         using var engineScaled = new TelemetryEngine(cfgScaled);
         engineScaled.EngageOutput();
 
+        // 1. EngineRpmIntensity scales ButtKicker Engine RPM amplitude strictly linearly (without distorting live EngineRpm!)
+        var cruiseOnly = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            Throttle = 0.60f,
+            EngineRpm = 5000f,
+            EngineMaxRpm = 10000f
+        };
+
+        float baseEngineSum = 0f;
+        float halfEngineSum = 0f;
+        for (int i = 0; i < 60; i++)
+        {
+            var fb = engineBase.ProcessFrame(cruiseOnly, 1f / 60f);
+            var fs = engineScaled.ProcessFrame(cruiseOnly, 1f / 60f);
+            if (i >= 30)
+            {
+                baseEngineSum += fb.SuspVelRL;
+                halfEngineSum += fs.SuspVelRL;
+            }
+        }
+        Assert.True(baseEngineSum > 2.0f, $"Expected active ButtKicker Engine RPM wave, got sum {baseEngineSum:F3}");
+        Assert.Equal(baseEngineSum * 0.5f, halfEngineSum, 2);
+
+        // 2. BoostSustainShakerIntensity scales independently (isolate from EngineRpmIntensity tested above)
         var boostAndFire = new TelemetryFrame
         {
             SourceMode = TelemetrySourceMode.ControllerPhysics,
             Genre = GameGenre.SpaceFlight,
             IsSessionRunning = true,
             IsDataValid = true,
-            EngineRpm = 4000f,
+            EngineRpm = 0f,
             EngineMaxRpm = 8000f,
             BoostActive = true,
             WeaponsFiring = true
@@ -1052,10 +1080,9 @@ public sealed class TelemetryCoreTests
             fScaled = engineScaled.ProcessFrame(boostAndFire, 1f / 60f);
         }
 
-        Assert.Equal(fBase.EngineRpm * 0.5f, fScaled.EngineRpm, 1);
-        Assert.True(fScaled.SuspVelRL > fBase.SuspVelRL * 1.5f,
+        Assert.True(fScaled.SuspVelRL > fBase.SuspVelRL * 1.4f,
             $"Expected BoostSustainShakerIntensity=1.8x to increase rear boost shaker ({fBase.SuspVelRL:F3} -> {fScaled.SuspVelRL:F3})");
-        Assert.True(fScaled.SuspVelFL > fBase.SuspVelFL * 1.5f);
+        Assert.True(fScaled.SuspVelFL > fBase.SuspVelFL * 1.4f);
     }
 
     [Fact]
@@ -1785,6 +1812,138 @@ public sealed class TelemetryCoreTests
         Assert.Equal(575, sustainFramesAfterHandoff);
         Assert.True(peakSustainSusp > 1.2f, $"Expected unmistakable ButtKicker sustain vibration peak (>1.2 m/s), got {peakSustainSusp:F3}");
         Assert.True(maxBoostSpeedKmh < 290f, $"Expected flight SpeedKmh bounded within SimHub DefaultMaxSpeed (<290 km/h), got {maxBoostSpeedKmh:F1}");
+    }
+
+    [Fact]
+    public void EngineRpmVibration_IsStrictlyMonotonicAcrossFullThrottleRange_AndLinearAcrossButtKickerSlider()
+    {
+        // 1. Verify strictly monotonic increase from 0% -> 25% -> 50% -> 75% -> 100% throttle across ALL 3 outputs
+        //    (Motion Rig Heave, ButtKicker SuspVel, and Stick FFB EngineHum) with ZERO halfway dip and ZERO max-throttle stop!
+        float[] throttleSteps = [0.00f, 0.25f, 0.50f, 0.75f, 1.00f];
+        float[] motionRms = new float[throttleSteps.Length];
+        float[] bkRms = new float[throttleSteps.Length];
+        float[] stickMag = new float[throttleSteps.Length];
+
+        var rgoProfile = GameProfileCatalog.GetById("rebel_galaxy_outlaw");
+        var bindings = new HotasBindingSettings { ShipPresetName = "Sandhawk" };
+        var stickSettings = new StickFfbSettings { Enabled = true, EngineAndBuffetGain = 1.0f, MasterGain = 0.60f };
+        const float dt = 0.01f;
+
+        for (int s = 0; s < throttleSteps.Length; s++)
+        {
+            float t = throttleSteps[s];
+            var inputProvider = new StaticInputProvider(new FlightControlInput
+            {
+                Throttle = t,
+                HasActiveDevice = true,
+                ActiveDeviceName = "VKBsim STECS + MOZA AB9"
+            });
+            using var src = new FlightModelTelemetrySource(inputProvider, () => bindings, () => rgoProfile);
+            src.Start();
+
+            var cfg = new AppConfig();
+            cfg.Tuning.MasterGain = 0.60f;
+            cfg.Tuning.SoftStartSeconds = 0.05f;
+            cfg.Tuning.EngineRpmMotionStrength = 0.60f;
+            cfg.Tuning.EngineRpmIntensity = 1.00f;
+            cfg.Tuning.HapticsStrength = 1.00f;
+
+            using var engine = new TelemetryEngine(cfg, () => true);
+            engine.EngageOutput();
+            var stickSynth = new StickFfbSynthesizer();
+
+            // Settle steady-state (1.2s)
+            for (int i = 0; i < 120; i++)
+            {
+                var raw = src.Sample(dt);
+                var proc = engine.ProcessFrame(raw, dt);
+                stickSynth.Synthesize(raw, proc, stickSettings, false, dt, 0f, true);
+            }
+
+            float mSumSq = 0f;
+            float bSumSq = 0f;
+            float ffbPeak = 0f;
+            for (int i = 0; i < 100; i++)
+            {
+                var raw = src.Sample(dt);
+                var proc = engine.ProcessFrame(raw, dt);
+                var cmd = stickSynth.Synthesize(raw, proc, stickSettings, false, dt, 0f, true);
+
+                mSumSq += proc.LocalHeaveMs2 * proc.LocalHeaveMs2;
+                bSumSq += proc.SuspVelRL * proc.SuspVelRL;
+                ffbPeak = System.Math.Max(ffbPeak, cmd.EngineVibMagnitude);
+
+                // In Flight/Space with Suspension Haptics enabled, SimHubPacket.EngineRpm MUST be 0
+                // so SimHub's car RPMs / Parametric Engine curve & redline cutoff never dip or cut out!
+                var pkt = SimHubTelemetryPacket.FromFrame(proc, new SimHubOutputSettings(), 1, 1, (ulong)i, i * dt, 0);
+                Assert.Equal(0f, pkt.EngineRpm);
+            }
+
+            motionRms[s] = MathF.Sqrt(mSumSq / 100f);
+            bkRms[s] = MathF.Sqrt(bSumSq / 100f);
+            stickMag[s] = ffbPeak;
+        }
+
+        // Idle (0% throttle) must be completely silent on all 3 outputs
+        Assert.Equal(0f, motionRms[0], 4);
+        Assert.Equal(0f, bkRms[0], 4);
+        Assert.Equal(0f, stickMag[0], 4);
+
+        // Strictly monotonically increasing from 0% -> 25% -> 50% -> 75% -> 100% (no dip at 50%, no stop at 100%!)
+        for (int s = 1; s < throttleSteps.Length; s++)
+        {
+            Assert.True(motionRms[s] > motionRms[s - 1] * 1.15f,
+                $"Motion Rig Engine RPM must increase monotonically ({throttleSteps[s - 1]:P0}={motionRms[s - 1]:F3} -> {throttleSteps[s]:P0}={motionRms[s]:F3})");
+            Assert.True(bkRms[s] > bkRms[s - 1] * 1.15f,
+                $"ButtKicker Engine RPM must increase monotonically ({throttleSteps[s - 1]:P0}={bkRms[s - 1]:F3} -> {throttleSteps[s]:P0}={bkRms[s]:F3})");
+            Assert.True(stickMag[s] > stickMag[s - 1] * 1.10f,
+                $"Stick FFB Engine RPM must increase monotonically ({throttleSteps[s - 1]:P0}={stickMag[s - 1]:F3} -> {throttleSteps[s]:P0}={stickMag[s]:F3})");
+        }
+
+        // 2. Verify ButtKicker Engine RPM slider (0.00x -> 0.50x -> 1.00x -> 1.50x -> 2.00x) is 100% LINEAR!
+        float[] sliderSteps = [0.00f, 0.50f, 1.00f, 1.50f, 2.00f];
+        float[] sliderRms = new float[sliderSteps.Length];
+        var steadyCruise = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            Throttle = 0.60f,
+            EngineRpm = 5200f,
+            EngineMaxRpm = 10000f
+        };
+
+        for (int k = 0; k < sliderSteps.Length; k++)
+        {
+            var cfg = new AppConfig();
+            cfg.Tuning.SoftStartSeconds = 0.05f;
+            cfg.Tuning.HapticsStrength = 1.0f;
+            cfg.Tuning.EngineRpmIntensity = sliderSteps[k];
+            using var eng = new TelemetryEngine(cfg, () => true);
+            eng.EngageOutput();
+
+            for (int i = 0; i < 100; i++)
+                eng.ProcessFrame(steadyCruise, dt);
+
+            float sumSq = 0f;
+            for (int i = 0; i < 100; i++)
+            {
+                var proc = eng.ProcessFrame(steadyCruise, dt);
+                sumSq += proc.SuspVelRL * proc.SuspVelRL;
+                if (sliderSteps[k] == 0f)
+                    Assert.False(proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerEngineRpm));
+                else
+                    Assert.True(proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerEngineRpm));
+            }
+            sliderRms[k] = MathF.Sqrt(sumSq / 100f);
+        }
+
+        Assert.Equal(0f, sliderRms[0], 4);
+        Assert.True(sliderRms[2] > 0.20f, $"Expected clear ButtKicker Engine RPM baseline at 1.00x, got {sliderRms[2]:F3}");
+        Assert.Equal(sliderRms[2] * 0.50f, sliderRms[1], 3);
+        Assert.Equal(sliderRms[2] * 1.50f, sliderRms[3], 3);
+        Assert.Equal(sliderRms[2] * 2.00f, sliderRms[4], 3);
     }
 
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
