@@ -36,7 +36,9 @@ public sealed record GameProfile(
     float DefaultMaxGClamp,
     string HookNotes,
     IReadOnlyList<VehiclePreset> Vehicles,
-    IReadOnlyList<GameConnectionOption> ConnectionOptions)
+    IReadOnlyList<GameConnectionOption> ConnectionOptions,
+    bool DefaultInvertPitch = false,
+    bool DefaultInvertRoll = false)
 {
     public string GenreDisplayName => Genre switch
     {
@@ -96,7 +98,7 @@ public static class GameProfileCatalog
             Id: "rebel_galaxy_outlaw",
             DisplayName: "Rebel Galaxy Outlaw",
             Genre: GameGenre.SpaceFlight,
-            ProcessNames: ["Rebel Galaxy Outlaw", "RebelGalaxyOutlaw", "RGO"],
+            ProcessNames: ["Rebel Galaxy Outlaw", "RebelGalaxyOutlaw", "RGO", "RGO_x64"],
             RecommendedSource: TelemetrySourceMode.ControllerPhysics,
             DefaultBaseOffsetHex: "0x00000000",
             DefaultPointerOffsetsHex: "",
@@ -105,7 +107,7 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 25f,
             DefaultMaxRollDeg: 28f,
             DefaultMaxGClamp: 2.2f,
-            HookNotes: "Instant plug-and-play with HOTAS / Gamepad Flight Physics. Rebel Galaxy Outlaw has no anti-cheat, so you can also use the Direct Memory Reader & 4×4 Matrix Scanner while flying in space.",
+            HookNotes: "Default: HOTAS / Gamepad Flight Physics with 2nd-order Ship Flight Inertia, per-ship auto-save, and Invert Pitch & Roll enabled by default. Rebel Galaxy Outlaw also has no anti-cheat if you ever wish to use Direct Memory Reader.",
             Vehicles:
             [
                 new("Platypus",    "rgo_platypus",  GameGenre.SpaceFlight, 42f, 85f, 22f, 48f, 82f,  145f, 72f, 6.0f),
@@ -119,9 +121,11 @@ public static class GameProfileCatalog
             ],
             ConnectionOptions:
             [
-                new(TelemetrySourceMode.ControllerPhysics, "HOTAS / Gamepad Flight Physics", "Recommended — instant zero-setup 6DOF flight motion driven by your HOTAS or gamepad.", true),
-                new(TelemetrySourceMode.MemoryReader, "Direct Memory Reader (No Anti-Cheat)", "Launch into space and run the 2-stage 4×4 Matrix Scanner to lock directly onto your ship's transform matrix.")
-            ]),
+                new(TelemetrySourceMode.ControllerPhysics, "HOTAS / Gamepad Flight Physics (Default)", "Recommended & Default — instant zero-setup 6DOF flight motion with 2nd-order ship inertia, per-ship auto-save & MOZA AB9 FFB.", true),
+                new(TelemetrySourceMode.MemoryReader, "Direct Memory Reader (No Anti-Cheat)", "Optional advanced mode — launch into space and run the 2-stage 4×4 Matrix Scanner to lock directly onto your ship's transform matrix.")
+            ],
+            DefaultInvertPitch: true,
+            DefaultInvertRoll: true),
 
         new(
             Id: "ace_combat_7",
@@ -242,4 +246,33 @@ public static class GameProfileCatalog
 
     public static GameProfile GetById(string? id) =>
         Profiles.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? Profiles[0];
+
+    /// <summary>
+    /// Matches a sequence of active OS process names (foreground process first if available)
+    /// against all supported games and returns the first matching <see cref="GameProfile"/>.
+    /// </summary>
+    public static GameProfile? MatchRunningProcesses(IEnumerable<string> processNames)
+    {
+        foreach (string rawName in processNames)
+        {
+            if (string.IsNullOrWhiteSpace(rawName))
+                continue;
+
+            string norm = NormalizeProcessName(rawName);
+            foreach (var profile in Profiles)
+            {
+                foreach (string candidate in profile.ProcessNames)
+                {
+                    if (norm.Equals(NormalizeProcessName(candidate), StringComparison.OrdinalIgnoreCase))
+                        return profile;
+                }
+            }
+        }
+        return null;
+    }
+
+    public static string NormalizeProcessName(string name) =>
+        name.Replace(".exe", "", StringComparison.OrdinalIgnoreCase)
+            .Replace(" ", "", StringComparison.Ordinal)
+            .Trim();
 }

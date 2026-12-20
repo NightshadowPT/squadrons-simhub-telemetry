@@ -376,9 +376,13 @@ public sealed class SimHubOutputSettings
 
 public sealed class AppConfig
 {
+    public const int CurrentSchemaVersion = 2;
+
     private readonly object _saveLock = new();
 
+    public int ConfigSchemaVersion { get; set; } = CurrentSchemaVersion;
     public string ActiveGameId { get; set; } = "sw_squadrons";
+    public bool AutoSwitchRunningGame { get; set; } = true;
     public TelemetrySourceMode ActiveSource { get; set; } = TelemetrySourceMode.ControllerPhysics;
     public Dictionary<string, TelemetrySourceMode> PerGameConnectionModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -421,10 +425,15 @@ public sealed class AppConfig
     /// <summary>
     /// Switches the active HOTAS settings to <paramref name="targetShipPresetName"/> for <paramref name="gameId"/>:
     /// saves the outgoing ship's profile first, then loads the saved profile for the target ship (or initializes a new one
-    /// preserving the user's existing hardware axes &amp; buttons so they never have to rebind controls).
+    /// preserving the user's existing hardware axes &amp; buttons and applying the game's default pitch/roll invert settings).
     /// Returns true if an existing saved per-ship profile was restored.
     /// </summary>
-    public bool SwitchShipHotasProfile(string gameId, string targetShipPresetName, bool saveOutgoing = true)
+    public bool SwitchShipHotasProfile(
+        string gameId,
+        string targetShipPresetName,
+        bool saveOutgoing = true,
+        bool? defaultInvertPitch = null,
+        bool? defaultInvertRoll = null)
     {
         if (string.IsNullOrWhiteSpace(gameId) || string.IsNullOrWhiteSpace(targetShipPresetName))
             return false;
@@ -442,8 +451,12 @@ public sealed class AppConfig
             return true;
         }
 
-        // Brand-new ship: keep the user's current hardware mapping (axes/buttons/device) and initialize a dedicated slot for this ship
+        // Brand-new ship: keep hardware axes/buttons/device, apply game-specific default pitch/roll invert if specified
         Hotas.ShipPresetName = targetShipPresetName;
+        if (defaultInvertPitch.HasValue)
+            Hotas.InvertPitchAxis = defaultInvertPitch.Value;
+        if (defaultInvertRoll.HasValue)
+            Hotas.InvertRollAxis = defaultInvertRoll.Value;
         SaveActiveShipHotasProfile(gameId);
         return false;
     }
@@ -455,7 +468,12 @@ public sealed class AppConfig
             if (File.Exists(path))
             {
                 string json = File.ReadAllText(path);
+                // Detect pre-v2.7 configs that lacked ConfigSchemaVersion so we can apply one-time RGO defaults cleanly
+                bool hasSchemaKey = json.Contains("\"ConfigSchemaVersion\"", StringComparison.OrdinalIgnoreCase);
                 var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions) ?? new AppConfig();
+                if (!hasSchemaKey)
+                    cfg.ConfigSchemaVersion = 1;
+
                 // Ensure case-insensitive dictionaries after JSON deserialization
                 cfg.PerGameConnectionModes = new Dictionary<string, TelemetrySourceMode>(
                     cfg.PerGameConnectionModes ?? new(), StringComparer.OrdinalIgnoreCase);
@@ -464,6 +482,13 @@ public sealed class AppConfig
                 cfg.PerGameLastShipPreset = new Dictionary<string, string>(
                     cfg.PerGameLastShipPreset ?? new(), StringComparer.OrdinalIgnoreCase);
                 cfg.StickFfb ??= new StickFfbSettings();
+
+                if (cfg.ConfigSchemaVersion < CurrentSchemaVersion)
+                {
+                    cfg.ApplyV27RgoDefaultsMigration();
+                    cfg.ConfigSchemaVersion = CurrentSchemaVersion;
+                }
+
                 return cfg;
             }
         }
@@ -472,6 +497,38 @@ public sealed class AppConfig
             // Fall back to defaults on corrupted config
         }
         return new AppConfig();
+    }
+
+    /// <summary>
+    /// One-time migration for configs upgraded from &lt;= v2.6.0:
+    /// defaults Rebel Galaxy Outlaw to HOTAS/Gamepad Physics and enables Invert Pitch &amp; Roll by default.
+    /// Any future changes made by the user in v2.7.0+ are preserved permanently.
+    /// </summary>
+    private void ApplyV27RgoDefaultsMigration()
+    {
+        const string rgoId = "rebel_galaxy_outlaw";
+        PerGameConnectionModes[rgoId] = TelemetrySourceMode.ControllerPhysics;
+        if (ActiveGameId.Equals(rgoId, StringComparison.OrdinalIgnoreCase) && ActiveSource == TelemetrySourceMode.MemoryReader)
+            ActiveSource = TelemetrySourceMode.ControllerPhysics;
+
+        foreach (var kvp in PerShipHotasProfiles)
+        {
+            if (kvp.Key.StartsWith(rgoId + "::", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!kvp.Value.InvertPitchAxis && !kvp.Value.InvertRollAxis)
+                {
+                    kvp.Value.InvertPitchAxis = true;
+                    kvp.Value.InvertRollAxis = true;
+                }
+            }
+        }
+
+        if (ActiveGameId.Equals(rgoId, StringComparison.OrdinalIgnoreCase) &&
+            !Hotas.InvertPitchAxis && !Hotas.InvertRollAxis)
+        {
+            Hotas.InvertPitchAxis = true;
+            Hotas.InvertRollAxis = true;
+        }
     }
 
     public void Save(string path)

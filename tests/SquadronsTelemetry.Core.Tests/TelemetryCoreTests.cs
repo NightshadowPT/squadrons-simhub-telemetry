@@ -1057,6 +1057,69 @@ public sealed class TelemetryCoreTests
         Assert.Equal(0f, fScaled.SuspVelFR, 3);
     }
 
+    [Fact]
+    public void RebelGalaxyOutlaw_DefaultsToHotasWithInvertPitchAndRoll_AndMigratesLegacyConfig()
+    {
+        var rgo = GameProfileCatalog.GetById("rebel_galaxy_outlaw");
+        Assert.Equal(TelemetrySourceMode.ControllerPhysics, rgo.RecommendedSource);
+        Assert.True(rgo.DefaultInvertPitch);
+        Assert.True(rgo.DefaultInvertRoll);
+
+        // Fresh ship initialization for RGO applies Invert Pitch & Roll = true by default
+        var fresh = new AppConfig();
+        fresh.SwitchShipHotasProfile(rgo.Id, "Platypus", saveOutgoing: false, rgo.DefaultInvertPitch, rgo.DefaultInvertRoll);
+        Assert.True(fresh.Hotas.InvertPitchAxis);
+        Assert.True(fresh.Hotas.InvertRollAxis);
+
+        // Legacy v2.6 config without ConfigSchemaVersion migrates RGO back to ControllerPhysics + Invert Pitch/Roll once
+        string tempPath = Path.Combine(Path.GetTempPath(), $"mf_legacy_rgo_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tempPath, """
+            {
+              "ActiveGameId": "rebel_galaxy_outlaw",
+              "ActiveSource": 1,
+              "PerGameConnectionModes": { "rebel_galaxy_outlaw": 1 },
+              "Hotas": { "InvertPitchAxis": false, "InvertRollAxis": false, "ShipPresetName": "Platypus" }
+            }
+            """);
+
+            var migrated = AppConfig.Load(tempPath);
+            Assert.Equal(AppConfig.CurrentSchemaVersion, migrated.ConfigSchemaVersion);
+            Assert.Equal(TelemetrySourceMode.ControllerPhysics, migrated.PerGameConnectionModes["rebel_galaxy_outlaw"]);
+            Assert.Equal(TelemetrySourceMode.ControllerPhysics, migrated.ActiveSource);
+            Assert.True(migrated.Hotas.InvertPitchAxis);
+            Assert.True(migrated.Hotas.InvertRollAxis);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+    }
+
+    [Fact]
+    public void GameProfileCatalog_MatchRunningProcesses_DetectsSupportedGames()
+    {
+        var rgo = GameProfileCatalog.MatchRunningProcesses(["explorer", "RebelGalaxyOutlaw.exe", "discord"]);
+        Assert.NotNull(rgo);
+        Assert.Equal("rebel_galaxy_outlaw", rgo!.Id);
+
+        var rgoShort = GameProfileCatalog.MatchRunningProcesses(["RGO_x64"]);
+        Assert.NotNull(rgoShort);
+        Assert.Equal("rebel_galaxy_outlaw", rgoShort!.Id);
+
+        var mame = GameProfileCatalog.MatchRunningProcesses(["chrome", "mame64.exe"]);
+        Assert.NotNull(mame);
+        Assert.Equal("mame_arcade_racing", mame!.Id);
+
+        var ac8 = GameProfileCatalog.MatchRunningProcesses(["AceCombat8-Win64-Shipping"]);
+        Assert.NotNull(ac8);
+        Assert.Equal("ace_combat_8", ac8!.Id);
+
+        Assert.Null(GameProfileCatalog.MatchRunningProcesses(["explorer", "notepad", "SimHubWPF"]));
+    }
+
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
     {
         public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;

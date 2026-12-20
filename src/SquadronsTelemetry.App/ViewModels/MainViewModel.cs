@@ -57,6 +57,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private int _selectedTabIndex;
     private DateTime? _lastSimHubSyncUtc;
     private DateTime _lastHealthCheckUtc = DateTime.MinValue;
+    private DateTime _lastGameDetectUtc = DateTime.MinValue;
+    private string? _lastAutoDetectedGameId;
     private SimHubHealthReport _simHubHealth;
     private bool _suppressHotasAutosave;
     private bool _autosaveDirty;
@@ -377,7 +379,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             bool restored;
             try
             {
-                restored = Config.SwitchShipHotasProfile(_selectedGameProfile.Id, value, saveOutgoing: true);
+                restored = Config.SwitchShipHotasProfile(
+                    _selectedGameProfile.Id,
+                    value,
+                    saveOutgoing: true,
+                    defaultInvertPitch: _selectedGameProfile.DefaultInvertPitch,
+                    defaultInvertRoll: _selectedGameProfile.DefaultInvertRoll);
             }
             finally
             {
@@ -581,7 +588,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if (!Config.Tuning.EnableFlightAmbientRumble)
                 return "DISABLED";
             if (!OutputEnabled)
-                return "STANDBY (Engage UDP first)";
+                return "STANDBY (Click START MOTION first)";
             if (_liveFrame.IsFlightRumbleActive)
                 return "ACTIVE — Low Engine Rumble Running";
             return Config.Tuning.FlightRumbleGate switch
@@ -618,12 +625,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     // UDP & SimHub Health Properties
     public bool OutputEnabled => _engine.OutputState != TelemetryOutputState.Standby;
+    public bool IsOutputTransmitting => _engine.OutputState == TelemetryOutputState.Transmitting;
+    public bool IsOutputStopping => _engine.OutputState == TelemetryOutputState.StoppingToFlat;
 
     public string OutputButtonText => _engine.OutputState switch
     {
-        TelemetryOutputState.Transmitting => "STOP & LEVEL PLATFORM",
-        TelemetryOutputState.StoppingToFlat => "PARKING TO FLAT...",
-        _ => "SAFE STANDBY (ENGAGE UDP)"
+        TelemetryOutputState.Transmitting => "STOP MOTION",
+        TelemetryOutputState.StoppingToFlat => "LEVELING RIG...",
+        _ => "START MOTION"
     };
     public bool IsEmergencyParked => _engine.IsEmergencyParked;
     public string EmergencyParkButtonText => IsEmergencyParked ? "CLEAR PARK (SOFT RESUME)" : "SOFT E-STOP [F12]";
@@ -742,6 +751,26 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (prevRacing != IsRacingGenre)
             NotifyContextAwarePanelsAndLabels();
 
+        // Periodically detect running games (every 2 seconds) and auto-switch profile when a supported game launches
+        if (Config.AutoSwitchRunningGame && (DateTime.UtcNow - _lastGameDetectUtc).TotalSeconds >= 2.0)
+        {
+            _lastGameDetectUtc = DateTime.UtcNow;
+            string? runningGameId = GameWindowMonitor.DetectRunningGameId();
+            if (runningGameId == null)
+            {
+                _lastAutoDetectedGameId = null;
+            }
+            else if (!string.Equals(runningGameId, _lastAutoDetectedGameId, StringComparison.OrdinalIgnoreCase))
+            {
+                _lastAutoDetectedGameId = runningGameId;
+                if (!string.Equals(_selectedGameProfile.Id, runningGameId, StringComparison.OrdinalIgnoreCase))
+                {
+                    SelectedGameProfile = GameProfileCatalog.GetById(runningGameId);
+                    SaveBanner = $"Auto-detected running game: {_selectedGameProfile.DisplayName}";
+                }
+            }
+        }
+
         // Periodically refresh SimHub config health (every 4 seconds) so restarting SimHub auto-clears the warning!
         if ((DateTime.UtcNow - _lastHealthCheckUtc).TotalSeconds >= 4.0)
             RefreshSimHubHealthCheck();
@@ -807,6 +836,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(IsSafetyLimiterEngaged));
         OnPropertyChanged(nameof(SafetyStatusText));
         OnPropertyChanged(nameof(OutputEnabled));
+        OnPropertyChanged(nameof(IsOutputTransmitting));
+        OnPropertyChanged(nameof(IsOutputStopping));
         OnPropertyChanged(nameof(OutputButtonText));
 
         return _engine.GetHistorySnapshot();
@@ -850,7 +881,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             bool restored;
             try
             {
-                restored = Config.SwitchShipHotasProfile(profile.Id, chosenShip, saveOutgoing: false);
+                restored = Config.SwitchShipHotasProfile(
+                    profile.Id,
+                    chosenShip,
+                    saveOutgoing: false,
+                    defaultInvertPitch: profile.DefaultInvertPitch,
+                    defaultInvertRoll: profile.DefaultInvertRoll);
             }
             finally
             {
@@ -948,6 +984,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         OnPropertyChanged(nameof(OutputEnabled));
+        OnPropertyChanged(nameof(IsOutputTransmitting));
+        OnPropertyChanged(nameof(IsOutputStopping));
         OnPropertyChanged(nameof(OutputButtonText));
         OnPropertyChanged(nameof(SafetyStatusText));
         SaveConfig();
@@ -1288,11 +1326,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _suppressHotasAutosave = true;
         try
         {
-            // Reset flight feel curves for this ship while preserving the user's hardware axes & buttons
+            // Reset flight feel curves & game-default inversions for this ship while preserving hardware axes & buttons
             Config.Hotas.UseDirectStickCueing = defaults.UseDirectStickCueing;
             Config.Hotas.StickResponsiveness = defaults.StickResponsiveness;
             Config.Hotas.ShipInertia = defaults.ShipInertia;
             Config.Hotas.Deadzone = defaults.Deadzone;
+            Config.Hotas.InvertPitchAxis = _selectedGameProfile.DefaultInvertPitch;
+            Config.Hotas.InvertRollAxis = _selectedGameProfile.DefaultInvertRoll;
         }
         finally
         {

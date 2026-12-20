@@ -9,4 +9,5 @@ obj/
 TestResults/
 dist/
 *.zip
+!releases/MotionForge.zip
 !releases/SquadronsSimHubTelemetry.zip
