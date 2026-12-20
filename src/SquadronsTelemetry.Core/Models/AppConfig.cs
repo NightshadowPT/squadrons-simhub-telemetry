@@ -343,6 +343,66 @@ public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChan
     }
 }
 
+public enum ImpactDetectionMode
+{
+    HybridConfirmed = 0, // Audio transient confirmed by screen flash, OR shield/hull bar drop, OR strong screen damage flash (zero music false hits)
+    HybridEither = 1,    // Either gated audio transient OR screen flash / shield bar drop (maximum sensitivity)
+    AudioOnly = 2,       // WASAPI loopback audio transient detection only (with self-fire suppression — works in VR & MAME)
+    ScreenOnly = 3       // Screen damage flash & shield/hull bar drop only (100% immune to music/sound)
+}
+
+public sealed record NormalizedScreenRect(float Left, float Top, float Width, float Height)
+{
+    public bool IsValid => Width > 0.005f && Height > 0.005f && Left >= 0f && Top >= 0f && Left + Width <= 1.001f && Top + Height <= 1.001f;
+}
+
+/// <summary>
+/// Hybrid Impact / Hit Detection settings combining Gated WASAPI Audio Transient Detection
+/// and Screen Edge Damage Flash + Shield/Hull Bar Watching.
+/// </summary>
+public sealed class ImpactDetectionSettings : System.ComponentModel.INotifyPropertyChanged
+{
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    private bool _enabled = true;
+    private ImpactDetectionMode _mode = ImpactDetectionMode.HybridConfirmed;
+    private bool _requireGameFocus = true;
+    private bool _suppressDuringSelfFire = true;
+    private float _audioSensitivity = 0.60f;
+    private float _screenFlashSensitivity = 0.60f;
+    private float _shieldDropThresholdPct = 3.5f;
+    private float _motionHitStrength = 0.75f;
+    private float _buttKickerHitStrength = 1.00f;
+    private float _stickFfbHitStrength = 1.00f;
+
+    public bool Enabled { get => _enabled; set => SetField(ref _enabled, value); }
+    public ImpactDetectionMode Mode { get => _mode; set => SetField(ref _mode, value); }
+    public bool RequireGameFocus { get => _requireGameFocus; set => SetField(ref _requireGameFocus, value); }
+    public bool SuppressDuringSelfFire { get => _suppressDuringSelfFire; set => SetField(ref _suppressDuringSelfFire, value); }
+    public float AudioSensitivity { get => _audioSensitivity; set => SetField(ref _audioSensitivity, value); }
+    public float ScreenFlashSensitivity { get => _screenFlashSensitivity; set => SetField(ref _screenFlashSensitivity, value); }
+    public float ShieldDropThresholdPct { get => _shieldDropThresholdPct; set => SetField(ref _shieldDropThresholdPct, value); }
+    public float MotionHitStrength { get => _motionHitStrength; set => SetField(ref _motionHitStrength, value); }
+    public float ButtKickerHitStrength { get => _buttKickerHitStrength; set => SetField(ref _buttKickerHitStrength, value); }
+    public float StickFfbHitStrength { get => _stickFfbHitStrength; set => SetField(ref _stickFfbHitStrength, value); }
+
+    /// <summary>
+    /// Optional per-game normalized screen region (0..1) drawn over the player's Shield or Hull Bar.
+    /// </summary>
+    public Dictionary<string, NormalizedScreenRect> PerGameShieldRegions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool UsesAudio => Enabled && Mode is ImpactDetectionMode.HybridConfirmed or ImpactDetectionMode.HybridEither or ImpactDetectionMode.AudioOnly;
+    public bool UsesScreen => Enabled && Mode is ImpactDetectionMode.HybridConfirmed or ImpactDetectionMode.HybridEither or ImpactDetectionMode.ScreenOnly;
+
+    private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return;
+        field = value;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
+    }
+}
+
 public sealed class HookSettings
 {
     public int MameTcpPort { get; set; } = 20790;
@@ -401,6 +461,7 @@ public sealed class AppConfig
     public PointerChainProfile MemoryProfile { get; set; } = new();
     public HotasBindingSettings Hotas { get; set; } = new();
     public StickFfbSettings StickFfb { get; set; } = new();
+    public ImpactDetectionSettings Impact { get; set; } = new();
     public HookSettings Hooks { get; set; } = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -482,6 +543,9 @@ public sealed class AppConfig
                 cfg.PerGameLastShipPreset = new Dictionary<string, string>(
                     cfg.PerGameLastShipPreset ?? new(), StringComparer.OrdinalIgnoreCase);
                 cfg.StickFfb ??= new StickFfbSettings();
+                cfg.Impact ??= new ImpactDetectionSettings();
+                cfg.Impact.PerGameShieldRegions = new Dictionary<string, NormalizedScreenRect>(
+                    cfg.Impact.PerGameShieldRegions ?? new(), StringComparer.OrdinalIgnoreCase);
 
                 if (cfg.ConfigSchemaVersion < CurrentSchemaVersion)
                 {

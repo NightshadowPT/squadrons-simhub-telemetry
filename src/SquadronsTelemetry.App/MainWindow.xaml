@@ -300,8 +300,8 @@
                                         <ProgressBar Value="{Binding BoostOrSkidPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" VerticalAlignment="Center" Margin="6,0"/>
                                     </DockPanel>
 
-                                    <UniformGrid Columns="4" Margin="0,8,0,0">
-                                        <Border BorderThickness="1" CornerRadius="4" Padding="4,4" Margin="0,0,3,0">
+                                    <UniformGrid Columns="5" Margin="0,8,0,0">
+                                        <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="0,0,2,0">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Setter Property="Background" Value="#0B1018"/>
@@ -327,7 +327,7 @@
                                                 </TextBlock.Style>
                                             </TextBlock>
                                         </Border>
-                                        <Border BorderThickness="1" CornerRadius="4" Padding="4,4" Margin="2,0">
+                                        <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Setter Property="Background" Value="#0B1018"/>
@@ -353,7 +353,7 @@
                                                 </TextBlock.Style>
                                             </TextBlock>
                                         </Border>
-                                        <Border BorderThickness="1" CornerRadius="4" Padding="4,4" Margin="2,0">
+                                        <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Setter Property="Background" Value="#0B1018"/>
@@ -379,7 +379,7 @@
                                                 </TextBlock.Style>
                                             </TextBlock>
                                         </Border>
-                                        <Border BorderThickness="1" CornerRadius="4" Padding="4,4" Margin="3,0,0,0">
+                                        <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Setter Property="Background" Value="#0B1018"/>
@@ -398,6 +398,32 @@
                                                         <Setter Property="Foreground" Value="#475569"/>
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsMissileOrAbsActive}" Value="True">
+                                                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                        <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0,0,0">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#0B1018"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsHitImpactActive}" Value="True">
+                                                            <Setter Property="Background" Value="#B91C1C"/>
+                                                            <Setter Property="BorderBrush" Value="#F87171"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="HIT!" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#475569"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsHitImpactActive}" Value="True">
                                                                 <Setter Property="Foreground" Value="#FFFFFF"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
@@ -1211,6 +1237,97 @@
 
                                     <TextBlock Text="{Binding Config.Tuning.MissileLaunchStrength, StringFormat='Missile Launch Thump &amp; Whoosh (Fire 2): {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
                                     <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.MissileLaunchStrength}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- HYBRID HIT / IMPACT DETECTOR (Gated WASAPI Audio + Screen Damage Flash & Shield Bar) -->
+                            <Border Style="{StaticResource HudCard}" Margin="0,0,0,12" BorderBrush="#991B1B">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="HYBRID HIT / IMPACT DETECTOR (AUDIO + SCREEN)" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding ImpactLastHitReason}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="220">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsHitImpactActive}" Value="True">
+                                                            <Setter Property="Foreground" Value="#F87171"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DockPanel>
+
+                                    <CheckBox Content="Enable Incoming Hit Detection (Motion Rig + ButtKicker + MOZA AB9)"
+                                              IsChecked="{Binding Config.Impact.Enabled}" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="Detection Mode:" Style="{StaticResource MutedLabel}" Width="105" VerticalAlignment="Center"/>
+                                        <ComboBox ItemsSource="{Binding ImpactDetectionModes}" SelectedItem="{Binding Config.Impact.Mode}"/>
+                                    </DockPanel>
+
+                                    <UniformGrid Columns="2" Margin="0,0,0,8">
+                                        <CheckBox Content="Require Game Focused" IsChecked="{Binding Config.Impact.RequireGameFocus}"/>
+                                        <CheckBox Content="Duck During Self-Fire (Guns/Missiles)" IsChecked="{Binding Config.Impact.SuppressDuringSelfFire}"/>
+                                    </UniformGrid>
+
+                                    <!-- Live Audio / Screen / Shield Signal Meters -->
+                                    <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,1">
+                                                <TextBlock Text="AUDIO SPIKE" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Width="88"/>
+                                                <TextBlock Text="{Binding ImpactAudioPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="10" DockPanel.Dock="Right" Width="36" TextAlignment="Right"/>
+                                                <ProgressBar Value="{Binding ImpactAudioPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" Height="7" VerticalAlignment="Center" Margin="4,0"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,3">
+                                                <TextBlock Text="SCREEN FLASH" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Width="88"/>
+                                                <TextBlock Text="{Binding ImpactScreenFlashPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="10" DockPanel.Dock="Right" Width="36" TextAlignment="Right"/>
+                                                <ProgressBar Value="{Binding ImpactScreenFlashPct, Mode=OneWay}" Maximum="100" Foreground="#F87171" Height="7" VerticalAlignment="Center" Margin="4,0"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,1">
+                                                <TextBlock Text="SHIELD BAR" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Width="88"/>
+                                                <TextBlock Text="{Binding ImpactShieldFillPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="10" DockPanel.Dock="Right" Width="36" TextAlignment="Right"/>
+                                                <ProgressBar Value="{Binding ImpactShieldFillPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Height="7" VerticalAlignment="Center" Margin="4,0"/>
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding ImpactShieldRegionSummary, StringFormat='Shield Bar ROI: {0}'}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="#94A3B8" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding ImpactAudioStatusText, StringFormat='Audio: {0}'}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="#64748B" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding ImpactScreenStatusText, StringFormat='Screen: {0}'}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="#64748B" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <Button Style="{StaticResource PrimaryButton}" Content="Pick Shield / Hull Bar" Command="{Binding PickShieldRegionCommand}" Margin="0,0,6,0"/>
+                                        <Button Content="Clear Bar" Command="{Binding ClearShieldRegionCommand}" Margin="0,0,6,0"/>
+                                        <Button Content="Test Hit Impact" Command="{Binding TestHitImpactCommand}"/>
+                                    </StackPanel>
+
+                                    <UniformGrid Columns="2">
+                                        <StackPanel Margin="0,0,8,6">
+                                            <TextBlock Text="{Binding Config.Impact.AudioSensitivity, StringFormat='Audio Sensitivity: {0:P0}'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0.1" Maximum="1.0" Value="{Binding Config.Impact.AudioSensitivity}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="8,0,0,6">
+                                            <TextBlock Text="{Binding Config.Impact.ScreenFlashSensitivity, StringFormat='Screen Flash Sensitivity: {0:P0}'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0.1" Maximum="1.0" Value="{Binding Config.Impact.ScreenFlashSensitivity}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,6">
+                                            <TextBlock Text="{Binding Config.Impact.ShieldDropThresholdPct, StringFormat='Shield Drop Trigger: {0:F1}%'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="1.5" Maximum="20.0" Value="{Binding Config.Impact.ShieldDropThresholdPct}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="8,0,0,6">
+                                            <TextBlock Text="{Binding Config.Impact.MotionHitStrength, StringFormat='Motion Rig Hit Jolt: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.MotionHitStrength}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock Text="{Binding Config.Impact.ButtKickerHitStrength, StringFormat='ButtKicker Hit Thump: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.ButtKickerHitStrength}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="8,0,0,0">
+                                            <TextBlock Text="{Binding Config.Impact.StickFfbHitStrength, StringFormat='MOZA AB9 Hit Kick: {0:F2}x'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.StickFfbHitStrength}"/>
+                                        </StackPanel>
+                                    </UniformGrid>
                                 </StackPanel>
                             </Border>
 

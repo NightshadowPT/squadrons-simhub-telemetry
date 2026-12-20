@@ -1,0 +1,50 @@
+<Window x:Class="SquadronsTelemetry.App.RegionPickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Select Shield / Hull Bar Region"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="#55060A12"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        Cursor="Cross"
+        KeyDown="OnKeyDown">
+    <Grid x:Name="RootGrid"
+          Background="Transparent"
+          MouseLeftButtonDown="OnMouseDown"
+          MouseMove="OnMouseMove"
+          MouseLeftButtonUp="OnMouseUp">
+        <Border HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,28,0,0"
+                Background="#DD0F172A"
+                BorderBrush="#38BDF8"
+                BorderThickness="1.5"
+                CornerRadius="8"
+                Padding="18,10"
+                IsHitTestVisible="False">
+            <StackPanel>
+                <TextBlock Text="MOTION FORGE — SELECT SHIELD / HULL BAR"
+                           Foreground="#38BDF8"
+                           FontSize="13"
+                           FontWeight="Bold"
+                           HorizontalAlignment="Center"/>
+                <TextBlock Text="Click and drag a box tightly over your game's Shield or Hull Bar, then release. Press ESC to cancel."
+                           Foreground="#E2E8F0"
+                           FontSize="12"
+                           Margin="0,3,0,0"
+                           HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+
+        <Canvas x:Name="SelectionCanvas" IsHitTestVisible="False">
+            <Border x:Name="SelectionRect"
+                    Visibility="Collapsed"
+                    Background="#3338BDF8"
+                    BorderBrush="#38BDF8"
+                    BorderThickness="2"
+                    CornerRadius="2"/>
+        </Canvas>
+    </Grid>
+</Window>

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using SquadronsTelemetry.Core.Impact;
 using SquadronsTelemetry.Core.Math;
 using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Core.Output;
@@ -80,7 +81,9 @@ public sealed class TelemetryEngine : IDisposable
     private readonly Func<bool> _isGameFocused;
     private readonly IStickFfbService? _stickFfbService;
     private readonly StickFfbSynthesizer _stickFfbSynthesizer = new();
+    private readonly HybridImpactDetector _impactDetector = new();
     private StickFfbCommand _latestFfbCommand = StickFfbCommand.Zero;
+    private ImpactTelemetryState _latestImpactState;
     private volatile bool _emergencyParked;
     private volatile TelemetryOutputState _outputState;
     private long _safetyInterventionCount;
@@ -102,8 +105,11 @@ public sealed class TelemetryEngine : IDisposable
     public TelemetryOutputState OutputState => _outputState;
     public long SafetyInterventionCount => Interlocked.Read(ref _safetyInterventionCount);
     public StickFfbCommand LatestFfbCommand { get { lock (_stateLock) return _latestFfbCommand; } }
+    public HybridImpactDetector ImpactDetector => _impactDetector;
+    public ImpactTelemetryState LatestImpactState { get { lock (_stateLock) return _latestImpactState; } }
     public void TriggerTestStickGunBurst() => _stickFfbSynthesizer.TriggerTestGunBurst();
     public void TriggerTestStickMissileKick() => _stickFfbSynthesizer.TriggerTestMissileLaunch();
+    public void TriggerTestHitImpact() => _impactDetector.TriggerTestHitImpact();
 
     /// <summary>
     /// Engages SimHub UDP transmission starting strictly from a flat, level platform (0°, 0 G)
@@ -152,6 +158,7 @@ public sealed class TelemetryEngine : IDisposable
     {
         _emergencyParked = true;
         _stickFfbSynthesizer.Reset();
+        _impactDetector.Reset();
         _stickFfbService?.StopAll();
         _udpSender.SignalDiscontinuity();
     }
@@ -286,6 +293,11 @@ public sealed class TelemetryEngine : IDisposable
         dt = System.Math.Clamp(dt, 0.001f, 0.25f);
         bool safetyEngaged = false;
 
+        // Always step Hybrid Impact Detector (Audio + Screen) so live meters & MOZA AB9 test hits stay responsive
+        ImpactTelemetryState impactState = _impactDetector.Step(raw, Config.Impact, _isGameFocused(), _emergencyParked, dt);
+        lock (_stateLock)
+            _latestImpactState = impactState;
+
         // While in Safe Standby, hold all internal filters & outputs cleanly flat at 0.0
         // so engaging telemetry NEVER inherits a stale tilted state!
         if (_outputState == TelemetryOutputState.Standby)
@@ -311,6 +323,8 @@ public sealed class TelemetryEngine : IDisposable
                 SuspVelFR = 0f,
                 SuspVelRL = 0f,
                 SuspVelRR = 0f,
+                HitImpactIntensity = impactState.HitEnvelope01,
+                HitDirectionX = impactState.HitDirectionX,
                 SafetyLimiterEngaged = false,
                 IsEmergencyParked = false
             };
@@ -483,6 +497,20 @@ public sealed class TelemetryEngine : IDisposable
             ? (MathF.Cos(_hapticClock * 17f) * 0.22f) * rigRumbleStr * 1.6f
             : 0f;
 
+        // Hybrid Incoming Hit Impact (directional safety-bounded jolt on Surge, Sway, Heave)
+        float hitEnv = active ? impactState.HitEnvelope01 : 0f;
+        float hitMotionStr = System.Math.Clamp(Config.Impact.MotionHitStrength, 0f, 2f);
+        float hitSurgeMs2 = 0f;
+        float hitSwayMs2 = 0f;
+        float hitHeaveMs2 = 0f;
+        if (hitEnv > 0.01f && hitMotionStr > 0.01f)
+        {
+            float hullRing = 0.75f + 0.25f * MathF.Sin(_hapticClock * 42f);
+            hitSurgeMs2 = -6.5f * hitEnv * hitMotionStr * hullRing;
+            hitSwayMs2 = impactState.HitDirectionX * 5.8f * hitEnv * hitMotionStr;
+            hitHeaveMs2 = (-3.0f + impactState.HitDirectionY * 2.2f) * hitEnv * hitMotionStr;
+        }
+
         // Layer 4: Asymptotic soft-knee tanh clamps (angles, angular rates, linear G-forces)
         float pitchTarget = SlewRateLimiter.SoftClamp(pitchSmoothed * tuning.PitchGain * gain, maxPitchDeg, out bool pClamp);
         float rollTarget = SlewRateLimiter.SoftClamp(rollSmoothed * tuning.RollGain * gain, maxRollDeg, out bool rClamp);
@@ -499,11 +527,11 @@ public sealed class TelemetryEngine : IDisposable
 
         float maxAccelMs2 = System.Math.Clamp(tuning.MaxGForceClamp, 0.3f, 6.0f) * GravityMs2;
         float surgeTarget = SlewRateLimiter.SoftClamp(
-            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2 + missileSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
+            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2 + missileSurgeMs2 + hitSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
         float swayTarget = SlewRateLimiter.SoftClamp(
-            (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + rumbleSwayMs2) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
+            (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + rumbleSwayMs2 + hitSwayMs2) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
         float heaveTarget = SlewRateLimiter.SoftClamp(
-            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + rumbleHeaveMs2 + missileHeaveMs2) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
+            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + rumbleHeaveMs2 + missileHeaveMs2 + hitHeaveMs2) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
         safetyEngaged |= sClamp || wClamp || hClamp;
 
         // Layer 5: Hard per-axis slew-rate limiters (mathematically prevents violent kicks!)
@@ -676,6 +704,26 @@ public sealed class TelemetryEngine : IDisposable
             }
         }
 
+        // Hybrid Incoming Hit Impact on ButtKicker / ShakeIt (directional 4-corner thump + ABS pulse)
+        float hitBkStr = System.Math.Clamp(Config.Impact.ButtKickerHitStrength, 0f, 2f);
+        if (hitEnv > 0.02f && hitBkStr > 0.01f)
+        {
+            if (hitEnv > 0.45f && tuning.EnableWeaponAbsHaptics)
+                absPulse = true;
+
+            if (tuning.EnableSuspensionHaptics)
+            {
+                // Positive HitDirectionX = hit came from left -> punch FL/RL harder; negative -> punch FR/RR harder
+                float leftBias = System.Math.Clamp(1.0f + impactState.HitDirectionX * 0.45f, 0.55f, 1.45f);
+                float rightBias = System.Math.Clamp(1.0f - impactState.HitDirectionX * 0.45f, 0.55f, 1.45f);
+                float hitShakerBase = hitEnv * 1.10f * hitBkStr * hScale;
+                suspFL += hitShakerBase * leftBias;
+                suspRL += hitShakerBase * leftBias;
+                suspFR += hitShakerBase * rightBias;
+                suspRR += hitShakerBase * rightBias;
+            }
+        }
+
         float rpmScale = System.Math.Clamp(tuning.EngineRpmIntensity, 0f, 2f);
         float rpmOut = tuning.EnableEngineRpmVibration && rpmScale > 0.001f
             ? System.Math.Clamp(raw.EngineRpm * rpmScale * smoothFade, 0f, raw.EngineMaxRpm)
@@ -710,6 +758,8 @@ public sealed class TelemetryEngine : IDisposable
             SuspVelFR = suspFR,
             SuspVelRL = suspRL,
             SuspVelRR = suspRR,
+            HitImpactIntensity = impactState.HitEnvelope01,
+            HitDirectionX = impactState.HitDirectionX,
             IsMissileLaunching = _missileLaunchTimer > 0.01f,
             IsFlightRumbleActive = rumbleSmooth > 0.05f,
             SafetyLimiterEngaged = safetyEngaged,
@@ -744,8 +794,14 @@ public sealed class TelemetryEngine : IDisposable
             TelemetryOutputState stateBefore = _outputState;
             TelemetryFrame processed = ProcessFrame(raw, dt);
 
-            // Synthesize & send MOZA AB9 / DirectInput Force Feedback effects (guns, missiles, boost, hum, buffet, G-load)
-            StickFfbCommand ffbCmd = _stickFfbSynthesizer.Synthesize(raw, processed, Config.StickFfb, _emergencyParked, dt);
+            // Synthesize & send MOZA AB9 / DirectInput Force Feedback effects (guns, missiles, impacts, boost, hum, buffet, G-load)
+            StickFfbCommand ffbCmd = _stickFfbSynthesizer.Synthesize(
+                raw,
+                processed,
+                Config.StickFfb,
+                _emergencyParked,
+                dt,
+                Config.Impact.StickFfbHitStrength);
             _stickFfbService?.ApplyCommand(ffbCmd, Config.StickFfb);
 
             // Transmit during Transmitting AND StoppingToFlat (including the final flat frame)

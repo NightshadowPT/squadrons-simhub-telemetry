@@ -52,7 +52,8 @@ public sealed class StickFfbSynthesizer
         TelemetryFrame processed,
         StickFfbSettings settings,
         bool isEmergencyParked,
-        float dt)
+        float dt,
+        float hitImpactStrength = 1.0f)
     {
         dt = System.Math.Clamp(dt, 0.001f, 0.1f);
         _clock += dt;
@@ -98,7 +99,7 @@ public sealed class StickFfbSynthesizer
         float eVibMag = 0f;
         float eVibFreq = 18f;
 
-        var cues = new List<string>(4);
+        var cues = new List<string>(5);
 
         // 1) Primary Guns (Fire 1 — Machine Gun / Autocannon / Laser Recoil)
         float gunGain = System.Math.Clamp(settings.GunRecoilGain, 0f, 2f);
@@ -180,6 +181,25 @@ public sealed class StickFfbSynthesizer
                 }
             }
             cues.Add("MISSILE");
+        }
+
+        // 2b) Incoming Hit Impact (Hybrid Audio + Screen Shield/Flash Detector)
+        float hitEnv = System.Math.Clamp(processed.HitImpactIntensity, 0f, 1f);
+        float hitGain = System.Math.Clamp(hitImpactStrength, 0f, 2f);
+        if (hitEnv > 0.02f && hitGain > 0.01f)
+        {
+            float hitDirX = System.Math.Clamp(processed.HitDirectionX, -1f, 1f);
+            cfX += hitDirX * 0.68f * hitEnv * hitGain;
+            cfY += -0.58f * hitEnv * hitGain * pitchSign;
+            float hitVib = 0.84f * hitEnv * hitGain;
+            if (hitVib >= wVibMag)
+            {
+                wVibMag = hitVib;
+                wVibFreq = 32f - (1f - hitEnv) * 10f; // Crisp 32 Hz shield crack decaying to 22 Hz hull ring
+                wDirX = MathF.Abs(hitDirX) > 0.1f ? hitDirX : 0.45f;
+                wDirY = -0.85f * pitchSign;
+            }
+            cues.Add("HIT IMPACT!");
         }
 
         // 3) Afterburner / Boost Roar

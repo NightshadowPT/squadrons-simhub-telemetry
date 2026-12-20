@@ -3,11 +3,14 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Windows;
 using System.Windows.Input;
 using SquadronsTelemetry.Core;
+using SquadronsTelemetry.Core.Impact;
 using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Core.Protocol;
 using SquadronsTelemetry.Core.Sources;
+using SquadronsTelemetry.Windows.Impact;
 using SquadronsTelemetry.Windows.Input;
 using SquadronsTelemetry.Windows.Memory;
 using SquadronsTelemetry.Windows.SimHub;
@@ -47,6 +50,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly ExternalHookUdpSource _externalUdpSource;
     private readonly WindowsInputReader _inputReader;
     private readonly DirectInputFfbService _stickFfbService;
+    private readonly WasapiAudioImpactMonitor _audioImpactMonitor;
+    private readonly ScreenImpactCaptureService _screenImpactCapture;
     private readonly MatrixMemoryScanner _scanner = new();
 
     private CancellationTokenSource? _scanCts;
@@ -122,6 +127,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _engine.RegisterSource(_mameSource);
         _engine.RegisterSource(_externalUdpSource);
 
+        // Hybrid Impact Detection capture services (WASAPI Audio Loopback + 25 Hz Screen Edge & Shield Bar)
+        _audioImpactMonitor = new WasapiAudioImpactMonitor(_engine.ImpactDetector.Audio);
+        _screenImpactCapture = new ScreenImpactCaptureService(
+            _engine.ImpactDetector.Screen,
+            shouldCapture: () => Config.Impact.UsesScreen && (!Config.Impact.RequireGameFocus || IsSelectedGameFocusedCached() || SelectedTabIndex == 2),
+            getShieldRegion: GetActiveGameShieldRegion);
+
         // Commands
         ToggleOutputCommand = new RelayCommand(ToggleOutput);
         EmergencyParkCommand = new RelayCommand(ToggleEmergencyPark);
@@ -143,6 +155,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         RefreshFfbDevicesCommand = new RelayCommand(RefreshFfbDevices);
         TestStickGunFfbCommand = new RelayCommand(TestStickGunFfb);
         TestStickMissileFfbCommand = new RelayCommand(TestStickMissileFfb);
+        PickShieldRegionCommand = new RelayCommand(PickShieldRegion);
+        ClearShieldRegionCommand = new RelayCommand(ClearShieldRegion);
+        TestHitImpactCommand = new RelayCommand(TestHitImpact);
         ResetCurrentShipHotasCommand = new RelayCommand(ResetCurrentShipHotas);
         ResetFlightAttitudeCommand = new RelayCommand(() => _flightModelSource.ResetFlightState());
         InstallMamePluginCommand = new RelayCommand(InstallMamePlugin);
@@ -151,12 +166,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _simHubHealth = SimHubInstallerService.InspectSimHubInstallation(Config.SimHub, _lastSimHubSyncUtc);
         PopulateHealthChecks(_simHubHealth);
 
-        // Auto-save whenever any per-ship joystick or MOZA AB9 FFB setting changes!
+        // Auto-save whenever any per-ship joystick, MOZA AB9 FFB, or Hybrid Impact setting changes!
         Config.Hotas.PropertyChanged += OnHotasPropertyChanged;
         Config.StickFfb.PropertyChanged += OnStickFfbPropertyChanged;
+        Config.Impact.PropertyChanged += OnImpactPropertyChanged;
 
         RefreshInputDevices();
         RefreshFfbDevices();
+        _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
         _engine.Start();
     }
 
@@ -248,11 +265,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             }
 
             _flightModelSource.ResetFlightState();
+            _engine.ImpactDetector.Screen.ResetShieldTracker();
             FlushAutosaveNow();
 
             OnPropertyChanged();
             OnPropertyChanged(nameof(GameConnectionOptions));
             OnPropertyChanged(nameof(SelectedConnectionOption));
+            OnPropertyChanged(nameof(ImpactShieldRegionSummary));
             NotifyContextAwarePanelsAndLabels();
             OnPropertyChanged(nameof(Config));
             SaveBanner = $"Active Game: {value.DisplayName} → {_selectedConnectionOption.DisplayName}";
@@ -411,10 +430,26 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<SimHubHealthCheckItem> SimHubHealthChecks { get; } = new();
 
     private StickFfbCommand _liveFfbCommand = StickFfbCommand.Zero;
+    private ImpactTelemetryState _liveImpactState;
     public bool IsStickFfbConnected => _stickFfbService.IsConnected;
     public string StickFfbStatusText => _stickFfbService.StatusText;
     public string StickFfbCueSummary => string.IsNullOrWhiteSpace(_liveFfbCommand.ActiveCueSummary) ? "IDLE" : _liveFfbCommand.ActiveCueSummary;
     public double StickFfbIntensityPct => System.Math.Clamp(_liveFfbCommand.VisualIntensity * 100.0, 0.0, 100.0);
+
+    public Array ImpactDetectionModes { get; } = Enum.GetValues(typeof(ImpactDetectionMode));
+    public bool IsHitImpactActive => _liveFrame.HitImpactIntensity > 0.08f || _liveImpactState.HitEnvelope01 > 0.08f;
+    public double ImpactAudioPct => _liveImpactState.AudioTransientPct;
+    public double ImpactScreenFlashPct => _liveImpactState.ScreenFlashPct;
+    public double ImpactShieldFillPct => _liveImpactState.HasShieldBar ? _liveImpactState.ShieldFillPct : 0.0;
+    public bool IsImpactSelfFireSuppressed => _liveImpactState.IsSelfFireSuppressed;
+    public string ImpactAudioStatusText => _audioImpactMonitor.StatusText;
+    public string ImpactScreenStatusText => _screenImpactCapture.StatusText;
+    public string ImpactLastHitReason => string.IsNullOrWhiteSpace(_liveImpactState.LastHitReason)
+        ? "Monitoring — no impacts yet"
+        : _liveImpactState.LastHitReason;
+    public string ImpactShieldRegionSummary => GetActiveGameShieldRegion() is { IsValid: true } r
+        ? $"Locked ({r.Left * 100f:F0}%, {r.Top * 100f:F0}% — {r.Width * 100f:F0}%×{r.Height * 100f:F0}%)  |  Fill: {(_liveImpactState.HasShieldBar ? $"{_liveImpactState.ShieldFillPct:F0}%" : "Waiting...")}"
+        : "Not Set (Using Automatic 4-Edge Damage Flash)";
 
     private string _globalHotkeyLabel = "F9";
     public string GlobalHotkeyLabel => _globalHotkeyLabel;
@@ -463,6 +498,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand RefreshFfbDevicesCommand { get; }
     public RelayCommand TestStickGunFfbCommand { get; }
     public RelayCommand TestStickMissileFfbCommand { get; }
+    public RelayCommand PickShieldRegionCommand { get; }
+    public RelayCommand ClearShieldRegionCommand { get; }
+    public RelayCommand TestHitImpactCommand { get; }
     public RelayCommand ResetCurrentShipHotasCommand { get; }
     public RelayCommand ResetFlightAttitudeCommand { get; }
     public RelayCommand InstallMamePluginCommand { get; }
@@ -742,6 +780,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _udpStats = stats;
         _liveInput = _flightModelSource.LastInput;
         _liveFfbCommand = _engine.LatestFfbCommand;
+        _liveImpactState = _engine.LatestImpactState;
+
+        _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
 
         if (_autosaveDirty && DateTime.UtcNow >= _autosaveDeadlineUtc)
         {
@@ -799,6 +840,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(IsDriftOrSkidActive));
         OnPropertyChanged(nameof(IsWeaponOrOffRoadActive));
         OnPropertyChanged(nameof(IsMissileOrAbsActive));
+        OnPropertyChanged(nameof(IsHitImpactActive));
         OnPropertyChanged(nameof(IsAbsPulseActive));
         OnPropertyChanged(nameof(ShakerFLPct));
         OnPropertyChanged(nameof(ShakerFRPct));
@@ -827,6 +869,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(StickFfbStatusText));
         OnPropertyChanged(nameof(StickFfbCueSummary));
         OnPropertyChanged(nameof(StickFfbIntensityPct));
+        OnPropertyChanged(nameof(ImpactAudioPct));
+        OnPropertyChanged(nameof(ImpactScreenFlashPct));
+        OnPropertyChanged(nameof(ImpactShieldFillPct));
+        OnPropertyChanged(nameof(IsImpactSelfFireSuppressed));
+        OnPropertyChanged(nameof(ImpactAudioStatusText));
+        OnPropertyChanged(nameof(ImpactScreenStatusText));
+        OnPropertyChanged(nameof(ImpactLastHitReason));
+        OnPropertyChanged(nameof(ImpactShieldRegionSummary));
         OnPropertyChanged(nameof(MameHookStatusText));
         OnPropertyChanged(nameof(ExternalHookStatusText));
         OnPropertyChanged(nameof(UdpRateText));
@@ -1305,6 +1355,69 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ScheduleDebouncedAutosave();
     }
 
+    private void OnImpactPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
+        ScheduleDebouncedAutosave();
+    }
+
+    private NormalizedScreenRect? GetActiveGameShieldRegion()
+    {
+        return Config.Impact.PerGameShieldRegions.TryGetValue(_selectedGameProfile.Id, out var rect) && rect.IsValid
+            ? rect
+            : null;
+    }
+
+    private void PickShieldRegion()
+    {
+        var mainWin = Application.Current?.MainWindow;
+        var prevState = mainWin?.WindowState ?? WindowState.Normal;
+        try
+        {
+            if (mainWin != null)
+                mainWin.WindowState = WindowState.Minimized;
+
+            var picker = new RegionPickerWindow();
+            bool? ok = picker.ShowDialog();
+            if (ok == true && picker.SelectedRegion is { IsValid: true } rect)
+            {
+                Config.Impact.PerGameShieldRegions[_selectedGameProfile.Id] = rect;
+                _engine.ImpactDetector.Screen.ResetShieldTracker();
+                FlushAutosaveNow();
+                OnPropertyChanged(nameof(ImpactShieldRegionSummary));
+                SaveBanner = $"Saved Shield / Hull Bar region for {_selectedGameProfile.DisplayName}";
+            }
+        }
+        finally
+        {
+            if (mainWin != null)
+            {
+                mainWin.WindowState = prevState == WindowState.Minimized ? WindowState.Normal : prevState;
+                mainWin.Activate();
+            }
+        }
+    }
+
+    private void ClearShieldRegion()
+    {
+        Config.Impact.PerGameShieldRegions.Remove(_selectedGameProfile.Id);
+        _engine.ImpactDetector.Screen.ResetShieldTracker();
+        FlushAutosaveNow();
+        OnPropertyChanged(nameof(ImpactShieldRegionSummary));
+        SaveBanner = $"Cleared Shield Bar region for {_selectedGameProfile.DisplayName} (using 4-Edge Damage Flash)";
+    }
+
+    private void TestHitImpact()
+    {
+        if (!Config.Impact.Enabled)
+            Config.Impact.Enabled = true;
+        if (_engine.IsEmergencyParked)
+            _engine.ClearEmergencyPark();
+
+        _engine.TriggerTestHitImpact();
+        SaveBanner = "Testing Hybrid Hit Impact (Motion Rig + ButtKicker + MOZA AB9)!";
+    }
+
     private void ScheduleDebouncedAutosave()
     {
         _autosaveDirty = true;
@@ -1410,8 +1523,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         Config.Hotas.PropertyChanged -= OnHotasPropertyChanged;
         Config.StickFfb.PropertyChanged -= OnStickFfbPropertyChanged;
+        Config.Impact.PropertyChanged -= OnImpactPropertyChanged;
         _scanCts?.Cancel();
         _scanCts?.Dispose();
+        _audioImpactMonitor.Dispose();
+        _screenImpactCapture.Dispose();
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
         Config.Save(_configPath);
         _engine.Dispose();

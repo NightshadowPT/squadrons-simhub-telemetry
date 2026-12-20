@@ -78,6 +78,8 @@ public sealed record TelemetryFrame
     public float SkidIntensity { get; init; }       // 0..1 lateral tire slip / skid intensity
     public float OffRoadIntensity { get; init; }    // 0..1 off-road gravel / curb / stall buffet
     public float CrashImpact { get; init; }         // 0..1 collision / hit impulse
+    public float HitImpactIntensity { get; init; }  // 0..1 detected incoming hit envelope (Hybrid Audio + Screen)
+    public float HitDirectionX { get; init; }       // -1..+1 directional hit kick (+right when hit from left)
     public bool WeaponsFiring { get; init; }
     public bool MissileFired { get; init; }
     public bool IsMissileLaunching { get; init; }

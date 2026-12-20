@@ -1120,6 +1120,177 @@ public sealed class TelemetryCoreTests
         Assert.Null(GameProfileCatalog.MatchRunningProcesses(["explorer", "notepad", "SimHubWPF"]));
     }
 
+    [Fact]
+    public void AudioTransientAnalyzer_DetectsDirectionalImpactSpikes_AndAdaptsToSteadyBackground()
+    {
+        var analyzer = new SquadronsTelemetry.Core.Impact.AudioTransientAnalyzer();
+        const int sr = 48000;
+        float[] chunk = new float[2048 * 2]; // stereo ~42 ms
+
+        // 1. Feed 2 seconds of steady moderate background drone (music/engine) -> adaptive floor rises so score stays low
+        SquadronsTelemetry.Core.Impact.AudioTransientReading steady = default;
+        for (int c = 0; c < 50; c++)
+        {
+            for (int i = 0; i < 2048; i++)
+            {
+                float t = (c * 2048 + i) / (float)sr;
+                float s = 0.08f * MathF.Sin(2f * MathF.PI * 80f * t);
+                chunk[i * 2] = s;
+                chunk[i * 2 + 1] = s;
+            }
+            steady = analyzer.ProcessPcmSamples(chunk, 2, sr);
+        }
+        Assert.True(steady.TransientScore01 < 0.20f, $"Steady background drone should not spike, got {steady.TransientScore01:F3}");
+
+        // 2. Inject sudden loud left-side explosion/shield hit (sub-bass 75 Hz + metallic crack 650 Hz on LEFT channel)
+        for (int i = 0; i < 2048; i++)
+        {
+            float t = i / (float)sr;
+            float burst = 0.85f * MathF.Sin(2f * MathF.PI * 75f * t) + 0.55f * MathF.Sin(2f * MathF.PI * 650f * t);
+            chunk[i * 2] = burst;         // strong Left channel hit
+            chunk[i * 2 + 1] = burst * 0.2f;
+        }
+        var hit = analyzer.ProcessPcmSamples(chunk, 2, sr);
+        Assert.True(hit.TransientScore01 > 0.55f, $"Expected strong impact transient spike, got {hit.TransientScore01:F3}");
+        Assert.True(hit.StereoDirectionX > 0.3f, $"Left-side hit should push right (+X), got {hit.StereoDirectionX:F3}");
+    }
+
+    [Fact]
+    public void ScreenImpactAnalyzer_DetectsDirectionalRedEdgeFlash_AndShieldBarDrops()
+    {
+        var screen = new SquadronsTelemetry.Core.Impact.ScreenImpactAnalyzer();
+        const int w = 64, h = 36;
+        byte[] bgra = new byte[w * h * 4];
+
+        // 1. Dark space baseline
+        for (int i = 0; i < 10; i++)
+            screen.AnalyzeEdgeGrid(bgra, w, h);
+
+        // 2. Flash bright red damage vignette along the LEFT edge
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < 10; x++)
+            {
+                int o = (y * w + x) * 4;
+                bgra[o] = 15;     // B
+                bgra[o + 1] = 20; // G
+                bgra[o + 2] = 240;// R
+                bgra[o + 3] = 255;
+            }
+        }
+        screen.AnalyzeEdgeGrid(bgra, w, h);
+        var flashReading = screen.SampleAndDecay(0.04f);
+        Assert.True(flashReading.EdgeFlashScore01 > 0.35f, $"Expected red edge flash detection, got {flashReading.EdgeFlashScore01:F3}");
+        Assert.True(flashReading.DirectionX > 0.4f, $"Left-edge flash should kick right (+X), got {flashReading.DirectionX:F3}");
+
+        // 3. Shield Bar Watcher: 100% cyan bar -> drops to 65% -> detects ~35% drop; pitch-black transition does NOT false-trigger
+        const int sw = 100, sh = 10;
+        byte[] bar = new byte[sw * sh * 4];
+        void FillBar(int litCols)
+        {
+            Array.Clear(bar);
+            for (int y = 0; y < sh; y++)
+                for (int x = 0; x < litCols; x++)
+                {
+                    int o = (y * sw + x) * 4;
+                    bar[o] = 240; bar[o + 1] = 200; bar[o + 2] = 40; bar[o + 3] = 255; // Bright cyan shield
+                }
+        }
+
+        FillBar(100);
+        for (int i = 0; i < 5; i++) screen.AnalyzeShieldBar(bar, sw, sh);
+        var full = screen.SampleAndDecay(0.04f);
+        Assert.True(full.HasShieldBarReading);
+        Assert.True(full.ShieldFill01 > 0.95f);
+
+        // Take hit -> shield drops to 65%
+        FillBar(65);
+        screen.AnalyzeShieldBar(bar, sw, sh);
+        screen.AnalyzeShieldBar(bar, sw, sh);
+        var dropped = screen.SampleAndDecay(0.04f);
+        Assert.True(dropped.ShieldDropAmount01 > 0.15f, $"Expected shield drop detection, got {dropped.ShieldDropAmount01:F3}");
+
+        // Sudden pitch-black loading screen -> rejected without false hit
+        Array.Clear(bar);
+        screen.AnalyzeShieldBar(bar, sw, sh);
+        var black = screen.SampleAndDecay(0.04f);
+        Assert.Equal(0f, black.ShieldDropAmount01, 3);
+    }
+
+    [Fact]
+    public void HybridImpactDetector_SuppressesSelfFire_ConfirmsHybridHit_AndDrivesMotionButtKickerAndMozaFfb()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.EnableFlightAmbientRumble = false;
+        cfg.Impact.Enabled = true;
+        cfg.Impact.Mode = ImpactDetectionMode.AudioOnly;
+        cfg.Impact.RequireGameFocus = true;
+        cfg.Impact.SuppressDuringSelfFire = true;
+        cfg.Impact.AudioSensitivity = 0.75f;
+        cfg.Impact.MotionHitStrength = 1.0f;
+        cfg.Impact.ButtKickerHitStrength = 1.0f;
+        cfg.Impact.StickFfbHitStrength = 1.0f;
+
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+        engine.EngageOutput();
+
+        var idle = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            Throttle = 0.5f
+        };
+
+        // Warm soft start
+        for (int i = 0; i < 15; i++)
+            engine.ProcessFrame(idle, 1f / 60f);
+
+        // Helper to push a loud stereo audio impact burst
+        void InjectAudioBurst()
+        {
+            float[] buf = new float[2048 * 2];
+            for (int i = 0; i < 2048; i++)
+            {
+                float t = i / 48000f;
+                float s = 0.9f * MathF.Sin(2f * MathF.PI * 80f * t) + 0.5f * MathF.Sin(2f * MathF.PI * 600f * t);
+                buf[i * 2] = s;
+                buf[i * 2 + 1] = s * 0.25f;
+            }
+            engine.ImpactDetector.Audio.ProcessPcmSamples(buf, 2, 48000);
+        }
+
+        // 1. While firing own guns -> audio burst must be SUPPRESSED by Self-Fire Sidechain Gate!
+        InjectAudioBurst();
+        var selfFireFrame = engine.ProcessFrame(idle with { WeaponsFiring = true }, 1f / 60f);
+        Assert.Equal(0f, selfFireFrame.HitImpactIntensity, 3);
+        Assert.True(engine.LatestImpactState.IsSelfFireSuppressed);
+
+        // Wait out 0.30s self-fire suppression window
+        for (int i = 0; i < 25; i++)
+            engine.ProcessFrame(idle, 1f / 60f);
+
+        // 2. Now inject incoming enemy impact while NOT firing -> triggers Motion Surge/Sway, ButtKicker & MOZA AB9 FFB!
+        InjectAudioBurst();
+        TelemetryFrame hitFrame = idle;
+        for (int i = 0; i < 5; i++)
+            hitFrame = engine.ProcessFrame(idle, 1f / 60f);
+
+        Assert.True(hitFrame.HitImpactIntensity > 0.35f, $"Expected active hit envelope, got {hitFrame.HitImpactIntensity:F3}");
+        Assert.True(hitFrame.LocalSurgeMs2 < -1.0f, $"Expected backward Surge hit jolt, got {hitFrame.LocalSurgeMs2:F2} m/s²");
+        Assert.True(hitFrame.SuspVelFL > 0.25f && hitFrame.SuspVelRL > 0.25f, "Expected 4-corner ButtKicker hit thump.");
+
+        var ffbSynth = new StickFfbSynthesizer();
+        var ffbSettings = new StickFfbSettings { Enabled = true, MasterGain = 0.6f };
+        var ffbCmd = ffbSynth.Synthesize(idle, hitFrame, ffbSettings, isEmergencyParked: false, 0.2f, cfg.Impact.StickFfbHitStrength);
+        Assert.True(ffbCmd.IsActive);
+        Assert.Contains("HIT IMPACT", ffbCmd.ActiveCueSummary);
+        Assert.True(ffbCmd.WeaponVibMagnitude > 0.10f);
+    }
+
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
     {
         public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;
