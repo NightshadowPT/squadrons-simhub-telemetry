@@ -14,15 +14,16 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
 {
     public sealed class ButtonCaptureBaseline
     {
-        public required Dictionary<string, bool[]> DirectInputSlots { get; init; }
         public required uint[] WinMmMasks { get; init; }
+        public required bool[] GlobalKeysDown { get; init; }
     }
 
     public readonly record struct CapturedControllerInput(
         string DeviceGuid,
         string DeviceName,
         int WinMmJoystickIndex,
-        int ButtonNumber);
+        int ButtonNumber,
+        int VirtualKey = 0);
 
     private const uint JOY_RETURNALL = 0x000000FF;
     private const int JOYERR_NOERROR = 0;
@@ -403,26 +404,32 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     }
 
     /// <summary>
-    /// Snapshots all DirectInput8 controllers (up to 128 buttons + 4 POV hats per device — covers VKB STECS,
-    /// MOZA AB9, Virpil, WinWing, button boxes, etc.) AND legacy WinMM joysticks (0..15) so click-to-bind
-    /// detects only NEW button presses without false-triggering on held toggle switches.
+    /// Starts a 100 Hz latched DirectInput8 capture session across ALL attached USB HID controllers
+    /// (128 buttons + 4 POV hats + 8 rocker/analog axes per device — covers VKB STECS, MOZA AB9, Virpil,
+    /// WinWing, button boxes, etc.), plus snapshots WinMM joysticks (0..15) and global keyboard/mouse buttons.
     /// </summary>
-    public ButtonCaptureBaseline CaptureAllInputBaselines() => new()
+    public ButtonCaptureBaseline CaptureAllInputBaselines()
     {
-        DirectInputSlots = _diHub.CaptureAllBaselines(),
-        WinMmMasks = CaptureAllJoystickButtonMasks()
-    };
+        _diHub.BeginCapture();
+        return new ButtonCaptureBaseline
+        {
+            WinMmMasks = CaptureAllJoystickButtonMasks(),
+            GlobalKeysDown = CaptureGlobalKeysSnapshot()
+        };
+    }
+
+    public void EndInputCapture() => _diHub.EndCapture();
 
     /// <summary>
-    /// Detects the first newly pressed button or POV hat across ANY connected DirectInput8 or WinMM controller.
+    /// Detects the first newly pressed button, POV hat, rocker axis, or global key/mouse button across ANY device.
     /// </summary>
     public CapturedControllerInput? DetectNewlyPressedControllerButton(ButtonCaptureBaseline baseline, int preferredJoystickIndex)
     {
         if (baseline == null)
             return null;
 
-        // 1. DirectInput8 first — sees EVERY USB HID controller & all 128 buttons + 4 POV hats (VKB STECS, MOZA AB9, etc.)
-        var diHit = _diHub.DetectNewlyPressed(baseline.DirectInputSlots);
+        // 1. DirectInput8 first (100 Hz latched — catches buttons #1..#128, POV hats, and spring-centered rocker axes!)
+        var diHit = _diHub.PollCapturedHit();
         if (diHit is { } di)
         {
             return new CapturedControllerInput(
@@ -436,6 +443,7 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         var winMmHit = DetectNewlyPressedJoystickButton(baseline.WinMmMasks, preferredJoystickIndex);
         if (winMmHit is { } wm)
         {
+            _diHub.EndCapture();
             string wmName = string.Empty;
             try
             {
@@ -454,7 +462,57 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                 ButtonNumber: wm.ButtonNumber);
         }
 
+        // 3. Global keyboard & extra mouse buttons (MMB / Mouse4 / Mouse5 / synthetic VKB HID keyboard keys)
+        int globalVk = DetectNewlyPressedGlobalKey(baseline.GlobalKeysDown);
+        if (globalVk > 0)
+        {
+            _diHub.EndCapture();
+            return new CapturedControllerInput(
+                DeviceGuid: string.Empty,
+                DeviceName: string.Empty,
+                WinMmJoystickIndex: -1,
+                ButtonNumber: 0,
+                VirtualKey: globalVk);
+        }
+
         return null;
+    }
+
+    private static bool[] CaptureGlobalKeysSnapshot()
+    {
+        var down = new bool[256];
+        try
+        {
+            for (int vk = 0x04; vk <= 0xFE; vk++)
+                down[vk] = IsKeyDown(vk);
+        }
+        catch { }
+        return down;
+    }
+
+    private static int DetectNewlyPressedGlobalKey(bool[] baselineDown)
+    {
+        if (baselineDown == null || baselineDown.Length < 256)
+            return 0;
+
+        try
+        {
+            for (int vk = 0x04; vk <= 0xFE; vk++)
+            {
+                // Skip generic shift/ctrl/alt duplicates (prefer exact L/R VK 0xA0..0xA5), plus Esc/Del/Backspace/F12
+                if (vk is 0x10 or 0x11 or 0x12 or 0x1B or 0x08 or 0x2E or 0x7B)
+                    continue;
+
+                bool cur = IsKeyDown(vk);
+                if (cur && !baselineDown[vk])
+                    return vk;
+
+                if (!cur && baselineDown[vk])
+                    baselineDown[vk] = false;
+            }
+        }
+        catch { }
+        return 0;
     }
 
     /// <summary>

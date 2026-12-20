@@ -1427,6 +1427,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             _listeningBindSlot = ActionBindSlot.None;
             _bindBaseline = null;
+            _inputReader.EndInputCapture();
         }
 
         ApplyClearBind(slot);
@@ -1442,6 +1443,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         _listeningBindSlot = ActionBindSlot.None;
         _bindBaseline = null;
+        _inputReader.EndInputCapture();
         NotifyActionBindingDisplayProperties();
         if (!string.IsNullOrWhiteSpace(bannerMessage))
             SaveBanner = bannerMessage;
@@ -1472,6 +1474,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ActionBindSlot slot = _listeningBindSlot;
         _listeningBindSlot = ActionBindSlot.None;
         _bindBaseline = null;
+        _inputReader.EndInputCapture();
 
         if (virtualKey == 0x2E || virtualKey == 0x08) // Del / Backspace clears
         {
@@ -1511,6 +1514,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ActionBindSlot slot = _listeningBindSlot;
         _listeningBindSlot = ActionBindSlot.None;
         _bindBaseline = null;
+        _inputReader.EndInputCapture();
+
+        if (hit.VirtualKey > 0)
+        {
+            ApplyKeyBind(slot, hit.VirtualKey);
+            FlushAutosaveNow();
+            NotifyActionBindingDisplayProperties();
+            string keyName = HotasBindingSettings.FormatVirtualKeyName(hit.VirtualKey);
+            SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → Key: {keyName} (saved for {Config.Hotas.ShipPresetName})";
+            return;
+        }
 
         int joyIndexOverride = hit.WinMmJoystickIndex >= 0 && hit.WinMmJoystickIndex != Config.Hotas.JoystickIndex
             ? hit.WinMmJoystickIndex

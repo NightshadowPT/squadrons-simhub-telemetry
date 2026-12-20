@@ -1354,6 +1354,8 @@ public sealed class TelemetryCoreTests
         Assert.Equal("J1: Btn #4", HotasBindingSettings.FormatBindingDisplay(joyButton: 4, keyVk: 0x10, joyIndexOverride: 1, primaryJoyIndex: 0));
         Assert.Equal("STECS: Btn #47", HotasBindingSettings.FormatBindingDisplay(joyButton: 47, keyVk: 0, deviceName: "VKBsim STECS THROTTLE MAX"));
         Assert.Equal("STECS: Hat1 Up", HotasBindingSettings.FormatBindingDisplay(joyButton: 129, keyVk: 0, deviceName: "VKBsim STECS THROTTLE MAX"));
+        Assert.Equal("STECS: Axis Rz+", HotasBindingSettings.FormatBindingDisplay(joyButton: 155, keyVk: 0, deviceName: "VKBsim STECS THROTTLE MAX"));
+        Assert.Equal("STECS: Slider1-", HotasBindingSettings.FormatBindingDisplay(joyButton: 158, keyVk: 0, deviceName: "VKBsim STECS THROTTLE MAX"));
         Assert.Equal("AB9: Btn #1", HotasBindingSettings.FormatBindingDisplay(joyButton: 1, keyVk: 0, deviceName: "MOZA AB9 FFB Base"));
         Assert.Equal("Key: Space", HotasBindingSettings.FormatBindingDisplay(joyButton: 0, keyVk: 0x20));
         Assert.Equal("Key: M", HotasBindingSettings.FormatBindingDisplay(joyButton: 0, keyVk: 0x4D));

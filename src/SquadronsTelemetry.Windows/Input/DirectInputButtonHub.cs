@@ -4,17 +4,32 @@ using SquadronsTelemetry.Core.Models;
 namespace SquadronsTelemetry.Windows.Input;
 
 /// <summary>
-/// Universal multi-device DirectInput8 button &amp; POV hat reader supporting ALL attached USB HID
-/// controllers simultaneously (VKB STECS with 64-128 buttons, MOZA AB9, Virpil, WinWing, Thrustmaster,
-/// button boxes, wheels, pedals, and gamepads) with up to 128 logical buttons + 4 POV hats per device.
-/// Uses CooperativeLevel.Background | NonExclusive so it reads cleanly while games are focused and never
-/// interferes with game input or Exclusive FFB drivers.
+/// Universal multi-device DirectInput8 button, POV hat, and spring-centered rocker/axis reader supporting
+/// ALL attached USB HID controllers simultaneously (VKB STECS + STEM/ATEM virtual controllers with 128 buttons,
+/// rocker switches &amp; analog rockers, MOZA AB9, Virpil, WinWing, Thrustmaster, button boxes, wheels, pedals,
+/// and gamepads).
+///
+/// Slot layout per device (1-based):
+/// - 1..128   : Standard DirectInput buttons (Btn #1..#128)
+/// - 129..144 : POV Hats 1..4 cardinal directions (Hat1 Up/Right/Down/Left .. Hat4)
+/// - 145..160 : Analog axes &amp; spring-centered rocker paddles (Axis X+/X- .. Slider2+/Slider2-)
+///
+/// Features 100 Hz edge-latching during Listen Mode so even brief momentary pulses or spring-return
+/// rocker flicks are never missed between 30 FPS UI refreshes.
 /// </summary>
 public sealed class DirectInputButtonHub : IDisposable
 {
     public const int MaxButtonsPerDevice = 128;
-    public const int PovBaseSlot = 129; // 129..144 => 4 POV hats x 4 cardinal directions
-    public const int TotalSlotsPerDevice = 144;
+    public const int PovBaseSlot = 129;       // 129..144 => 4 POV hats x 4 directions
+    public const int DigitalSlotCount = 144;  // 1..144 (buttons + POV hats)
+    public const int AxisBaseSlot = 145;      // 145..160 => 8 axes x 2 directions (+/-)
+    public const int AxisCount = 8;
+    public const int TotalSlotsPerDevice = 160;
+
+    // DirectInput default axis range is 0..65535 (center ~32767)
+    private const int AxisActiveHigh = 47000;       // > ~72% full scale
+    private const int AxisActiveLow = 18500;        // < ~28% full scale
+    private const int AxisCaptureMinDelta = 16000;  // Must deliberately deflect >= ~25% away from baseline
 
     private sealed class DeviceEntry : IDisposable
     {
@@ -23,10 +38,13 @@ public sealed class DirectInputButtonHub : IDisposable
         public required string ProductName { get; init; }
         public required string ShortName { get; init; }
         public required int ButtonCount { get; init; }
+        public required int AxisCount { get; init; }
         public required int PovCount { get; init; }
         public required Joystick Joystick { get; init; }
         public JoystickState State = new();
-        public readonly bool[] Slots = new bool[TotalSlotsPerDevice];
+        public readonly bool[] DigitalSlots = new bool[DigitalSlotCount];
+        public readonly int[] Axes = new int[DirectInputButtonHub.AxisCount];
+        public bool HasCooperativeLevel;
         public bool IsValid;
 
         public void Dispose()
@@ -34,6 +52,13 @@ public sealed class DirectInputButtonHub : IDisposable
             try { Joystick.Unacquire(); } catch { }
             try { Joystick.Dispose(); } catch { }
         }
+    }
+
+    private sealed class CaptureSession
+    {
+        public readonly Dictionary<string, bool[]> BaseDigital = new(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, int[]> BaseAxes = new(StringComparer.OrdinalIgnoreCase);
+        public CapturedDeviceButton? LatchedHit;
     }
 
     public readonly record struct CapturedDeviceButton(
@@ -44,6 +69,7 @@ public sealed class DirectInputButtonHub : IDisposable
     private readonly object _lock = new();
     private DirectInput? _directInput;
     private readonly List<DeviceEntry> _devices = new();
+    private CaptureSession? _activeCapture;
     private IntPtr _hwnd = IntPtr.Zero;
     private DateTime _lastPollUtc = DateTime.MinValue;
     private DateTime _lastRefreshUtc = DateTime.MinValue;
@@ -56,7 +82,7 @@ public sealed class DirectInputButtonHub : IDisposable
             if (_hwnd == hwnd)
                 return;
             _hwnd = hwnd;
-            RefreshDevicesLocked();
+            RefreshDevicesLocked(forceReapplyCoopLevel: true);
         }
     }
 
@@ -66,7 +92,7 @@ public sealed class DirectInputButtonHub : IDisposable
         {
             if (_disposed)
                 return;
-            RefreshDevicesLocked();
+            RefreshDevicesLocked(forceReapplyCoopLevel: false);
         }
     }
 
@@ -77,18 +103,20 @@ public sealed class DirectInputButtonHub : IDisposable
         {
             if (_disposed)
                 return list;
-            RefreshDevicesLocked();
+            RefreshDevicesLocked(forceReapplyCoopLevel: false);
             foreach (var d in _devices)
             {
                 string povNote = d.PovCount > 0 ? $", {d.PovCount} POV" : "";
-                list.Add($"[DI] {d.ProductName} ({d.ButtonCount} btns{povNote})");
+                list.Add($"[DI] {d.ProductName} ({d.AxisCount} axes, {d.ButtonCount} btns{povNote})");
             }
         }
         return list;
     }
 
     /// <summary>
-    /// Polls all connected DirectInput game controllers (rate-limited to avoid redundant calls within 4 ms).
+    /// Polls all connected DirectInput controllers (called at ~100 Hz from telemetry loop).
+    /// When Listen Mode is active, immediately latches any newly pressed button, POV hat, or deflected
+    /// rocker axis at full 100 Hz resolution so even brief momentary pulses are never missed.
     /// </summary>
     public void PollAll()
     {
@@ -100,7 +128,7 @@ public sealed class DirectInputButtonHub : IDisposable
             DateTime now = DateTime.UtcNow;
             if (_devices.Count == 0 && (now - _lastRefreshUtc).TotalSeconds >= 3.0)
             {
-                RefreshDevicesLocked();
+                RefreshDevicesLocked(forceReapplyCoopLevel: false);
             }
 
             if ((now - _lastPollUtc).TotalMilliseconds < 4.0)
@@ -108,6 +136,7 @@ public sealed class DirectInputButtonHub : IDisposable
             _lastPollUtc = now;
 
             PollAllLocked();
+            UpdateCaptureLatchLocked();
         }
     }
 
@@ -125,13 +154,22 @@ public sealed class DirectInputButtonHub : IDisposable
             if (match == null || !match.IsValid)
                 return false;
 
-            return match.Slots[buttonNumber - 1];
+            if (buttonNumber <= DigitalSlotCount)
+                return match.DigitalSlots[buttonNumber - 1];
+
+            int axisIdx = (buttonNumber - AxisBaseSlot) / 2;
+            bool isPositive = ((buttonNumber - AxisBaseSlot) % 2) == 0;
+            if (axisIdx < 0 || axisIdx >= AxisCount)
+                return false;
+
+            int raw = match.Axes[axisIdx];
+            return isPositive ? raw >= AxisActiveHigh : raw <= AxisActiveLow;
         }
     }
 
     /// <summary>
-    /// Appends currently pressed buttons from ALL connected DirectInput devices (e.g. "STECS: Btn #47")
-    /// so the live button tester displays presses from throttles, sticks, and button boxes simultaneously.
+    /// Appends currently pressed buttons and POV hats from ALL connected DirectInput devices
+    /// (e.g. "STECS: Btn #47", "AB9: Btn #1") so the live button tester displays presses from every controller.
     /// </summary>
     public void AppendAllPressedButtons(List<string> target, int maxToAdd = 8)
     {
@@ -146,9 +184,9 @@ public sealed class DirectInputButtonHub : IDisposable
                 if (!d.IsValid)
                     continue;
 
-                for (int i = 0; i < TotalSlotsPerDevice; i++)
+                for (int i = 0; i < DigitalSlotCount; i++)
                 {
-                    if (!d.Slots[i])
+                    if (!d.DigitalSlots[i])
                         continue;
 
                     string btnLabel = HotasBindingSettings.FormatButtonSlotName(i + 1);
@@ -165,88 +203,167 @@ public sealed class DirectInputButtonHub : IDisposable
     }
 
     /// <summary>
-    /// Refreshes attached DirectInput devices and snapshots the exact 144-slot state of every device
-    /// so click-to-bind only triggers on NEW presses (ignoring held toggle switches on VKB STECS, etc.).
+    /// Starts a 100 Hz latched listen-to-bind capture session across ALL attached DirectInput controllers.
+    /// Snapshots every button (1..128), POV hat (1..4), and axis (0..7) so already-held toggle switches
+    /// and stationary throttle levers never false-trigger.
     /// </summary>
-    public Dictionary<string, bool[]> CaptureAllBaselines()
+    public void BeginCapture()
     {
-        var baselines = new Dictionary<string, bool[]>(StringComparer.OrdinalIgnoreCase);
         lock (_lock)
         {
             if (_disposed)
-                return baselines;
+                return;
 
-            RefreshDevicesLocked();
+            RefreshDevicesLocked(forceReapplyCoopLevel: false);
             PollAllLocked();
 
+            var session = new CaptureSession();
             foreach (var d in _devices)
             {
-                var snap = new bool[TotalSlotsPerDevice];
+                var dSnap = new bool[DigitalSlotCount];
+                var aSnap = new int[AxisCount];
                 if (d.IsValid)
-                    Array.Copy(d.Slots, snap, TotalSlotsPerDevice);
-                baselines[d.InstanceGuidString] = snap;
+                {
+                    Array.Copy(d.DigitalSlots, dSnap, DigitalSlotCount);
+                    Array.Copy(d.Axes, aSnap, AxisCount);
+                }
+                else
+                {
+                    Array.Fill(aSnap, 32767);
+                }
+                session.BaseDigital[d.InstanceGuidString] = dSnap;
+                session.BaseAxes[d.InstanceGuidString] = aSnap;
             }
+            _activeCapture = session;
         }
-        return baselines;
+    }
+
+    public void EndCapture()
+    {
+        lock (_lock)
+        {
+            _activeCapture = null;
+        }
     }
 
     /// <summary>
-    /// Detects the first newly pressed button or POV hat direction across ALL connected DirectInput controllers.
+    /// Polls once and returns any captured button, POV hat, or rocker axis hit latched since <see cref="BeginCapture"/>.
     /// </summary>
-    public CapturedDeviceButton? DetectNewlyPressed(Dictionary<string, bool[]> baselines)
+    public CapturedDeviceButton? PollCapturedHit()
     {
-        if (baselines == null)
-            return null;
-
         lock (_lock)
         {
-            if (_disposed || _devices.Count == 0)
+            if (_disposed || _activeCapture == null)
                 return null;
 
-            PollAllLocked();
-
-            foreach (var d in _devices)
+            if (_activeCapture.LatchedHit is { } already)
             {
-                if (!d.IsValid)
-                    continue;
+                _activeCapture = null;
+                return already;
+            }
 
-                if (!baselines.TryGetValue(d.InstanceGuidString, out var baseSlots))
+            PollAllLocked();
+            UpdateCaptureLatchLocked();
+
+            if (_activeCapture.LatchedHit is { } hit)
+            {
+                _activeCapture = null;
+                return hit;
+            }
+
+            return null;
+        }
+    }
+
+    private void UpdateCaptureLatchLocked()
+    {
+        var session = _activeCapture;
+        if (session == null || session.LatchedHit != null)
+            return;
+
+        // Pass 1: Digital buttons (1..128) & POV hats (129..144) ALWAYS take priority over analog axes!
+        foreach (var d in _devices)
+        {
+            if (!d.IsValid)
+                continue;
+
+            if (!session.BaseDigital.TryGetValue(d.InstanceGuidString, out var baseDig))
+            {
+                baseDig = new bool[DigitalSlotCount];
+                Array.Copy(d.DigitalSlots, baseDig, DigitalSlotCount);
+                session.BaseDigital[d.InstanceGuidString] = baseDig;
+                continue;
+            }
+
+            for (int i = 0; i < DigitalSlotCount; i++)
+            {
+                bool cur = d.DigitalSlots[i];
+                if (cur && !baseDig[i])
                 {
-                    baseSlots = new bool[TotalSlotsPerDevice];
-                    Array.Copy(d.Slots, baseSlots, TotalSlotsPerDevice);
-                    baselines[d.InstanceGuidString] = baseSlots;
-                    continue;
+                    session.LatchedHit = new CapturedDeviceButton(d.InstanceGuidString, d.ProductName, i + 1);
+                    return;
                 }
 
-                // Prefer standard buttons (1..128) before POV hats (129..144)
-                for (int i = 0; i < TotalSlotsPerDevice; i++)
-                {
-                    bool cur = d.Slots[i];
-                    if (cur && !baseSlots[i])
-                    {
-                        return new CapturedDeviceButton(d.InstanceGuidString, d.ProductName, i + 1);
-                    }
+                // If a held switch was released after Listen Mode started, clear its baseline so pressing/flicking it back triggers!
+                if (!cur && baseDig[i])
+                    baseDig[i] = false;
+            }
+        }
 
-                    // If a previously held toggle switch is released, clear its baseline so flicking it back registers!
-                    if (!cur && baseSlots[i])
-                        baseSlots[i] = false;
+        // Pass 2: Analog spring-centered rocker paddles / ministicks / triggers (slots 145..160)
+        foreach (var d in _devices)
+        {
+            if (!d.IsValid)
+                continue;
+
+            if (!session.BaseAxes.TryGetValue(d.InstanceGuidString, out var baseAxes))
+            {
+                baseAxes = new int[AxisCount];
+                Array.Copy(d.Axes, baseAxes, AxisCount);
+                session.BaseAxes[d.InstanceGuidString] = baseAxes;
+                continue;
+            }
+
+            for (int a = 0; a < AxisCount; a++)
+            {
+                int cur = d.Axes[a];
+                int delta = cur - baseAxes[a];
+                if (delta >= AxisCaptureMinDelta && cur >= AxisActiveHigh)
+                {
+                    int slot = AxisBaseSlot + (a * 2); // Axis +
+                    session.LatchedHit = new CapturedDeviceButton(d.InstanceGuidString, d.ProductName, slot);
+                    return;
+                }
+                if (delta <= -AxisCaptureMinDelta && cur <= AxisActiveLow)
+                {
+                    int slot = AxisBaseSlot + (a * 2) + 1; // Axis -
+                    session.LatchedHit = new CapturedDeviceButton(d.InstanceGuidString, d.ProductName, slot);
+                    return;
                 }
             }
         }
-        return null;
     }
 
-    private void RefreshDevicesLocked()
+    private void RefreshDevicesLocked(bool forceReapplyCoopLevel)
     {
         _lastRefreshUtc = DateTime.UtcNow;
         try
         {
             _directInput ??= new DirectInput();
-            var attached = _directInput.GetDevices(DeviceClass.GameControl, DeviceEnumerationFlags.AttachedOnly);
 
+            // Enumerate DeviceClass.All and exclude only mouse/keyboard/pointer/remote so VKB virtual
+            // controllers, STEM/ATEM HID sub-endpoints, supplemental button boxes, and throttles are ALWAYS discovered!
+            var allAttached = _directInput.GetDevices(DeviceClass.All, DeviceEnumerationFlags.AttachedOnly);
+            var controllers = new List<DeviceInstance>();
             var attachedGuids = new HashSet<Guid>();
-            foreach (var inst in attached)
-                attachedGuids.Add(inst.InstanceGuid);
+
+            foreach (var inst in allAttached)
+            {
+                if (inst.Type is DeviceType.Keyboard or DeviceType.Mouse or DeviceType.ScreenPointer or DeviceType.Remote)
+                    continue;
+                if (attachedGuids.Add(inst.InstanceGuid))
+                    controllers.Add(inst);
+            }
 
             // Dispose detached devices
             for (int i = _devices.Count - 1; i >= 0; i--)
@@ -258,19 +375,20 @@ public sealed class DirectInputButtonHub : IDisposable
                 }
             }
 
-            // Add newly attached devices (or update cooperative level if hwnd just arrived)
-            foreach (var inst in attached)
+            // Add newly attached devices (and only reapply CooperativeLevel if hwnd changed, never disrupting active reads!)
+            foreach (var inst in controllers)
             {
                 var existing = _devices.FirstOrDefault(d => d.InstanceGuid == inst.InstanceGuid);
                 if (existing != null)
                 {
-                    if (_hwnd != IntPtr.Zero)
+                    if (_hwnd != IntPtr.Zero && (forceReapplyCoopLevel || !existing.HasCooperativeLevel))
                     {
                         try
                         {
                             existing.Joystick.Unacquire();
                             existing.Joystick.SetCooperativeLevel(_hwnd, CooperativeLevel.Background | CooperativeLevel.NonExclusive);
                             existing.Joystick.Acquire();
+                            existing.HasCooperativeLevel = true;
                         }
                         catch
                         {
@@ -283,9 +401,11 @@ public sealed class DirectInputButtonHub : IDisposable
                 try
                 {
                     var joy = new Joystick(_directInput, inst.InstanceGuid);
+                    bool coopSet = false;
                     if (_hwnd != IntPtr.Zero)
                     {
                         joy.SetCooperativeLevel(_hwnd, CooperativeLevel.Background | CooperativeLevel.NonExclusive);
+                        coopSet = true;
                     }
                     joy.Acquire();
 
@@ -293,23 +413,23 @@ public sealed class DirectInputButtonHub : IDisposable
                         ? (string.IsNullOrWhiteSpace(inst.InstanceName) ? "USB Controller" : inst.InstanceName.Trim())
                         : inst.ProductName.Trim();
 
-                    int btnCount = joy.Capabilities.ButtonCount;
-                    int povCount = joy.Capabilities.PovCount;
-
+                    var caps = joy.Capabilities;
                     _devices.Add(new DeviceEntry
                     {
                         InstanceGuid = inst.InstanceGuid,
                         InstanceGuidString = inst.InstanceGuid.ToString("D"),
                         ProductName = name,
                         ShortName = HotasBindingSettings.ShortenDeviceName(name),
-                        ButtonCount = btnCount,
-                        PovCount = povCount,
-                        Joystick = joy
+                        ButtonCount = caps.ButtonCount,
+                        AxisCount = caps.AxeCount,
+                        PovCount = caps.PovCount,
+                        Joystick = joy,
+                        HasCooperativeLevel = coopSet
                     });
                 }
                 catch
                 {
-                    // Skip devices that cannot be opened
+                    // Skip non-joystick HID devices that cannot be opened as a Joystick
                 }
             }
         }
@@ -325,9 +445,10 @@ public sealed class DirectInputButtonHub : IDisposable
         {
             try
             {
-                d.Joystick.Poll();
+                // Poll() is a no-op or can throw on some interrupt-driven virtual HID endpoints; never let Poll() skip GetCurrentState()!
+                try { d.Joystick.Poll(); } catch { }
                 d.Joystick.GetCurrentState(ref d.State);
-                FillSlotsFromState(d.State, d.Slots);
+                FillSlotsFromState(d.State, d.DigitalSlots, d.Axes);
                 d.IsValid = true;
             }
             catch
@@ -335,30 +456,30 @@ public sealed class DirectInputButtonHub : IDisposable
                 try
                 {
                     d.Joystick.Acquire();
-                    d.Joystick.Poll();
+                    try { d.Joystick.Poll(); } catch { }
                     d.Joystick.GetCurrentState(ref d.State);
-                    FillSlotsFromState(d.State, d.Slots);
+                    FillSlotsFromState(d.State, d.DigitalSlots, d.Axes);
                     d.IsValid = true;
                 }
                 catch
                 {
                     d.IsValid = false;
-                    Array.Clear(d.Slots, 0, d.Slots.Length);
+                    Array.Clear(d.DigitalSlots, 0, d.DigitalSlots.Length);
                 }
             }
         }
     }
 
-    private static void FillSlotsFromState(JoystickState state, bool[] slots)
+    private static void FillSlotsFromState(JoystickState state, bool[] digitalSlots, int[] axes)
     {
-        Array.Clear(slots, 0, slots.Length);
+        Array.Clear(digitalSlots, 0, digitalSlots.Length);
 
         var buttons = state.Buttons;
         if (buttons != null)
         {
             int count = System.Math.Min(buttons.Length, MaxButtonsPerDevice);
             for (int i = 0; i < count; i++)
-                slots[i] = buttons[i];
+                digitalSlots[i] = buttons[i];
         }
 
         var povs = state.PointOfViewControllers;
@@ -374,15 +495,25 @@ public sealed class DirectInputButtonHub : IDisposable
                 int baseIdx = (PovBaseSlot - 1) + (h * 4);
                 // 4-way cardinal sectors (supports diagonals cleanly without dead zones)
                 if (val >= 31500 || val <= 4500)
-                    slots[baseIdx + 0] = true; // Up
+                    digitalSlots[baseIdx + 0] = true; // Up
                 else if (val <= 13500)
-                    slots[baseIdx + 1] = true; // Right
+                    digitalSlots[baseIdx + 1] = true; // Right
                 else if (val <= 22500)
-                    slots[baseIdx + 2] = true; // Down
+                    digitalSlots[baseIdx + 2] = true; // Down
                 else
-                    slots[baseIdx + 3] = true; // Left
+                    digitalSlots[baseIdx + 3] = true; // Left
             }
         }
+
+        axes[0] = state.X;
+        axes[1] = state.Y;
+        axes[2] = state.Z;
+        axes[3] = state.RotationX;
+        axes[4] = state.RotationY;
+        axes[5] = state.RotationZ;
+        var sliders = state.Sliders;
+        axes[6] = sliders is { Length: > 0 } ? sliders[0] : 32767;
+        axes[7] = sliders is { Length: > 1 } ? sliders[1] : 32767;
     }
 
     private DeviceEntry? FindDeviceLocked(string? deviceGuid, string? deviceName)
@@ -420,6 +551,7 @@ public sealed class DirectInputButtonHub : IDisposable
             if (_disposed)
                 return;
             _disposed = true;
+            _activeCapture = null;
             foreach (var d in _devices)
                 d.Dispose();
             _devices.Clear();

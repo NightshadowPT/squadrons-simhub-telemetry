@@ -295,6 +295,23 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
             };
             return $"Hat{hatNum} {dir}";
         }
+        if (slot >= 145 && slot <= 160)
+        {
+            int axisIdx = (slot - 145) / 2;
+            string sign = ((slot - 145) % 2) == 0 ? "+" : "-";
+            string axisName = axisIdx switch
+            {
+                0 => "Axis X",
+                1 => "Axis Y",
+                2 => "Axis Z",
+                3 => "Axis Rx",
+                4 => "Axis Ry",
+                5 => "Axis Rz",
+                6 => "Slider1",
+                _ => "Slider2"
+            };
+            return $"{axisName}{sign}";
+        }
         return "Unbound";
     }
 
@@ -337,7 +354,7 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         int primaryJoyIndex = 0,
         string? deviceName = null)
     {
-        if (joyButton >= 1 && joyButton <= 144)
+        if (joyButton >= 1 && joyButton <= 160)
         {
             string slotLabel = FormatButtonSlotName(joyButton);
             if (!string.IsNullOrWhiteSpace(deviceName))
