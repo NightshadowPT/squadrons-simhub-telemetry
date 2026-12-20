@@ -484,6 +484,7 @@ public sealed class TelemetryEngine : IDisposable
         _bkEnginePhase = (_bkEnginePhase + TwoPi * bkEngineFreqHz * dt) % TwoPi;
 
         bool weaponFirePulse = false;
+        float weaponShakerEnv = 0f;
         if (!isRacing && raw.WeaponsFiring && active)
         {
             _weaponPulseTimer += dt;
@@ -494,6 +495,16 @@ public sealed class TelemetryEngine : IDisposable
             }
             if (_weaponPulseTimer < 0.038f)
                 weaponFirePulse = true;
+
+            // Smooth 60 ms percussive cannon thump (10 ms sine attack + 50 ms cosine^2 decay, 50 ms gap between shots)
+            // — prevents infinite-slope square-step clipping distortion in SimHub ShakeIt!
+            float tPulse = _weaponPulseTimer + dt * 0.5f;
+            if (tPulse < 0.060f)
+            {
+                weaponShakerEnv = tPulse < 0.010f
+                    ? MathF.Sin((tPulse / 0.010f) * (MathF.PI * 0.5f))
+                    : MathF.Pow(MathF.Cos(((tPulse - 0.010f) / 0.050f) * (MathF.PI * 0.5f)), 2f);
+            }
         }
         else if (!isRacing)
         {
@@ -810,19 +821,29 @@ public sealed class TelemetryEngine : IDisposable
         {
             // Flight / Space / Combat Jet haptics
             float weaponShakerScale = System.Math.Clamp(tuning.WeaponShakerIntensity, 0f, 2f);
-            if (raw.WeaponsFiring && active && weaponShakerScale > 0.01f && hScale > 0.001f &&
+            if (raw.WeaponsFiring && active && weaponShakerScale > 0.005f && hScale > 0.001f &&
                 (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics))
             {
                 activeEffects |= ActiveOutputEffects.ButtKickerGunShaker;
             }
-            if (weaponFirePulse)
+            if (weaponShakerEnv > 0.005f && weaponShakerScale > 0.005f && hScale > 0.001f)
             {
-                // Gate binary 1-bit ABS clack at >= 0.25x so dialing slider down low (0.05x..0.20x) stays genuinely soft!
-                absPulse = tuning.EnableWeaponAbsHaptics && weaponShakerScale >= 0.25f && hScale >= 0.15f;
-                if (tuning.EnableSuspensionHaptics && weaponShakerScale > 0.001f)
+                if (tuning.EnableSuspensionHaptics)
                 {
-                    if (_weaponSideToggle) suspFL += 0.75f * weaponShakerScale * hScale;
-                    else suspFR += 0.75f * weaponShakerScale * hScale;
+                    // Clean 4-corner shaped percussive cannon thump (reaches seat/rear ButtKickers + subtle L/R wing alternation)
+                    // without harsh 1-bit ABS chatter distortion or square-wave edge clipping!
+                    float gunAmp = weaponShakerEnv * 1.05f * weaponShakerScale * hScale;
+                    float leftW = _weaponSideToggle ? 1.00f : 0.55f;
+                    float rightW = _weaponSideToggle ? 0.55f : 1.00f;
+                    suspFL += gunAmp * leftW;
+                    suspFR += gunAmp * rightW;
+                    suspRL += gunAmp * leftW * 0.90f;
+                    suspRR += gunAmp * rightW * 0.90f;
+                }
+                else if (weaponFirePulse && tuning.EnableWeaponAbsHaptics && weaponShakerScale >= 0.25f && hScale >= 0.15f)
+                {
+                    // Fallback to ABS pulse only if the user explicitly disabled 4-corner Suspension Haptics
+                    absPulse = true;
                 }
             }
 

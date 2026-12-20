@@ -2089,6 +2089,79 @@ public sealed class TelemetryCoreTests
         Assert.True(gentleCmd.ActiveEffects.HasFlag(ActiveStickFfbEffects.EngineHum));
     }
 
+    [Fact]
+    public void ButtKickerPrimaryGunRecoil_ReachesRearSeat_NoAbsDistortion_AndScalesLinearly()
+    {
+        const float dt = 0.01f;
+        var gunOnlyFrame = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            WeaponsFiring = true,
+            Throttle = 0f,
+            EngineRpm = 0f
+        };
+
+        float[] sliders = [0.00f, 0.50f, 1.00f, 1.50f, 2.00f];
+        float[] rearRms = new float[sliders.Length];
+
+        for (int k = 0; k < sliders.Length; k++)
+        {
+            var cfg = new AppConfig();
+            cfg.Tuning.SoftStartSeconds = 0.05f;
+            cfg.Tuning.HapticsStrength = 1.0f;
+            cfg.Tuning.WeaponShakerIntensity = sliders[k];
+            using var eng = new TelemetryEngine(cfg, () => true);
+            eng.EngageOutput();
+
+            // Settle soft-start fade
+            for (int i = 0; i < 15; i++)
+                eng.ProcessFrame(gunOnlyFrame with { WeaponsFiring = false }, dt);
+
+            float sumSqRear = 0f;
+            int silentGapFrames = 0;
+            bool anyAbs = false;
+            float peakRear = 0f;
+            float peakFront = 0f;
+
+            for (int i = 0; i < 66; i++) // 6 full cannon rounds (0.66s)
+            {
+                var p = eng.ProcessFrame(gunOnlyFrame, dt);
+                anyAbs |= p.AbsPulse;
+                float rearAvg = 0.5f * (p.SuspVelRL + p.SuspVelRR);
+                float frontAvg = 0.5f * (p.SuspVelFL + p.SuspVelFR);
+                sumSqRear += rearAvg * rearAvg;
+                peakRear = System.Math.Max(peakRear, rearAvg);
+                peakFront = System.Math.Max(peakFront, frontAvg);
+                if (rearAvg <= 0.0001f)
+                    silentGapFrames++;
+            }
+
+            // Never fire harsh 1-bit ABS distortion when 4-corner Suspension Haptics are active!
+            Assert.False(anyAbs, $"Expected zero harsh ABS distortion on gun fire at slider={sliders[k]:F2}x.");
+
+            if (sliders[k] == 0f)
+            {
+                Assert.Equal(0f, peakRear, 4);
+                Assert.Equal(0f, peakFront, 4);
+            }
+            else
+            {
+                Assert.True(peakRear > 0.25f * sliders[k], $"Expected rear/seat ButtKicker punch at {sliders[k]:F2}x, got {peakRear:F3}");
+                Assert.True(silentGapFrames >= 20, $"Expected distinct silent gap between cannon shots, got only {silentGapFrames} silent frames.");
+            }
+
+            rearRms[k] = MathF.Sqrt(sumSqRear / 66f);
+        }
+
+        Assert.Equal(0f, rearRms[0], 4);
+        Assert.Equal(rearRms[2] * 0.50f, rearRms[1], 3);
+        Assert.Equal(rearRms[2] * 1.50f, rearRms[3], 3);
+        Assert.Equal(rearRms[2] * 2.00f, rearRms[4], 3);
+    }
+
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
     {
         public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;
