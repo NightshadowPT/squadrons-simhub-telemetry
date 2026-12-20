@@ -1504,6 +1504,83 @@ public sealed class TelemetryCoreTests
         Assert.InRange(settledRms, steady50Rms * 0.90f, steady50Rms * 1.10f);
     }
 
+    [Fact]
+    public void PerOutputEffectIndependence_AllowsEffectsOnButtKickerAndStickWhileOffOnMotionRig()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.EnableFlightAmbientRumble = true;
+        cfg.Tuning.FlightRumbleGate = FlightRumbleGateMode.AlwaysWhenEngaged;
+
+        // Example requested by user: Engine Rumble & Missiles OFF (0.00x) on Motion Rig,
+        // but ON for ButtKicker AND MOZA AB9 Stick FFB!
+        cfg.Tuning.FlightRumbleMotionStrength = 0.0f;
+        cfg.Tuning.FlightRumbleButtKickerStrength = 1.0f;
+        cfg.Tuning.MissileLaunchStrength = 0.0f;
+        cfg.Tuning.MissileShakerIntensity = 1.0f;
+        cfg.Tuning.HapticsStrength = 1.0f;
+
+        cfg.StickFfb.Enabled = true;
+        cfg.StickFfb.MasterGain = 0.60f;
+        cfg.StickFfb.EngineAndBuffetGain = 0.80f;
+        cfg.StickFfb.BuffetGain = 0.0f;
+        cfg.StickFfb.MissileKickGain = 1.0f;
+
+        using var engine = new TelemetryEngine(cfg, () => true);
+        var synth = new StickFfbSynthesizer();
+        engine.EngageOutput();
+
+        const float dt = 0.01f;
+        var steadyFlightRaw = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            Throttle = 0.70f
+        };
+
+        // 1. Settle steady flight: Motion Rig heave/sway = EXACT 0, ButtKicker hum > 0, Stick FFB turbine hum > 0
+        TelemetryFrame processed = steadyFlightRaw;
+        StickFfbCommand ffb = StickFfbCommand.Zero;
+        for (int i = 0; i < 100; i++)
+        {
+            processed = engine.ProcessFrame(steadyFlightRaw, dt);
+            ffb = synth.Synthesize(steadyFlightRaw, processed, cfg.StickFfb, isEmergencyParked: false, dt, motionEnabled: true);
+        }
+
+        Assert.Equal(0f, processed.LocalHeaveMs2, 4);
+        Assert.Equal(0f, processed.LocalSwayMs2, 4);
+        Assert.True(processed.SuspVelRL > 0.15f, $"Expected ButtKicker engine hum even with Motion Rig engine rumble at 0.00x, got {processed.SuspVelRL:F3}");
+        Assert.True(ffb.EngineVibMagnitude > 0.01f, $"Expected Stick FFB turbine hum even with Motion Rig engine rumble at 0.00x, got {ffb.EngineVibMagnitude:F3}");
+        Assert.Contains("TURBINE", ffb.ActiveCueSummary);
+
+        // 2. Fire missile with Motion Rig MissileLaunchStrength = 0.00x -> Motion Rig surge/heave = 0, ButtKicker & Stick FFB BOTH fire!
+        var missileRaw = steadyFlightRaw with { MissileFired = true };
+        var missileProc = engine.ProcessFrame(missileRaw, dt);
+        var missileFfb = synth.Synthesize(missileRaw, missileProc, cfg.StickFfb, isEmergencyParked: false, dt, motionEnabled: true);
+
+        Assert.Equal(0f, missileProc.LocalSurgeMs2, 4);
+        Assert.Equal(0f, missileProc.LocalHeaveMs2, 4);
+        Assert.True(missileProc.AbsPulse, "Expected ButtKicker missile initial ABS thump even when Motion Rig missile kick is 0.00x");
+        Assert.True(missileProc.SuspVelFL > 0.50f, $"Expected ButtKicker missile shaker even when Motion Rig missile kick is 0.00x, got {missileProc.SuspVelFL:F3}");
+        Assert.True(missileFfb.WeaponVibMagnitude > 0.10f, "Expected Stick FFB missile kick even when Motion Rig missile kick is 0.00x");
+        Assert.Contains("MISSILE", missileFfb.ActiveCueSummary);
+
+        // 3. Stick FFB Engine Hum (0.00x) vs Drift/High-G Buffet (1.00x) are independently decoupled!
+        cfg.StickFfb.EngineAndBuffetGain = 0.0f;
+        cfg.StickFfb.BuffetGain = 1.0f;
+        var steadyNoHumFfb = synth.Synthesize(steadyFlightRaw, processed, cfg.StickFfb, isEmergencyParked: false, dt, motionEnabled: true);
+        Assert.Equal(0f, steadyNoHumFfb.EngineVibMagnitude, 4);
+
+        var driftRaw = steadyFlightRaw with { DriftActive = true };
+        var driftFfb = synth.Synthesize(driftRaw, processed, cfg.StickFfb, isEmergencyParked: false, dt, motionEnabled: true);
+        Assert.True(driftFfb.EngineVibMagnitude > 0.05f, "Expected independent Stick FFB Drift/High-G buffet when Engine Hum is 0.00x");
+        Assert.Contains("BUFFET", driftFfb.ActiveCueSummary);
+    }
+
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
     {
         public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;

@@ -497,7 +497,14 @@ public sealed class TelemetryEngine : IDisposable
             _weaponPulseTimer = 0.11f;
         }
 
-        // Fire 2 — Distinct Missile Launch (heavy tube-ejection thump + decaying rocket-motor ignition whoosh!)
+        // Track boost ignition rising edge once per frame (used independently by Motion Rig & ButtKicker)
+        if (raw.BoostActive && !_prevBoostActive && active)
+            _boostKickTimer = 0.25f;
+        _prevBoostActive = raw.BoostActive && active;
+        if (_boostKickTimer > 0f)
+            _boostKickTimer = System.Math.Max(0f, _boostKickTimer - dt);
+
+        // Fire 2 — Distinct Missile Launch (raw 0..1 envelope shared; Motion Rig & ButtKicker intensities 100% independent!)
         const float missileDuration = 0.42f;
         if (_missileCooldownTimer > 0f)
             _missileCooldownTimer = System.Math.Max(0f, _missileCooldownTimer - dt);
@@ -515,32 +522,60 @@ public sealed class TelemetryEngine : IDisposable
         float missileHeaveMs2 = 0f;
         float missileHaptic = 0f;
         bool missileInitialThump = false;
-        if (!isRacing && _missileLaunchTimer > 0.001f && active && missileStr > 0.01f)
+        if (!isRacing && _missileLaunchTimer > 0.001f && active)
         {
             float elapsed = missileDuration - _missileLaunchTimer;
             if (elapsed < 0.085f)
             {
                 // Phase 1: Crisp heavy ejection recoil kick + underwing pylon heave thump
                 float env = 1f - (elapsed / 0.085f) * 0.35f;
-                missileSurgeMs2 = -7.5f * missileStr * env;
-                missileHeaveMs2 = 3.2f * missileStr * env;
-                missileHaptic = 1.0f * missileStr;
+                missileHaptic = 1.0f;
                 missileInitialThump = true;
+                if (missileStr > 0.01f)
+                {
+                    missileSurgeMs2 = -7.5f * missileStr * env;
+                    missileHeaveMs2 = 3.2f * missileStr * env;
+                }
             }
             else
             {
                 // Phase 2: Rocket motor ignition whoosh decaying smoothly over 0.33s
                 float tNorm = (elapsed - 0.085f) / (missileDuration - 0.085f);
                 float decay = MathF.Exp(-3.2f * tNorm);
-                missileSurgeMs2 = -1.8f * missileStr * decay;
-                missileHaptic = decay * missileStr * (0.68f + 0.32f * MathF.Abs(MathF.Sin(_hapticClock * 52f)));
+                missileHaptic = decay * (0.68f + 0.32f * MathF.Abs(MathF.Sin(_hapticClock * 52f)));
+                if (missileStr > 0.01f)
+                    missileSurgeMs2 = -1.8f * missileStr * decay;
             }
         }
 
-        // Subtle safety-bounded Surge recoil kick on gun fire & crisp jet-turbine micro-vibration on Heave/Sway
+        // Motion Rig: Primary Gun Recoil (Fire 1 Surge), Boost Kick, Drift/Skid Buffet, & Jet-Turbine Micro-Vibration
         float gunRecoilSurgeMs2 = weaponFirePulse && tuning.WeaponRecoilMotionStrength > 0.01f
             ? -3.8f * System.Math.Clamp(tuning.WeaponRecoilMotionStrength, 0f, 2f)
             : 0f;
+
+        float boostMotionStr = System.Math.Clamp(tuning.BoostMotionStrength, 0f, 2f);
+        float boostMotionSurgeMs2 = 0f;
+        if (active && boostMotionStr > 0.01f && (raw.BoostActive || _boostKickTimer > 0.001f))
+        {
+            float kickEnv = _boostKickTimer > 0f ? (_boostKickTimer / 0.25f) : 0f;
+            float sustain = raw.BoostActive ? 0.85f : 0f;
+            boostMotionSurgeMs2 = (sustain + 3.2f * kickEnv) * boostMotionStr;
+        }
+
+        float skidMotionStr = System.Math.Clamp(tuning.SkidMotionStrength, 0f, 2f);
+        float buffetSwayMs2 = 0f;
+        float buffetHeaveMs2 = 0f;
+        if (active && skidMotionStr > 0.01f)
+        {
+            float motionBuffetLvl = isRacing
+                ? System.Math.Clamp(raw.SkidIntensity + raw.OffRoadIntensity * 0.65f, 0f, 1.2f)
+                : System.Math.Clamp((raw.DriftActive ? 0.55f : 0f) + raw.OffRoadIntensity * 0.55f, 0f, 1.0f);
+            if (motionBuffetLvl > 0.10f)
+            {
+                buffetSwayMs2 = MathF.Sin(_hapticClock * 38f) * motionBuffetLvl * 1.35f * skidMotionStr;
+                buffetHeaveMs2 = MathF.Cos(_hapticClock * 29f) * motionBuffetLvl * 0.85f * skidMotionStr;
+            }
+        }
 
         float rigRumbleStr = active
             ? System.Math.Clamp(tuning.FlightRumbleMotionStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale * gain
@@ -582,11 +617,11 @@ public sealed class TelemetryEngine : IDisposable
 
         float maxAccelMs2 = System.Math.Clamp(tuning.MaxGForceClamp, 0.3f, 6.0f) * GravityMs2;
         float surgeTarget = SlewRateLimiter.SoftClamp(
-            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2 + missileSurgeMs2 + hitSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
+            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2 + missileSurgeMs2 + boostMotionSurgeMs2 + hitSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
         float swayTarget = SlewRateLimiter.SoftClamp(
-            (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + hitSwayMs2) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
+            (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + buffetSwayMs2 + hitSwayMs2) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
         float heaveTarget = SlewRateLimiter.SoftClamp(
-            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + missileHeaveMs2 + hitHeaveMs2) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
+            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + missileHeaveMs2 + buffetHeaveMs2 + hitHeaveMs2) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
         safetyEngaged |= sClamp || wClamp || hClamp;
 
         // Layer 5: Hard per-axis slew-rate limiters (mathematically prevents violent kicks!)
@@ -606,7 +641,7 @@ public sealed class TelemetryEngine : IDisposable
         float swayOut = _swaySlew.Update(swayTarget, dt, maxAccelSlewMs3);
         float heaveOut = _heaveSlew.Update(heaveTarget, dt, maxAccelSlewMs3);
 
-        // Layer crisp, safety-capped jet-turbine micro-vibration post-slew so 14..26 Hz turbine texture
+        // Layer crisp, safety-capped jet-turbine micro-vibration post-slew so 8.5..13.5 Hz turbine texture
         // stays sharp on the actuators without tripping the low-frequency slew limiter (always 0 on Standby/Stop/E-Stop/0% throttle).
         if (rumbleHeaveMs2 != 0f || rumbleSwayMs2 != 0f)
         {
@@ -648,13 +683,7 @@ public sealed class TelemetryEngine : IDisposable
 
         // ── Cockpit Haptics / ButtKicker / ShakeIt Synthesis ──────────────────
         float hScale = System.Math.Clamp(tuning.HapticsStrength, 0f, 2f) * smoothFade;
-        float roadScale = System.Math.Clamp(tuning.RoadRumbleStrength, 0f, 2f) * smoothFade;
-
-        if (raw.BoostActive && !_prevBoostActive && active)
-            _boostKickTimer = 0.25f;
-        _prevBoostActive = raw.BoostActive && active;
-        if (_boostKickTimer > 0f)
-            _boostKickTimer = System.Math.Max(0f, _boostKickTimer - dt);
+        float roadScale = System.Math.Clamp(tuning.RoadRumbleStrength, 0f, 2f) * hScale;
 
         bool absPulse = false;
         float suspFL = 0f, suspFR = 0f, suspRL = 0f, suspRR = 0f;
@@ -664,20 +693,21 @@ public sealed class TelemetryEngine : IDisposable
             float speedNorm = System.Math.Clamp(raw.SpeedKmh / 260f, 0f, 1.25f);
 
             // 1. Speed-proportional ButtKicker road texture rumble
-            if (tuning.EnableSpeedRoadRumble && tuning.EnableSuspensionHaptics && speedNorm > 0.04f)
+            if (tuning.EnableSpeedRoadRumble && tuning.EnableSuspensionHaptics && speedNorm > 0.04f && roadScale > 0.001f)
             {
                 float roadFreq = 12f + speedNorm * 34f;
-                float roadBase = speedNorm * 0.42f * roadScale * (0.65f + 0.35f * MathF.Sin(_hapticClock * roadFreq));
+                float roadBase = speedNorm * 0.56f * roadScale * (0.65f + 0.35f * MathF.Sin(_hapticClock * roadFreq));
                 suspFL += roadBase;
                 suspFR += roadBase;
                 suspRL += roadBase * 1.15f;
                 suspRR += roadBase * 1.15f;
             }
 
-            // 2. Car Skidding / Tire Slip reaction (ABS pulses + lateral tire chatter on ButtKicker)
-            if (raw.SkidIntensity > 0.12f)
+            // 2. Car Skidding / Tire Slip reaction (ABS pulses + lateral tire chatter on ButtKicker — independent of Motion Rig!)
+            float skidShakerScale = System.Math.Clamp(tuning.DriftBuffetShakerIntensity, 0f, 2f);
+            if (raw.SkidIntensity > 0.12f && skidShakerScale > 0.001f)
             {
-                float skidMag = raw.SkidIntensity * System.Math.Clamp(tuning.SkidMotionStrength, 0f, 2f);
+                float skidMag = raw.SkidIntensity * skidShakerScale;
                 _weaponPulseTimer += dt;
                 float skidPeriod = System.Math.Clamp(0.14f - raw.SkidIntensity * 0.07f, 0.055f, 0.14f);
                 if (_weaponPulseTimer >= skidPeriod)
@@ -717,7 +747,7 @@ public sealed class TelemetryEngine : IDisposable
             float weaponShakerScale = System.Math.Clamp(tuning.WeaponShakerIntensity, 0f, 2f);
             if (weaponFirePulse)
             {
-                absPulse = tuning.EnableWeaponAbsHaptics && weaponShakerScale > 0.01f;
+                absPulse = tuning.EnableWeaponAbsHaptics && weaponShakerScale > 0.01f && hScale > 0.001f;
                 if (tuning.EnableSuspensionHaptics && weaponShakerScale > 0.001f)
                 {
                     if (_weaponSideToggle) suspFL = 0.75f * weaponShakerScale * hScale;
@@ -725,9 +755,9 @@ public sealed class TelemetryEngine : IDisposable
                 }
             }
 
-            // Missile launch heavy 4-corner thump + rocket whoosh
+            // Missile launch heavy 4-corner thump + rocket whoosh (independent of Motion Rig MissileLaunchStrength!)
             float missileShakerScale = System.Math.Clamp(tuning.MissileShakerIntensity, 0f, 2f);
-            if (missileHaptic > 0.01f && missileShakerScale > 0.001f)
+            if (missileHaptic > 0.01f && missileShakerScale > 0.001f && hScale > 0.001f)
             {
                 if (missileInitialThump && tuning.EnableWeaponAbsHaptics)
                     absPulse = true;
@@ -753,10 +783,10 @@ public sealed class TelemetryEngine : IDisposable
                 float driftRumble = (raw.DriftActive ? 0.45f : 0f) * driftBuffetScale;
                 float jetBuffet = raw.OffRoadIntensity * 0.6f * driftBuffetScale;
 
-                // Jet-turbine ambient hum while actively flying (0 at 0% throttle, swells on accel, dips on decel)
+                // Jet-turbine ambient hum while actively flying (0 at 0% throttle, swells on accel, dips on decel; scaled by ButtKicker Master)
                 float bkRumbleStr = System.Math.Clamp(tuning.FlightRumbleButtKickerStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale;
                 float ambientHum = bkRumbleStr > 0.001f
-                    ? bkRumbleStr * 0.44f * (0.76f + 0.24f * MathF.Sin(_turbinePhasePrimary))
+                    ? bkRumbleStr * 0.58f * hScale * (0.76f + 0.24f * MathF.Sin(_turbinePhasePrimary))
                     : 0f;
 
                 float rearMag = (boostRumble + kick + driftRumble + jetBuffet) * hScale + ambientHum;

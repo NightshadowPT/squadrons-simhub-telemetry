@@ -153,13 +153,14 @@ public sealed class MotionTuningSettings
     public float RoadRumbleStrength { get; set; } = 0.70f;
     public float SkidMotionStrength { get; set; } = 1.0f;
 
-    // Ambient low flight rumble (ButtKicker + subtle rig micro-vibration) & weapon/missile kicks
+    // Ambient low flight rumble (shared activity gate + independent per-device strengths) & motion rig effects
     public bool EnableFlightAmbientRumble { get; set; } = true;
     public FlightRumbleGateMode FlightRumbleGate { get; set; } = FlightRumbleGateMode.GameFocusedAndActive;
     public float FlightRumbleButtKickerStrength { get; set; } = 0.35f;
     public float FlightRumbleMotionStrength { get; set; } = 0.25f;
     public float WeaponRecoilMotionStrength { get; set; } = 0.60f;
     public float MissileLaunchStrength { get; set; } = 1.0f;
+    public float BoostMotionStrength { get; set; } = 0.60f;
 }
 
 public sealed class HotasBindingSettings : System.ComponentModel.INotifyPropertyChanged
@@ -579,6 +580,7 @@ public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChan
     private float _missileKickGain = 1.00f;
     private float _boostRumbleGain = 0.80f;
     private float _engineAndBuffetGain = 0.50f;
+    private float _buffetGain = 0.50f;
     private float _dynamicGLoadGain = 0.25f;
     private bool _invertPitchForce;
 
@@ -592,7 +594,14 @@ public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChan
     public float GunRecoilGain { get => _gunRecoilGain; set => SetField(ref _gunRecoilGain, value); }
     public float MissileKickGain { get => _missileKickGain; set => SetField(ref _missileKickGain, value); }
     public float BoostRumbleGain { get => _boostRumbleGain; set => SetField(ref _boostRumbleGain, value); }
+    /// <summary>
+    /// Engine / jet-turbine hum strength on the flight stick (kept as EngineAndBuffetGain for backward-compatible config loading).
+    /// </summary>
     public float EngineAndBuffetGain { get => _engineAndBuffetGain; set => SetField(ref _engineAndBuffetGain, value); }
+    /// <summary>
+    /// Independent Drift / High-G / Skid buffet vibration strength on the flight stick (0 = OFF).
+    /// </summary>
+    public float BuffetGain { get => _buffetGain; set => SetField(ref _buffetGain, value); }
     public float DynamicGLoadGain { get => _dynamicGLoadGain; set => SetField(ref _dynamicGLoadGain, value); }
     public bool InvertPitchForce { get => _invertPitchForce; set => SetField(ref _invertPitchForce, value); }
 

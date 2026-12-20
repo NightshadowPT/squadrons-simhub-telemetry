@@ -233,7 +233,7 @@ public sealed class StickFfbSynthesizer
             cues.Add("BOOST");
         }
 
-        // 4) Ambient In-Flight Jet-Turbine Hum & High-G / Drift / Skid Buffet
+        // 4a) Ambient In-Flight Jet-Turbine Hum (independently tunable via EngineAndBuffetGain; 0 = OFF)
         float engGain = System.Math.Clamp(settings.EngineAndBuffetGain, 0f, 2f);
         if (motionEnabled && engGain > 0.01f)
         {
@@ -249,7 +249,12 @@ public sealed class StickFfbSynthesizer
                 }
                 cues.Add("TURBINE");
             }
+        }
 
+        // 4b) High-G / Drift / Skid Buffet (independently tunable via BuffetGain; 0 = OFF)
+        float buffetGain = System.Math.Clamp(settings.BuffetGain, 0f, 2f);
+        if (motionEnabled && buffetGain > 0.01f)
+        {
             float buffetLevel = isRacing
                 ? System.Math.Clamp(raw.SkidIntensity * 0.75f + raw.OffRoadIntensity * 0.65f, 0f, 1f)
                 : System.Math.Clamp(
@@ -260,7 +265,7 @@ public sealed class StickFfbSynthesizer
 
             if (buffetLevel > 0.12f && (processed.IsFlightRumbleActive || raw.DriftActive || raw.SkidIntensity > 0.15f))
             {
-                float buffetMag = buffetLevel * 0.42f * engGain;
+                float buffetMag = buffetLevel * 0.42f * buffetGain;
                 if (buffetMag > eVibMag)
                 {
                     eVibMag = buffetMag;
