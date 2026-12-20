@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ==============================================================
-echo  STAR WARS: Squadrons - SimHub Telemetry Bridge Diagnostics
+echo  Motion Forge - Peripherals to Motion Engine Diagnostics
 echo ==============================================================
 echo.
 echo Checking installed .NET Desktop Runtimes...
@@ -24,16 +24,16 @@ if %errorlevel% neq 0 (
 )
 
 echo.
-echo Launching SquadronsSimHubBridge.exe...
-"%~dp0SquadronsSimHubBridge.exe"
+echo Launching MotionForge.exe...
+"%~dp0MotionForge.exe"
 set EXITCODE=%errorlevel%
 
 echo.
 echo Exit code: %EXITCODE%
-if exist "%LOCALAPPDATA%\SquadronsSimHubBridge\startup.log" (
+if exist "%LOCALAPPDATA%\MotionForge\startup.log" (
     echo.
-    echo --- Last lines of %LOCALAPPDATA%\SquadronsSimHubBridge\startup.log ---
-    powershell -NoProfile -Command "Get-Content -LiteralPath \"$env:LOCALAPPDATA\SquadronsSimHubBridge\startup.log\" -Tail 25"
+    echo --- Last lines of %LOCALAPPDATA%\MotionForge\startup.log ---
+    powershell -NoProfile -Command "Get-Content -LiteralPath \"$env:LOCALAPPDATA\MotionForge\startup.log\" -Tail 25"
 )
 
 echo.

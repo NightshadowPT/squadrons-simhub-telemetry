@@ -608,11 +608,12 @@ public sealed class TelemetryEngine : IDisposable
             }
 
             // 3. Off-road gravel / curbs / crash impact thumps
-            if (tuning.EnableSuspensionHaptics && (raw.OffRoadIntensity > 0.05f || raw.CrashImpact > 0.05f))
+            float offRoadScale = System.Math.Clamp(tuning.OffRoadAndCrashShakerIntensity, 0f, 2f);
+            if (tuning.EnableSuspensionHaptics && offRoadScale > 0.001f && (raw.OffRoadIntensity > 0.05f || raw.CrashImpact > 0.05f))
             {
-                float offL = raw.OffRoadIntensity * (0.5f + 0.5f * MathF.Abs(MathF.Sin(_hapticClock * 37f))) * 0.9f * hScale;
-                float offR = raw.OffRoadIntensity * (0.5f + 0.5f * MathF.Abs(MathF.Cos(_hapticClock * 31f))) * 0.9f * hScale;
-                float crash = raw.CrashImpact * 1.25f * hScale;
+                float offL = raw.OffRoadIntensity * (0.5f + 0.5f * MathF.Abs(MathF.Sin(_hapticClock * 37f))) * 0.9f * offRoadScale * hScale;
+                float offR = raw.OffRoadIntensity * (0.5f + 0.5f * MathF.Abs(MathF.Cos(_hapticClock * 31f))) * 0.9f * offRoadScale * hScale;
+                float crash = raw.CrashImpact * 1.25f * offRoadScale * hScale;
                 suspFL += offL + crash;
                 suspFR += offR + crash;
                 suspRL += offL + crash;
@@ -622,26 +623,28 @@ public sealed class TelemetryEngine : IDisposable
         else
         {
             // Flight / Space / Combat Jet haptics
+            float weaponShakerScale = System.Math.Clamp(tuning.WeaponShakerIntensity, 0f, 2f);
             if (weaponFirePulse)
             {
-                absPulse = tuning.EnableWeaponAbsHaptics;
-                if (tuning.EnableSuspensionHaptics)
+                absPulse = tuning.EnableWeaponAbsHaptics && weaponShakerScale > 0.01f;
+                if (tuning.EnableSuspensionHaptics && weaponShakerScale > 0.001f)
                 {
-                    if (_weaponSideToggle) suspFL = 0.75f * hScale;
-                    else suspFR = 0.75f * hScale;
+                    if (_weaponSideToggle) suspFL = 0.75f * weaponShakerScale * hScale;
+                    else suspFR = 0.75f * weaponShakerScale * hScale;
                 }
             }
 
             // Missile launch heavy 4-corner thump + rocket whoosh
-            if (missileHaptic > 0.01f)
+            float missileShakerScale = System.Math.Clamp(tuning.MissileShakerIntensity, 0f, 2f);
+            if (missileHaptic > 0.01f && missileShakerScale > 0.001f)
             {
                 if (missileInitialThump && tuning.EnableWeaponAbsHaptics)
                     absPulse = true;
 
                 if (tuning.EnableSuspensionHaptics)
                 {
-                    float mFront = missileHaptic * 0.95f * hScale;
-                    float mRear = missileHaptic * 0.85f * hScale;
+                    float mFront = missileHaptic * 0.95f * missileShakerScale * hScale;
+                    float mRear = missileHaptic * 0.85f * missileShakerScale * hScale;
                     suspFL += mFront;
                     suspFR += mFront;
                     suspRL += mRear;
@@ -651,10 +654,13 @@ public sealed class TelemetryEngine : IDisposable
 
             if (tuning.EnableSuspensionHaptics && active)
             {
-                float boostRumble = raw.BoostActive ? 0.65f : 0f;
-                float kick = _boostKickTimer > 0f ? 0.9f : 0f;
-                float driftRumble = raw.DriftActive ? 0.45f : 0f;
-                float jetBuffet = raw.OffRoadIntensity * 0.6f;
+                float boostShakerScale = System.Math.Clamp(tuning.BoostShakerIntensity, 0f, 2f);
+                float driftBuffetScale = System.Math.Clamp(tuning.DriftBuffetShakerIntensity, 0f, 2f);
+
+                float boostRumble = (raw.BoostActive ? 0.65f : 0f) * boostShakerScale;
+                float kick = (_boostKickTimer > 0f ? 0.9f : 0f) * boostShakerScale;
+                float driftRumble = (raw.DriftActive ? 0.45f : 0f) * driftBuffetScale;
+                float jetBuffet = raw.OffRoadIntensity * 0.6f * driftBuffetScale;
 
                 // Low ambient reactor/engine hum while actively flying
                 float bkRumbleStr = System.Math.Clamp(tuning.FlightRumbleButtKickerStrength, 0f, 1.5f) * rumbleSmooth * throttleRumbleScale;
@@ -670,8 +676,9 @@ public sealed class TelemetryEngine : IDisposable
             }
         }
 
-        float rpmOut = tuning.EnableEngineRpmVibration
-            ? System.Math.Clamp(raw.EngineRpm * smoothFade, 0f, raw.EngineMaxRpm)
+        float rpmScale = System.Math.Clamp(tuning.EngineRpmIntensity, 0f, 2f);
+        float rpmOut = tuning.EnableEngineRpmVibration && rpmScale > 0.001f
+            ? System.Math.Clamp(raw.EngineRpm * rpmScale * smoothFade, 0f, raw.EngineMaxRpm)
             : 0f;
 
         string gearOut = isRacing

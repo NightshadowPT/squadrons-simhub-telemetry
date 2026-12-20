@@ -1,9 +1,9 @@
-# Universal SimHub Telemetry Bridge (v2.5.0) — Flight, Space, MOZA AB9 FFB & MAME Arcade Motion
+# Motion Forge (v2.6.0) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
 
-A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **MOZA AB9 / DirectInput Force Feedback** driver, game-hook suite, and live cockpit HUD that extracts 6DOF motion, stick FFB, wind, and ButtKicker/ShakeIt haptics from **games without native telemetry** and streams it into **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline**.
+A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **MOZA AB9 / DirectInput Force Feedback** driver, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, and game hooks into 6DOF motion, stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline**.
 
-> **Direct Download (Ready-to-Run Windows x64 + All Game Hooks + Full Source):**
-> **[Download SquadronsSimHubTelemetry.zip](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/SquadronsSimHubTelemetry.zip)**
+> **Direct Download (Ready-to-Run Windows x64 `MotionForge.exe` + All Game Hooks + Full Source):**
+> **[Download MotionForge.zip](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
 > *(View [Latest GitHub Release](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/latest))*
 
 ---

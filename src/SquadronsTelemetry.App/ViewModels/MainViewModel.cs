@@ -65,10 +65,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public MainViewModel()
     {
-        _configPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "SquadronsSimHubBridge",
-            "config.json");
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        _configPath = Path.Combine(localAppData, "MotionForge", "config.json");
+
+        // Seamlessly migrate existing settings & per-ship joystick profiles from earlier SquadronsSimHubBridge versions
+        string legacyConfigPath = Path.Combine(localAppData, "SquadronsSimHubBridge", "config.json");
+        if (!File.Exists(_configPath) && File.Exists(legacyConfigPath))
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_configPath)!);
+                File.Copy(legacyConfigPath, _configPath, overwrite: false);
+            }
+            catch
+            {
+                // Ignore migration copy errors and fall back to fresh defaults
+            }
+        }
 
         Config = AppConfig.Load(_configPath);
         // Always start in Safe Standby (platform flat) on every launch
@@ -974,6 +987,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.Tuning.SoftStartSeconds = safe.SoftStartSeconds;
         Config.Tuning.PositionSpikeThresholdMeters = safe.PositionSpikeThresholdMeters;
         Config.Tuning.HapticsStrength = safe.HapticsStrength;
+        Config.Tuning.EngineRpmIntensity = safe.EngineRpmIntensity;
+        Config.Tuning.WeaponShakerIntensity = safe.WeaponShakerIntensity;
+        Config.Tuning.MissileShakerIntensity = safe.MissileShakerIntensity;
+        Config.Tuning.BoostShakerIntensity = safe.BoostShakerIntensity;
+        Config.Tuning.DriftBuffetShakerIntensity = safe.DriftBuffetShakerIntensity;
+        Config.Tuning.OffRoadAndCrashShakerIntensity = safe.OffRoadAndCrashShakerIntensity;
         Config.Tuning.EnableSpeedRoadRumble = safe.EnableSpeedRoadRumble;
         Config.Tuning.RoadRumbleStrength = safe.RoadRumbleStrength;
         Config.Tuning.SkidMotionStrength = safe.SkidMotionStrength;

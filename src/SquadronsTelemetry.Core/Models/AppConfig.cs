@@ -137,13 +137,19 @@ public sealed class MotionTuningSettings
     /// </summary>
     public float PositionSpikeThresholdMeters { get; set; } = 35.0f;
 
-    // Cockpit haptics / ButtKicker / ShakeIt toggles and gains
+    // Cockpit haptics / ButtKicker / ShakeIt toggles and gains (non-motion effects)
     public bool EnableEngineRpmVibration { get; set; } = true;
     public bool EnableBoostGearKick { get; set; } = true;
     public bool EnableWeaponAbsHaptics { get; set; } = true;
     public bool EnableSuspensionHaptics { get; set; } = true;
     public bool EnableSpeedRoadRumble { get; set; } = true;
     public float HapticsStrength { get; set; } = 0.75f;
+    public float EngineRpmIntensity { get; set; } = 1.0f;
+    public float WeaponShakerIntensity { get; set; } = 1.0f;
+    public float MissileShakerIntensity { get; set; } = 1.0f;
+    public float BoostShakerIntensity { get; set; } = 1.0f;
+    public float DriftBuffetShakerIntensity { get; set; } = 1.0f;
+    public float OffRoadAndCrashShakerIntensity { get; set; } = 1.0f;
     public float RoadRumbleStrength { get; set; } = 0.70f;
     public float SkidMotionStrength { get; set; } = 1.0f;
 

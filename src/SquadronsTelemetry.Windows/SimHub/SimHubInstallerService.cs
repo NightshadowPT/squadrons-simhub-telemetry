@@ -136,7 +136,7 @@ public static class SimHubInstallerService
 
         string bundledPath = ResolveCurrentBundledSimDefPath(settings.DefinitionFilePath);
         var bundledInfo = SimHubDefReader.TryRead(bundledPath);
-        string expectedName = bundledInfo?.Name ?? "Universal SimHub Telemetry Bridge (Flight & Arcade)";
+        string expectedName = bundledInfo?.Name ?? "Motion Forge (Racing • Flight • Space)";
         int expectedProcs = bundledInfo?.DetectionProcessCount ?? 13;
         string expectedUid = string.IsNullOrWhiteSpace(bundledInfo?.UniqueId) ? ExpectedUniqueId : bundledInfo.UniqueId;
 

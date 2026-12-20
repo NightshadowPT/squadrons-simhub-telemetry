@@ -105,7 +105,7 @@ public sealed class TelemetryCoreTests
 
         var info = SimHubDefReader.TryRead(path);
         Assert.NotNull(info);
-        Assert.Equal("Universal SimHub Telemetry Bridge (Flight & Arcade)", info!.Name);
+        Assert.Equal("Motion Forge (Racing • Flight • Space)", info!.Name);
         Assert.Equal(20780, info.DefaultUdpPort);
         Assert.Equal(34, info.FieldCount);
         Assert.Equal(13, info.DetectionProcessCount);
@@ -1001,6 +1001,60 @@ public sealed class TelemetryCoreTests
         Assert.False(eStopCmd.IsActive);
         Assert.Equal(0f, eStopCmd.ConstantForceY);
         Assert.Equal(0f, eStopCmd.WeaponVibMagnitude);
+    }
+
+    [Fact]
+    public void NonMotionEffectSliders_DefaultToBaselineAndScaleIndependently()
+    {
+        var defaults = new MotionTuningSettings();
+        Assert.Equal(1.0f, defaults.EngineRpmIntensity);
+        Assert.Equal(1.0f, defaults.WeaponShakerIntensity);
+        Assert.Equal(1.0f, defaults.MissileShakerIntensity);
+        Assert.Equal(1.0f, defaults.BoostShakerIntensity);
+        Assert.Equal(1.0f, defaults.DriftBuffetShakerIntensity);
+        Assert.Equal(1.0f, defaults.OffRoadAndCrashShakerIntensity);
+
+        // Verify BoostShakerIntensity & EngineRpmIntensity scale independently
+        var cfgBase = new AppConfig();
+        cfgBase.Tuning.SoftStartSeconds = 0.05f;
+        cfgBase.Tuning.EnableFlightAmbientRumble = false;
+        using var engineBase = new TelemetryEngine(cfgBase);
+        engineBase.EngageOutput();
+
+        var cfgScaled = new AppConfig();
+        cfgScaled.Tuning.SoftStartSeconds = 0.05f;
+        cfgScaled.Tuning.EnableFlightAmbientRumble = false;
+        cfgScaled.Tuning.EngineRpmIntensity = 0.5f;
+        cfgScaled.Tuning.BoostShakerIntensity = 1.8f;
+        cfgScaled.Tuning.WeaponShakerIntensity = 0.0f;
+        using var engineScaled = new TelemetryEngine(cfgScaled);
+        engineScaled.EngageOutput();
+
+        var boostAndFire = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            EngineRpm = 4000f,
+            EngineMaxRpm = 8000f,
+            BoostActive = true,
+            WeaponsFiring = true
+        };
+
+        TelemetryFrame fBase = boostAndFire;
+        TelemetryFrame fScaled = boostAndFire;
+        for (int i = 0; i < 20; i++)
+        {
+            fBase = engineBase.ProcessFrame(boostAndFire, 1f / 60f);
+            fScaled = engineScaled.ProcessFrame(boostAndFire, 1f / 60f);
+        }
+
+        Assert.Equal(fBase.EngineRpm * 0.5f, fScaled.EngineRpm, 1);
+        Assert.True(fScaled.SuspVelRL > fBase.SuspVelRL * 1.5f,
+            $"Expected BoostShakerIntensity=1.8x to increase rear boost shaker ({fBase.SuspVelRL:F3} -> {fScaled.SuspVelRL:F3})");
+        Assert.Equal(0f, fScaled.SuspVelFL, 3);
+        Assert.Equal(0f, fScaled.SuspVelFR, 3);
     }
 
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
@@ -8,12 +9,14 @@ public partial class App : Application
 {
     private static readonly string LogDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "SquadronsSimHubBridge");
+        "MotionForge");
 
     private static readonly string LogPath = Path.Combine(LogDir, "startup.log");
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {
             if (args.ExceptionObject is Exception ex)
@@ -33,22 +36,41 @@ public partial class App : Application
             args.SetObserved();
         };
 
+        SplashWindow? splash = null;
         try
         {
-            WriteLog($"=== Starting SquadronsSimHubBridge ({DateTime.Now:yyyy-MM-dd HH:mm:ss}) ===");
+            WriteLog($"=== Starting Motion Forge ({DateTime.Now:yyyy-MM-dd HH:mm:ss}) ===");
             WriteLog($"BaseDirectory: {AppContext.BaseDirectory}");
             WriteLog($".NET Runtime: {Environment.Version} | OS: {Environment.OSVersion}");
 
             base.OnStartup(e);
 
+            var sw = Stopwatch.StartNew();
+            splash = new SplashWindow();
+            splash.Show();
+
+            // Let WPF paint the splash screen frame before constructing MainWindow
+            await Task.Delay(120);
+
             WriteLog("Creating MainWindow...");
             var window = new MainWindow();
             MainWindow = window;
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
+
+            // Keep splash visible briefly (~1.7s total) so the Motion Forge artwork displays cleanly
+            int remainingMs = (int)Math.Max(0, 1700 - sw.ElapsedMilliseconds);
+            if (remainingMs > 0)
+                await Task.Delay(remainingMs);
+
             window.Show();
+            window.Activate();
             WriteLog("MainWindow shown successfully.");
+
+            await splash.FadeOutAndCloseAsync(320);
         }
         catch (Exception ex)
         {
+            try { splash?.Close(); } catch { }
             ReportCrash("Startup Error", ex);
             Shutdown(1);
         }
@@ -73,12 +95,12 @@ public partial class App : Application
         try
         {
             string details =
-                $"SquadronsSimHubBridge encountered an error during startup:\n\n" +
+                $"Motion Forge encountered an error during startup:\n\n" +
                 $"{ex.GetType().Name}: {ex.Message}\n\n" +
                 $"{(ex.InnerException != null ? $"Inner: {ex.InnerException.GetType().Name}: {ex.InnerException.Message}\n\n" : "")}" +
                 $"Full log saved to:\n{LogPath}";
 
-            MessageBox.Show(details, $"SquadronsSimHubBridge — {title}", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(details, $"Motion Forge — {title}", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         catch
         {

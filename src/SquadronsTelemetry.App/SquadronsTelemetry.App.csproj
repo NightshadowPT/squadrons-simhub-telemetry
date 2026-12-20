@@ -9,7 +9,11 @@
     <RollForward>Major</RollForward>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <RootNamespace>SquadronsTelemetry.App</RootNamespace>
-    <AssemblyName>SquadronsSimHubBridge</AssemblyName>
+    <AssemblyName>MotionForge</AssemblyName>
+    <Product>Motion Forge</Product>
+    <AssemblyTitle>Motion Forge — Peripherals to Motion Translation Engine</AssemblyTitle>
+    <Description>Peripherals to Motion Translation Engine (Racing, Flight &amp; Space) for SimHub &amp; DirectInput FFB</Description>
+    <Version>2.6.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SquadronsTelemetry.Core\SquadronsTelemetry.Core.csproj" />
@@ -17,6 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\AppIcon.ico" />
+    <Resource Include="Assets\SplashScreen.png" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\simhub\StarWarsSquadrons.simdef" Link="simhub\StarWarsSquadrons.simdef" CopyToOutputDirectory="PreserveNewest" />
