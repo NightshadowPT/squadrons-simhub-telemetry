@@ -86,6 +86,7 @@ public sealed class TelemetryEngine : IDisposable
     private float _turbinePhaseHarmonic;
     private float _turbinePhaseLateral;
     private float _bkEnginePhase;
+    private float _roadPhase;
     private float _missileLaunchTimer;
     private float _missileCooldownTimer;
     private readonly Func<bool> _isGameFocused;
@@ -394,7 +395,7 @@ public sealed class TelemetryEngine : IDisposable
         float pitchSmoothed = _pitchLp.Update(rawPitch, dt, cutoff);
         float rollSmoothed = _rollLp.Update(rawRoll, dt, cutoff);
 
-        if (tuning.AngleWashoutHz > 0.001f && !raw.DirectStickAngles)
+        if (tuning.AngleWashoutHz > 0.001f)
         {
             pitchSmoothed = _pitchWashout.Update(pitchSmoothed, dt, tuning.AngleWashoutHz);
             rollSmoothed = _rollWashout.Update(rollSmoothed, dt, tuning.AngleWashoutHz);
@@ -598,16 +599,15 @@ public sealed class TelemetryEngine : IDisposable
         float boostSustainSurgeMs2 = 0f;
         float boostSustainHeaveMs2 = 0f;
         float boostSustainSwayMs2 = 0f;
-        if (active && boostSustainMotionStr > 0.005f && boostSustainSmooth > 0.02f && gain > 0.01f)
+        if (active && boostSustainMotionStr > 0.005f && boostSustainSmooth > 0.02f && gain > 0.005f)
         {
-            float effGain = System.Math.Max(0.50f, gain);
-            float sustainAmp = boostSustainMotionStr * boostSustainSmooth * effGain;
+            float sustainAmp = boostSustainMotionStr * boostSustainSmooth * gain;
             boostSustainSurgeMs2 = 1.60f * boostSustainMotionStr * boostSustainSmooth;
             boostSustainHeaveMs2 = System.Math.Clamp(
-                (MathF.Sin(_boostVibPhase) * 0.72f + MathF.Sin(_boostVibPhase * 1.48f) * 0.28f) * sustainAmp * 3.40f * tuning.HeaveGain,
+                (MathF.Sin(_boostVibPhase) * 0.72f + MathF.Sin(_boostVibPhase * 1.48f) * 0.28f) * sustainAmp * 3.60f * tuning.HeaveGain,
                 -4.8f, 4.8f);
             boostSustainSwayMs2 = System.Math.Clamp(
-                MathF.Cos(_boostVibPhase * 0.83f) * sustainAmp * 1.90f * tuning.SwayGain,
+                MathF.Cos(_boostVibPhase * 0.83f) * sustainAmp * 2.00f * tuning.SwayGain,
                 -2.6f, 2.6f);
             if (tuning.SurgeGain > 0.01f || tuning.HeaveGain > 0.01f || tuning.SwayGain > 0.01f)
                 activeEffects |= ActiveOutputEffects.MotionBoostSustain;
@@ -625,20 +625,20 @@ public sealed class TelemetryEngine : IDisposable
             {
                 buffetSwayMs2 = MathF.Sin(_hapticClock * 38f) * motionBuffetLvl * 1.35f * skidMotionStr;
                 buffetHeaveMs2 = MathF.Cos(_hapticClock * 29f) * motionBuffetLvl * 0.85f * skidMotionStr;
-                if (gain > 0.01f && (tuning.SwayGain > 0.01f || tuning.HeaveGain > 0.01f))
+                if (gain > 0.005f && (tuning.SwayGain > 0.01f || tuning.HeaveGain > 0.01f))
                     activeEffects |= ActiveOutputEffects.MotionDriftSkidBuffet;
             }
         }
 
         float freqComp = MathF.Pow(turbineFreqHz / 7.2f, 1.50f); // Keeps physical actuator travel climbing smoothly all the way to 100% throttle
-        float rigRumbleStr = active
-            ? System.Math.Clamp(tuning.EngineRpmMotionStrength, 0f, 2.0f) * rumbleSmooth * engineRumbleScale * System.Math.Max(0.55f, gain) * freqComp
+        float rigRumbleStr = active && gain > 0.005f
+            ? System.Math.Clamp(tuning.EngineRpmMotionStrength, 0f, 2.0f) * rumbleSmooth * engineRumbleScale * gain * freqComp
             : 0f;
         float rumbleHeaveMs2 = rigRumbleStr > 0.001f
-            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.72f + MathF.Sin(_turbinePhaseHarmonic) * 0.28f) * rigRumbleStr * 2.55f * tuning.HeaveGain, -4.8f, 4.8f)
+            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.72f + MathF.Sin(_turbinePhaseHarmonic) * 0.28f) * rigRumbleStr * 2.80f * tuning.HeaveGain, -4.8f, 4.8f)
             : 0f;
         float rumbleSwayMs2 = rigRumbleStr > 0.001f
-            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 1.35f * tuning.SwayGain, -2.5f, 2.5f)
+            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 1.48f * tuning.SwayGain, -2.5f, 2.5f)
             : 0f;
         if (rigRumbleStr > 0.005f && (tuning.HeaveGain > 0.01f || tuning.SwayGain > 0.01f))
             activeEffects |= ActiveOutputEffects.MotionEngineRumble;
@@ -752,11 +752,12 @@ public sealed class TelemetryEngine : IDisposable
         {
             float speedNorm = System.Math.Clamp(raw.SpeedKmh / 260f, 0f, 1.25f);
 
-            // 1. Speed-proportional ButtKicker road texture rumble
+            // 1. Speed-proportional ButtKicker road texture rumble (incremental phase prevents variable-freq aliasing!)
             if (tuning.EnableSpeedRoadRumble && tuning.EnableSuspensionHaptics && speedNorm > 0.04f && roadScale > 0.001f)
             {
-                float roadFreq = 12f + speedNorm * 34f;
-                float roadBase = speedNorm * 0.56f * roadScale * (0.65f + 0.35f * MathF.Sin(_hapticClock * roadFreq));
+                float roadFreqHz = 10.0f + System.Math.Clamp(speedNorm, 0f, 1.25f) * 7.2f; // 10..19 Hz alias-free band
+                _roadPhase = (_roadPhase + TwoPi * roadFreqHz * dt) % TwoPi;
+                float roadBase = speedNorm * 0.68f * roadScale * (0.50f + 0.50f * MathF.Sin(_roadPhase));
                 suspFL += roadBase;
                 suspFR += roadBase;
                 suspRL += roadBase * 1.15f;
@@ -776,12 +777,12 @@ public sealed class TelemetryEngine : IDisposable
                     _weaponPulseTimer = 0f;
                     _weaponSideToggle = !_weaponSideToggle;
                 }
-                if (_weaponPulseTimer < 0.03f && tuning.EnableWeaponAbsHaptics)
+                if (_weaponPulseTimer < 0.03f && tuning.EnableWeaponAbsHaptics && skidShakerScale >= 0.25f && hScale >= 0.15f)
                     absPulse = true;
 
                 if (tuning.EnableSuspensionHaptics)
                 {
-                    float chatter = (0.55f + 0.45f * MathF.Abs(MathF.Sin(_hapticClock * 46f))) * skidMag * 0.85f * hScale;
+                    float chatter = (0.25f + 0.75f * MathF.Abs(MathF.Sin(_hapticClock * 46f))) * skidMag * 0.95f * hScale;
                     suspRL += chatter;
                     suspRR += chatter;
                     suspFL += chatter * 0.6f;
@@ -795,8 +796,8 @@ public sealed class TelemetryEngine : IDisposable
             float offRoadScale = System.Math.Clamp(tuning.OffRoadAndCrashShakerIntensity, 0f, 2f);
             if (tuning.EnableSuspensionHaptics && offRoadScale > 0.001f && hScale > 0.001f && (raw.OffRoadIntensity > 0.05f || raw.CrashImpact > 0.05f))
             {
-                float offL = raw.OffRoadIntensity * (0.5f + 0.5f * MathF.Abs(MathF.Sin(_hapticClock * 37f))) * 0.9f * offRoadScale * hScale;
-                float offR = raw.OffRoadIntensity * (0.5f + 0.5f * MathF.Abs(MathF.Cos(_hapticClock * 31f))) * 0.9f * offRoadScale * hScale;
+                float offL = raw.OffRoadIntensity * (0.25f + 0.75f * MathF.Abs(MathF.Sin(_hapticClock * 37f))) * 0.95f * offRoadScale * hScale;
+                float offR = raw.OffRoadIntensity * (0.25f + 0.75f * MathF.Abs(MathF.Cos(_hapticClock * 31f))) * 0.95f * offRoadScale * hScale;
                 float crash = raw.CrashImpact * 1.25f * offRoadScale * hScale;
                 suspFL += offL + crash;
                 suspFR += offR + crash;
@@ -816,11 +817,12 @@ public sealed class TelemetryEngine : IDisposable
             }
             if (weaponFirePulse)
             {
-                absPulse = tuning.EnableWeaponAbsHaptics && weaponShakerScale > 0.01f && hScale > 0.001f;
+                // Gate binary 1-bit ABS clack at >= 0.25x so dialing slider down low (0.05x..0.20x) stays genuinely soft!
+                absPulse = tuning.EnableWeaponAbsHaptics && weaponShakerScale >= 0.25f && hScale >= 0.15f;
                 if (tuning.EnableSuspensionHaptics && weaponShakerScale > 0.001f)
                 {
-                    if (_weaponSideToggle) suspFL = 0.75f * weaponShakerScale * hScale;
-                    else suspFR = 0.75f * weaponShakerScale * hScale;
+                    if (_weaponSideToggle) suspFL += 0.75f * weaponShakerScale * hScale;
+                    else suspFR += 0.75f * weaponShakerScale * hScale;
                 }
             }
 
@@ -828,7 +830,7 @@ public sealed class TelemetryEngine : IDisposable
             float missileShakerScale = System.Math.Clamp(tuning.MissileShakerIntensity, 0f, 2f);
             if (missileHaptic > 0.01f && missileShakerScale > 0.001f && hScale > 0.001f)
             {
-                if (missileInitialThump && tuning.EnableWeaponAbsHaptics)
+                if (missileInitialThump && tuning.EnableWeaponAbsHaptics && missileShakerScale >= 0.25f && hScale >= 0.15f)
                     absPulse = true;
 
                 if (tuning.EnableSuspensionHaptics)
@@ -861,14 +863,16 @@ public sealed class TelemetryEngine : IDisposable
                     ? boostSustainSmooth * 2.10f * boostSustainMod * boostSustainShakerScale
                     : 0f;
 
-                float driftRumble = (raw.DriftActive ? 0.45f : 0f) * driftBuffetScale;
-                float jetBuffet = raw.OffRoadIntensity * 0.6f * driftBuffetScale;
+                // Full-swing alias-free 16.5 Hz wave for Drift & High-G Buffet (replaces flat DC stripped by SimHub!)
+                float driftWave = 0.50f + 0.50f * MathF.Sin(_hapticClock * 104f);
+                float driftRumble = (raw.DriftActive ? 0.95f : 0f) * driftWave * driftBuffetScale;
+                float jetBuffet = raw.OffRoadIntensity * 1.15f * driftWave * driftBuffetScale;
 
                 if (kick > 0.01f)
                     activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
                 if (boostSustainRumble > 0.01f)
                     activeEffects |= ActiveOutputEffects.ButtKickerBoostSustain;
-                if (driftRumble + jetBuffet > 0.01f)
+                if ((raw.DriftActive || raw.OffRoadIntensity > 0.05f) && driftBuffetScale > 0.005f)
                     activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
 
                 float rearMag = (kick + boostSustainRumble + driftRumble + jetBuffet) * hScale;
@@ -883,7 +887,7 @@ public sealed class TelemetryEngine : IDisposable
         float hitBkStr = System.Math.Clamp(Config.Impact.ButtKickerHitStrength, 0f, 2f);
         if (hitEnv > 0.02f && hitBkStr > 0.01f && hScale > 0.001f)
         {
-            if (hitEnv > 0.45f && tuning.EnableWeaponAbsHaptics)
+            if (hitEnv > 0.45f && tuning.EnableWeaponAbsHaptics && hitBkStr >= 0.25f && hScale >= 0.15f)
                 absPulse = true;
 
             if (tuning.EnableSuspensionHaptics)
@@ -1090,6 +1094,7 @@ public sealed class TelemetryEngine : IDisposable
         _throttleDynamicMod = 0f;
         _hasPrevThrottleForRumble = false;
         _bkEnginePhase = 0f;
+        _roadPhase = 0f;
     }
 
     private void ResetDynamicFiltersKeepingSlewInternal()

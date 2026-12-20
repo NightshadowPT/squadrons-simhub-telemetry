@@ -1370,7 +1370,7 @@
                                         </DockPanel>
 
                                         <TextBlock Text="{Binding Config.Tuning.MasterGain, StringFormat='Master Motion Gain: {0:F2}x'}" Style="{StaticResource MutedLabel}" FontWeight="SemiBold"/>
-                                        <Slider Minimum="0.1" Maximum="2.0" Value="{Binding Config.Tuning.MasterGain}" Margin="0,2,0,8"/>
+                                        <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Tuning.MasterGain}" Margin="0,2,0,8"/>
 
                                         <!-- 6DOF Axis Gains -->
                                         <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,10">

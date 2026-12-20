@@ -319,12 +319,16 @@ public sealed class StickFfbSynthesizer
         float buffetGain = System.Math.Clamp(settings.BuffetGain, 0f, 2f);
         if (motionEnabled && buffetGain > 0.01f)
         {
+            float turnRateSum = MathF.Abs(processed.RollRateDegPerSec) + MathF.Abs(processed.PitchRateDegPerSec);
+            float highGRateBuffet = turnRateSum > 140f
+                ? System.Math.Clamp((turnRateSum - 140f) / 220f, 0f, 0.45f)
+                : 0f;
             float buffetLevel = isRacing
                 ? System.Math.Clamp(raw.SkidIntensity * 0.75f + raw.OffRoadIntensity * 0.65f, 0f, 1f)
                 : System.Math.Clamp(
                     (raw.DriftActive ? 0.55f : 0f) +
                     raw.OffRoadIntensity * 0.50f +
-                    System.Math.Clamp((MathF.Abs(processed.RollRateDegPerSec) + MathF.Abs(processed.PitchRateDegPerSec)) / 240f, 0f, 0.4f),
+                    highGRateBuffet,
                     0f, 1f);
 
             if (buffetLevel > 0.12f && (processed.IsFlightRumbleActive || raw.DriftActive || raw.SkidIntensity > 0.15f))

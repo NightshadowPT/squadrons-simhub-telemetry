@@ -70,102 +70,158 @@ public enum FlightRumbleGateMode
     AlwaysWhenEngaged = 2     // Always active whenever UDP output is engaged
 }
 
-public sealed class MotionTuningSettings
+public sealed class MotionTuningSettings : System.ComponentModel.INotifyPropertyChanged
 {
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
     // Safe yet responsive defaults: 50% gain, 2.0G max, 25° max tilt, snappy 16 Hz filter & 135°/s slew cap.
-    public float MasterGain { get; set; } = 0.50f;
-    public float PitchGain { get; set; } = 1.0f;
-    public float RollGain { get; set; } = 1.0f;
-    public float YawGain { get; set; } = 1.0f;
-    public float SurgeGain { get; set; } = 1.0f;
-    public float SwayGain { get; set; } = 1.0f;
-    public float HeaveGain { get; set; } = 1.0f;
+    private float _masterGain = 0.50f;
+    private float _pitchGain = 1.0f;
+    private float _rollGain = 1.0f;
+    private float _yawGain = 1.0f;
+    private float _surgeGain = 1.0f;
+    private float _swayGain = 1.0f;
+    private float _heaveGain = 1.0f;
+    private float _smoothingHz = 16.0f;
+    private float _angleWashoutHz = 0.0f;
+    private bool _useSpaceRollFolding = true;
+    private float _maxPitchAngleDeg = 25.0f;
+    private float _maxRollAngleDeg = 25.0f;
+    private float _maxAngularRateDegPerSec = 160.0f;
+    private float _maxAngleSlewDegPerSec = 135.0f;
+    private float _maxGForceClamp = 2.0f;
+    private float _maxAccelSlewGPerSec = 9.0f;
+    private float _softStartSeconds = 1.2f;
+    private float _positionSpikeThresholdMeters = 35.0f;
+
+    // Cockpit haptics / ButtKicker / ShakeIt toggles and gains (non-motion effects)
+    private bool _enableEngineRpmVibration = true;
+    private bool _enableBoostGearKick = true;
+    private bool _enableWeaponAbsHaptics = true;
+    private bool _enableSuspensionHaptics = true;
+    private bool _enableSpeedRoadRumble = true;
+    private float _hapticsStrength = 0.75f;
+    private float _engineRpmIntensity = 1.0f;
+    private float _weaponShakerIntensity = 1.0f;
+    private float _missileShakerIntensity = 1.0f;
+    private float _boostShakerIntensity = 1.0f;
+    private float _boostSustainShakerIntensity = 0.80f;
+    private float _driftBuffetShakerIntensity = 1.0f;
+    private float _offRoadAndCrashShakerIntensity = 1.0f;
+    private float _roadRumbleStrength = 0.70f;
+    private float _skidMotionStrength = 1.0f;
+
+    // Motion rig per-effect strengths (0.00x = OFF on Motion Rig only)
+    private float _engineRpmMotionStrength = 0.45f;
+    private float _weaponRecoilMotionStrength = 0.60f;
+    private float _missileLaunchStrength = 1.0f;
+    private float _boostMotionStrength = 0.60f;
+    private float _boostSustainMotionStrength = 0.60f;
+
+    // Legacy properties retained for backward-compatible JSON deserialization
+    private bool _enableFlightAmbientRumble = false;
+    private FlightRumbleGateMode _flightRumbleGate = FlightRumbleGateMode.AlwaysWhenEngaged;
+    private float _flightRumbleButtKickerStrength = 0.0f;
+    private float _flightRumbleMotionStrength = 0.25f;
+
+    public float MasterGain { get => _masterGain; set => SetField(ref _masterGain, value); }
+    public float PitchGain { get => _pitchGain; set => SetField(ref _pitchGain, value); }
+    public float RollGain { get => _rollGain; set => SetField(ref _rollGain, value); }
+    public float YawGain { get => _yawGain; set => SetField(ref _yawGain, value); }
+    public float SurgeGain { get => _surgeGain; set => SetField(ref _surgeGain, value); }
+    public float SwayGain { get => _swayGain; set => SetField(ref _swayGain, value); }
+    public float HeaveGain { get => _heaveGain; set => SetField(ref _heaveGain, value); }
 
     /// <summary>
     /// Low-pass filter cutoff frequency in Hz (higher = lower lag &amp; snappier, lower = smoother).
     /// </summary>
-    public float SmoothingHz { get; set; } = 16.0f;
+    public float SmoothingHz { get => _smoothingHz; set => SetField(ref _smoothingHz, value); }
 
     /// <summary>
     /// Optional high-pass washout cutoff frequency in Hz for continuous angles (0 = hold tilt cleanly while stick is held).
     /// </summary>
-    public float AngleWashoutHz { get; set; } = 0.0f;
+    public float AngleWashoutHz { get => _angleWashoutHz; set => SetField(ref _angleWashoutHz, value); }
 
     /// <summary>
     /// Smoothly folds 360-degree space barrel rolls via sin(roll) to eliminate violent +/-180 deg wrap snaps
     /// (automatically bypassed in Direct Stick Cueing where roll is already bounded linearly).
     /// </summary>
-    public bool UseSpaceRollFolding { get; set; } = true;
+    public bool UseSpaceRollFolding { get => _useSpaceRollFolding; set => SetField(ref _useSpaceRollFolding, value); }
 
     /// <summary>
     /// Soft maximum pitch angle sent to SimHub (degrees). Uses smooth tanh knee to avoid hard end-stop hits.
     /// </summary>
-    public float MaxPitchAngleDeg { get; set; } = 25.0f;
+    public float MaxPitchAngleDeg { get => _maxPitchAngleDeg; set => SetField(ref _maxPitchAngleDeg, value); }
 
     /// <summary>
     /// Soft maximum roll angle sent to SimHub (degrees).
     /// </summary>
-    public float MaxRollAngleDeg { get; set; } = 25.0f;
+    public float MaxRollAngleDeg { get => _maxRollAngleDeg; set => SetField(ref _maxRollAngleDeg, value); }
 
     /// <summary>
     /// Maximum allowed angular rate sent to SimHub (deg/s).
     /// </summary>
-    public float MaxAngularRateDegPerSec { get; set; } = 160.0f;
+    public float MaxAngularRateDegPerSec { get => _maxAngularRateDegPerSec; set => SetField(ref _maxAngularRateDegPerSec, value); }
 
     /// <summary>
     /// Slew-rate limit on pitch and roll output (deg/s) so memory glitches or sudden steps can never jerk the rig.
     /// </summary>
-    public float MaxAngleSlewDegPerSec { get; set; } = 135.0f;
+    public float MaxAngleSlewDegPerSec { get => _maxAngleSlewDegPerSec; set => SetField(ref _maxAngleSlewDegPerSec, value); }
 
     /// <summary>
     /// Safety clamp on linear acceleration sent to SimHub (in G).
     /// </summary>
-    public float MaxGForceClamp { get; set; } = 2.0f;
+    public float MaxGForceClamp { get => _maxGForceClamp; set => SetField(ref _maxGForceClamp, value); }
 
     /// <summary>
     /// Slew-rate limit on linear G-force output (G/s) preventing abrupt impact spikes.
     /// </summary>
-    public float MaxAccelSlewGPerSec { get; set; } = 9.0f;
+    public float MaxAccelSlewGPerSec { get => _maxAccelSlewGPerSec; set => SetField(ref _maxAccelSlewGPerSec, value); }
 
     /// <summary>
     /// Smooth fade-in duration (seconds) when engaging output or switching telemetry sources.
     /// </summary>
-    public float SoftStartSeconds { get; set; } = 1.2f;
+    public float SoftStartSeconds { get => _softStartSeconds; set => SetField(ref _softStartSeconds, value); }
 
     /// <summary>
     /// Teleport / menu-transition spike guard threshold (meters per frame).
     /// </summary>
-    public float PositionSpikeThresholdMeters { get; set; } = 35.0f;
+    public float PositionSpikeThresholdMeters { get => _positionSpikeThresholdMeters; set => SetField(ref _positionSpikeThresholdMeters, value); }
 
-    // Cockpit haptics / ButtKicker / ShakeIt toggles and gains (non-motion effects)
-    public bool EnableEngineRpmVibration { get; set; } = true;
-    public bool EnableBoostGearKick { get; set; } = true;
-    public bool EnableWeaponAbsHaptics { get; set; } = true;
-    public bool EnableSuspensionHaptics { get; set; } = true;
-    public bool EnableSpeedRoadRumble { get; set; } = true;
-    public float HapticsStrength { get; set; } = 0.75f;
-    public float EngineRpmIntensity { get; set; } = 1.0f;
-    public float WeaponShakerIntensity { get; set; } = 1.0f;
-    public float MissileShakerIntensity { get; set; } = 1.0f;
-    public float BoostShakerIntensity { get; set; } = 1.0f;
-    public float BoostSustainShakerIntensity { get; set; } = 0.80f;
-    public float DriftBuffetShakerIntensity { get; set; } = 1.0f;
-    public float OffRoadAndCrashShakerIntensity { get; set; } = 1.0f;
-    public float RoadRumbleStrength { get; set; } = 0.70f;
-    public float SkidMotionStrength { get; set; } = 1.0f;
+    public bool EnableEngineRpmVibration { get => _enableEngineRpmVibration; set => SetField(ref _enableEngineRpmVibration, value); }
+    public bool EnableBoostGearKick { get => _enableBoostGearKick; set => SetField(ref _enableBoostGearKick, value); }
+    public bool EnableWeaponAbsHaptics { get => _enableWeaponAbsHaptics; set => SetField(ref _enableWeaponAbsHaptics, value); }
+    public bool EnableSuspensionHaptics { get => _enableSuspensionHaptics; set => SetField(ref _enableSuspensionHaptics, value); }
+    public bool EnableSpeedRoadRumble { get => _enableSpeedRoadRumble; set => SetField(ref _enableSpeedRoadRumble, value); }
+    public float HapticsStrength { get => _hapticsStrength; set => SetField(ref _hapticsStrength, value); }
+    public float EngineRpmIntensity { get => _engineRpmIntensity; set => SetField(ref _engineRpmIntensity, value); }
+    public float WeaponShakerIntensity { get => _weaponShakerIntensity; set => SetField(ref _weaponShakerIntensity, value); }
+    public float MissileShakerIntensity { get => _missileShakerIntensity; set => SetField(ref _missileShakerIntensity, value); }
+    public float BoostShakerIntensity { get => _boostShakerIntensity; set => SetField(ref _boostShakerIntensity, value); }
+    public float BoostSustainShakerIntensity { get => _boostSustainShakerIntensity; set => SetField(ref _boostSustainShakerIntensity, value); }
+    public float DriftBuffetShakerIntensity { get => _driftBuffetShakerIntensity; set => SetField(ref _driftBuffetShakerIntensity, value); }
+    public float OffRoadAndCrashShakerIntensity { get => _offRoadAndCrashShakerIntensity; set => SetField(ref _offRoadAndCrashShakerIntensity, value); }
+    public float RoadRumbleStrength { get => _roadRumbleStrength; set => SetField(ref _roadRumbleStrength, value); }
+    public float SkidMotionStrength { get => _skidMotionStrength; set => SetField(ref _skidMotionStrength, value); }
 
-    // Motion rig per-effect strengths (0.00x = OFF on Motion Rig only)
-    public float EngineRpmMotionStrength { get; set; } = 0.45f;
-    public float WeaponRecoilMotionStrength { get; set; } = 0.60f;
-    public float MissileLaunchStrength { get; set; } = 1.0f;
-    public float BoostMotionStrength { get; set; } = 0.60f;
-    public float BoostSustainMotionStrength { get; set; } = 0.60f;
+    public float EngineRpmMotionStrength { get => _engineRpmMotionStrength; set => SetField(ref _engineRpmMotionStrength, value); }
+    public float WeaponRecoilMotionStrength { get => _weaponRecoilMotionStrength; set => SetField(ref _weaponRecoilMotionStrength, value); }
+    public float MissileLaunchStrength { get => _missileLaunchStrength; set => SetField(ref _missileLaunchStrength, value); }
+    public float BoostMotionStrength { get => _boostMotionStrength; set => SetField(ref _boostMotionStrength, value); }
+    public float BoostSustainMotionStrength { get => _boostSustainMotionStrength; set => SetField(ref _boostSustainMotionStrength, value); }
 
-    // Legacy properties retained for backward-compatible JSON deserialization
-    public bool EnableFlightAmbientRumble { get; set; } = false;
-    public FlightRumbleGateMode FlightRumbleGate { get; set; } = FlightRumbleGateMode.AlwaysWhenEngaged;
-    public float FlightRumbleButtKickerStrength { get; set; } = 0.0f;
-    public float FlightRumbleMotionStrength { get; set; } = 0.25f;
+    public bool EnableFlightAmbientRumble { get => _enableFlightAmbientRumble; set => SetField(ref _enableFlightAmbientRumble, value); }
+    public FlightRumbleGateMode FlightRumbleGate { get => _flightRumbleGate; set => SetField(ref _flightRumbleGate, value); }
+    public float FlightRumbleButtKickerStrength { get => _flightRumbleButtKickerStrength; set => SetField(ref _flightRumbleButtKickerStrength, value); }
+    public float FlightRumbleMotionStrength { get => _flightRumbleMotionStrength; set => SetField(ref _flightRumbleMotionStrength, value); }
+
+    private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return;
+        field = value;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+    }
 }
 
 public sealed class HotasBindingSettings : System.ComponentModel.INotifyPropertyChanged

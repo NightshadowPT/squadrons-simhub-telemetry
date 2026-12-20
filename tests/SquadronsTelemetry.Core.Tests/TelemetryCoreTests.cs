@@ -1946,6 +1946,149 @@ public sealed class TelemetryCoreTests
         Assert.Equal(sliderRms[2] * 2.00f, sliderRms[4], 3);
     }
 
+    [Fact]
+    public void AllSlidersAudit_MasterGainLinearity_AngleWashout_DcFreeDriftAndRoad_AndInpcNotifications()
+    {
+        const float dt = 0.01f;
+
+        // 1. MotionTuningSettings implements INotifyPropertyChanged for live UI slider labels & resets
+        var tuning = new MotionTuningSettings();
+        var changedProps = new List<string>();
+        tuning.PropertyChanged += (_, e) => { if (e.PropertyName != null) changedProps.Add(e.PropertyName); };
+        tuning.MasterGain = 0.75f;
+        tuning.EngineRpmMotionStrength = 0.90f;
+        tuning.BoostSustainShakerIntensity = 1.25f;
+        tuning.AngleWashoutHz = 0.40f;
+        Assert.Contains(nameof(MotionTuningSettings.MasterGain), changedProps);
+        Assert.Contains(nameof(MotionTuningSettings.EngineRpmMotionStrength), changedProps);
+        Assert.Contains(nameof(MotionTuningSettings.BoostSustainShakerIntensity), changedProps);
+        Assert.Contains(nameof(MotionTuningSettings.AngleWashoutHz), changedProps);
+
+        // 2. Master Motion Gain scales Engine RPM & Afterburner Sustain linearly all the way down to 0.00x (no 0.50 floor!)
+        var flightFrame = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            Throttle = 0.80f,
+            EngineRpm = 6800f,
+            EngineMaxRpm = 10000f,
+            BoostActive = true
+        };
+
+        float MeasureMotionHeaveRms(float masterGain)
+        {
+            var cfg = new AppConfig();
+            cfg.Tuning.SoftStartSeconds = 0.05f;
+            cfg.Tuning.MasterGain = masterGain;
+            cfg.Tuning.EngineRpmMotionStrength = 0.60f;
+            cfg.Tuning.BoostSustainMotionStrength = 0.60f;
+            using var eng = new TelemetryEngine(cfg, () => true);
+            eng.EngageOutput();
+            for (int i = 0; i < 80; i++) eng.ProcessFrame(flightFrame, dt);
+            float sumSq = 0f;
+            for (int i = 0; i < 60; i++)
+            {
+                var p = eng.ProcessFrame(flightFrame, dt);
+                sumSq += p.LocalHeaveMs2 * p.LocalHeaveMs2;
+            }
+            return MathF.Sqrt(sumSq / 60f);
+        }
+
+        float rms00 = MeasureMotionHeaveRms(0.00f);
+        float rms20 = MeasureMotionHeaveRms(0.20f);
+        float rms40 = MeasureMotionHeaveRms(0.40f);
+        Assert.Equal(0f, rms00, 4);
+        Assert.True(rms20 > 0.10f);
+        Assert.Equal(rms20 * 2.0f, rms40, 2);
+
+        // 3. AngleWashoutHz works in DirectStickAngles mode when > 0.00 Hz (still holds tilt cleanly at 0.00 Hz default)
+        var bankFrame = flightFrame with { RollDegrees = 20f, BoostActive = false, EngineRpm = 0f, Throttle = 0f };
+        var cfgNoWash = new AppConfig();
+        cfgNoWash.Tuning.SoftStartSeconds = 0.05f;
+        cfgNoWash.Tuning.AngleWashoutHz = 0.0f;
+        using var engNoWash = new TelemetryEngine(cfgNoWash, () => true);
+        engNoWash.EngageOutput();
+
+        var cfgWash = new AppConfig();
+        cfgWash.Tuning.SoftStartSeconds = 0.05f;
+        cfgWash.Tuning.AngleWashoutHz = 0.60f;
+        using var engWash = new TelemetryEngine(cfgWash, () => true);
+        engWash.EngageOutput();
+
+        TelemetryFrame lastNoWash = bankFrame, lastWash = bankFrame;
+        for (int i = 0; i < 300; i++) // 3.0s steady bank
+        {
+            lastNoWash = engNoWash.ProcessFrame(bankFrame, dt);
+            lastWash = engWash.ProcessFrame(bankFrame, dt);
+        }
+        Assert.True(lastNoWash.RollDegrees > 8.0f, $"Expected steady bank held with AngleWashoutHz=0, got {lastNoWash.RollDegrees:F2}");
+        Assert.True(lastWash.RollDegrees < lastNoWash.RollDegrees * 0.25f, $"Expected AngleWashoutHz=0.60 to wash out steady DirectStick bank ({lastNoWash.RollDegrees:F2} -> {lastWash.RollDegrees:F2})");
+
+        // 4. ButtKicker Flight Drift Buffet is an AC oscillating wave (not flat DC!) and scales 100% linearly with DriftBuffetShakerIntensity
+        var driftFrame = flightFrame with { BoostActive = false, DriftActive = true, EngineRpm = 0f, Throttle = 0f };
+        var cfgDrift1 = new AppConfig();
+        cfgDrift1.Tuning.SoftStartSeconds = 0.05f;
+        cfgDrift1.Tuning.HapticsStrength = 1.0f;
+        cfgDrift1.Tuning.DriftBuffetShakerIntensity = 1.0f;
+        using var engDrift1 = new TelemetryEngine(cfgDrift1, () => true);
+        engDrift1.EngageOutput();
+
+        var cfgDrift2 = new AppConfig();
+        cfgDrift2.Tuning.SoftStartSeconds = 0.05f;
+        cfgDrift2.Tuning.HapticsStrength = 1.0f;
+        cfgDrift2.Tuning.DriftBuffetShakerIntensity = 2.0f;
+        using var engDrift2 = new TelemetryEngine(cfgDrift2, () => true);
+        engDrift2.EngageOutput();
+
+        float minDrift1 = float.MaxValue, maxDrift1 = 0f, sumDrift1 = 0f, sumDrift2 = 0f;
+        for (int i = 0; i < 120; i++)
+        {
+            var p1 = engDrift1.ProcessFrame(driftFrame, dt);
+            var p2 = engDrift2.ProcessFrame(driftFrame, dt);
+            if (i >= 40)
+            {
+                minDrift1 = System.Math.Min(minDrift1, p1.SuspVelRL);
+                maxDrift1 = System.Math.Max(maxDrift1, p1.SuspVelRL);
+                sumDrift1 += p1.SuspVelRL;
+                sumDrift2 += p2.SuspVelRL;
+            }
+        }
+        Assert.True((maxDrift1 - minDrift1) > 0.70f, $"Expected full-swing AC oscillation on ButtKicker Drift Buffet (min={minDrift1:F3}, max={maxDrift1:F3})");
+        Assert.Equal(sumDrift1 * 2.0f, sumDrift2, 2);
+
+        // 5. Low ButtKicker Gun slider (0.10x) stays gentle without firing binary 100% ABS clack; 1.00x fires ABS cleanly
+        var gunFrame = flightFrame with { BoostActive = false, WeaponsFiring = true, EngineRpm = 0f, Throttle = 0f };
+        var cfgLowGun = new AppConfig();
+        cfgLowGun.Tuning.SoftStartSeconds = 0.05f;
+        cfgLowGun.Tuning.HapticsStrength = 1.0f;
+        cfgLowGun.Tuning.WeaponShakerIntensity = 0.10f;
+        using var engLowGun = new TelemetryEngine(cfgLowGun, () => true);
+        engLowGun.EngageOutput();
+
+        bool lowGunAbsFired = false;
+        float lowGunSuspPeak = 0f;
+        for (int i = 0; i < 40; i++)
+        {
+            var p = engLowGun.ProcessFrame(gunFrame, dt);
+            lowGunAbsFired |= p.AbsPulse;
+            lowGunSuspPeak = System.Math.Max(lowGunSuspPeak, System.Math.Max(p.SuspVelFL, p.SuspVelFR));
+        }
+        Assert.False(lowGunAbsFired, "Expected binary ABS clack muted when WeaponShakerIntensity is dialed down to 0.10x.");
+        Assert.True(lowGunSuspPeak > 0.04f, $"Expected soft proportional suspension pulse at 0.10x, got {lowGunSuspPeak:F3}");
+
+        // 6. Stick FFB Drift/High-G Buffet does NOT false-trigger on gentle cruising turns (e.g. 50 deg/s roll)
+        var synth = new StickFfbSynthesizer();
+        var stickCfg = new StickFfbSettings { Enabled = true, MasterGain = 0.60f, EngineAndBuffetGain = 0.50f, BuffetGain = 1.0f };
+        var gentleTurnRaw = flightFrame with { BoostActive = false, DriftActive = false, OffRoadIntensity = 0f };
+        var gentleTurnProc = gentleTurnRaw with { RollRateDegPerSec = 50f, PitchRateDegPerSec = 20f, IsFlightRumbleActive = true };
+        var gentleCmd = synth.Synthesize(gentleTurnRaw, gentleTurnProc, stickCfg, false, dt, 0f, true);
+        Assert.False(gentleCmd.ActiveEffects.HasFlag(ActiveStickFfbEffects.DriftSkidBuffet));
+        Assert.True(gentleCmd.ActiveEffects.HasFlag(ActiveStickFfbEffects.EngineHum));
+    }
+
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
     {
         public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;
