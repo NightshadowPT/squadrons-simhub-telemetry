@@ -394,7 +394,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool IsRacingGenre => _liveFrame.Genre == GameGenre.ArcadeRacing || _selectedGameProfile.Genre == GameGenre.ArcadeRacing;
     public string BoostOrNitroLabel => IsRacingGenre ? "NITRO / TURBO" : (_selectedGameProfile.Genre == GameGenre.CombatJet ? "AFTERBURNER" : "BOOST");
     public string DriftOrSkidLabel => IsRacingGenre ? "TIRE SKID" : "DRIFT";
-    public string WeaponOrOffRoadLabel => IsRacingGenre ? "OFF-ROAD" : "WEAPONS";
+    public string WeaponOrOffRoadLabel => IsRacingGenre ? "OFF-ROAD" : "GUNS";
+    public string MissileOrShiftLabel => IsRacingGenre ? "ABS / SLIP" : "MISSILES";
     public string BoostBarLabel => IsRacingGenre ? "SKID / SLIP" : "BOOST CAP";
     public string VehiclePresetLabel => IsRacingGenre
         ? "Car / Bike Preset (sends VehicleId to SimHub):"
@@ -408,12 +409,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string Btn1Label => IsRacingGenre ? "Shift Up Btn" : "Primary Fire Btn";
     public string Btn2Label => IsRacingGenre ? "Nitro / Turbo Btn" : "Boost / AB Btn";
     public string Btn3Label => IsRacingGenre ? "High Gear / Skid" : "Drift Btn";
-    public string Btn4Label => IsRacingGenre ? "Shift Down Btn" : "Aux Fire Btn";
+    public string Btn4Label => IsRacingGenre ? "Shift Down Btn" : "Missiles / Fire 2";
 
-    public string ShakerFLLabel => IsRacingGenre ? "FL ROAD / SKID (SUSP FL)" : "FL CANNON / BUFFET (SUSP FL)";
-    public string ShakerFRLabel => IsRacingGenre ? "FR ROAD / SKID (SUSP FR)" : "FR CANNON / BUFFET (SUSP FR)";
-    public string ShakerRLLabel => IsRacingGenre ? "RL BUTTKICKER (SUSP RL)" : "RL THRUSTER (SUSP RL)";
-    public string ShakerRRLabel => IsRacingGenre ? "RR BUTTKICKER (SUSP RR)" : "RR THRUSTER (SUSP RR)";
+    public string ShakerFLLabel => IsRacingGenre ? "FL ROAD / SKID (SUSP FL)" : "FL CANNON / MISSILE (SUSP FL)";
+    public string ShakerFRLabel => IsRacingGenre ? "FR ROAD / SKID (SUSP FR)" : "FR CANNON / MISSILE (SUSP FR)";
+    public string ShakerRLLabel => IsRacingGenre ? "RL BUTTKICKER (SUSP RL)" : "RL THRUSTER / HUM (SUSP RL)";
+    public string ShakerRRLabel => IsRacingGenre ? "RR BUTTKICKER (SUSP RR)" : "RR THRUSTER / HUM (SUSP RR)";
 
     // ── Simulator Controls ────────────────────────────────────────────────────
     public SimulatorManeuver ActiveManeuver
@@ -472,6 +473,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool IsBoostActive => _liveFrame.BoostActive;
     public bool IsDriftOrSkidActive => _liveFrame.DriftActive || _liveFrame.SkidIntensity > 0.15f;
     public bool IsWeaponOrOffRoadActive => IsRacingGenre ? _liveFrame.OffRoadIntensity > 0.15f : _liveFrame.WeaponsFiring;
+    public bool IsMissileOrAbsActive => IsRacingGenre ? _liveFrame.AbsPulse : (_liveFrame.IsMissileLaunching || _liveFrame.MissileFired);
     public bool IsAbsPulseActive => _liveFrame.AbsPulse;
 
     public double ShakerFLPct => System.Math.Clamp(_liveFrame.SuspVelFL * 100.0, 0, 100);
@@ -690,6 +692,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(IsBoostActive));
         OnPropertyChanged(nameof(IsDriftOrSkidActive));
         OnPropertyChanged(nameof(IsWeaponOrOffRoadActive));
+        OnPropertyChanged(nameof(IsMissileOrAbsActive));
         OnPropertyChanged(nameof(IsAbsPulseActive));
         OnPropertyChanged(nameof(ShakerFLPct));
         OnPropertyChanged(nameof(ShakerFRPct));
@@ -769,6 +772,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(BoostOrNitroLabel));
         OnPropertyChanged(nameof(DriftOrSkidLabel));
         OnPropertyChanged(nameof(WeaponOrOffRoadLabel));
+        OnPropertyChanged(nameof(MissileOrShiftLabel));
         OnPropertyChanged(nameof(BoostBarLabel));
         OnPropertyChanged(nameof(VehiclePresetLabel));
         OnPropertyChanged(nameof(RollOrSteerAxisLabel));
@@ -883,6 +887,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.Tuning.FlightRumbleButtKickerStrength = safe.FlightRumbleButtKickerStrength;
         Config.Tuning.FlightRumbleMotionStrength = safe.FlightRumbleMotionStrength;
         Config.Tuning.WeaponRecoilMotionStrength = safe.WeaponRecoilMotionStrength;
+        Config.Tuning.MissileLaunchStrength = safe.MissileLaunchStrength;
+        Config.Hotas.ShipInertia = new HotasBindingSettings().ShipInertia;
         OnPropertyChanged(nameof(Config));
         SaveConfig();
         SaveBanner = $"Conservative safe defaults restored for {_selectedGameProfile.DisplayName}";

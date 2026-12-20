@@ -74,6 +74,8 @@ public sealed class TelemetryEngine : IDisposable
     private float _ambientRumbleFade;
     private float _recentActivityTimer;
     private float _prevThrottle;
+    private float _missileLaunchTimer;
+    private float _missileCooldownTimer;
     private readonly Func<bool> _isGameFocused;
     private volatile bool _emergencyParked;
     private volatile TelemetryOutputState _outputState;
@@ -367,7 +369,7 @@ public sealed class TelemetryEngine : IDisposable
         _hapticClock += dt;
         bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
 
-        // Track recent pilot activity (stick movement, throttle change, boost, fire) for smart in-flight rumble gating
+        // Track recent pilot activity (stick movement, throttle change, boost, fire, missiles) for smart in-flight rumble gating
         bool stickOrActionActive =
             MathF.Abs(raw.PitchDegrees) > 1.5f ||
             MathF.Abs(raw.RollDegrees) > 1.5f ||
@@ -375,7 +377,8 @@ public sealed class TelemetryEngine : IDisposable
             MathF.Abs(raw.Throttle - _prevThrottle) > 0.015f ||
             raw.BoostActive ||
             raw.DriftActive ||
-            raw.WeaponsFiring;
+            raw.WeaponsFiring ||
+            raw.MissileFired;
         _prevThrottle = raw.Throttle;
 
         if (stickOrActionActive)
@@ -417,6 +420,46 @@ public sealed class TelemetryEngine : IDisposable
             _weaponPulseTimer = 0.11f;
         }
 
+        // Fire 2 — Distinct Missile Launch (heavy tube-ejection thump + decaying rocket-motor ignition whoosh!)
+        const float missileDuration = 0.42f;
+        if (_missileCooldownTimer > 0f)
+            _missileCooldownTimer = System.Math.Max(0f, _missileCooldownTimer - dt);
+        if (_missileLaunchTimer > 0f)
+            _missileLaunchTimer = System.Math.Max(0f, _missileLaunchTimer - dt);
+
+        if (!isRacing && raw.MissileFired && active && _missileCooldownTimer <= 0f)
+        {
+            _missileLaunchTimer = missileDuration;
+            _missileCooldownTimer = 0.75f; // Discrete missile launcher reload cadence
+        }
+
+        float missileStr = System.Math.Clamp(tuning.MissileLaunchStrength, 0f, 2f);
+        float missileSurgeMs2 = 0f;
+        float missileHeaveMs2 = 0f;
+        float missileHaptic = 0f;
+        bool missileInitialThump = false;
+        if (!isRacing && _missileLaunchTimer > 0.001f && active && missileStr > 0.01f)
+        {
+            float elapsed = missileDuration - _missileLaunchTimer;
+            if (elapsed < 0.085f)
+            {
+                // Phase 1: Crisp heavy ejection recoil kick + underwing pylon heave thump
+                float env = 1f - (elapsed / 0.085f) * 0.35f;
+                missileSurgeMs2 = -7.5f * missileStr * env;
+                missileHeaveMs2 = 3.2f * missileStr * env;
+                missileHaptic = 1.0f * missileStr;
+                missileInitialThump = true;
+            }
+            else
+            {
+                // Phase 2: Rocket motor ignition whoosh decaying smoothly over 0.33s
+                float tNorm = (elapsed - 0.085f) / (missileDuration - 0.085f);
+                float decay = MathF.Exp(-3.2f * tNorm);
+                missileSurgeMs2 = -1.8f * missileStr * decay;
+                missileHaptic = decay * missileStr * (0.68f + 0.32f * MathF.Abs(MathF.Sin(_hapticClock * 52f)));
+            }
+        }
+
         // Subtle safety-bounded Surge recoil kick on gun fire & gentle hull micro-vibration on Heave/Sway
         float gunRecoilSurgeMs2 = weaponFirePulse && tuning.WeaponRecoilMotionStrength > 0.01f
             ? -3.8f * System.Math.Clamp(tuning.WeaponRecoilMotionStrength, 0f, 2f)
@@ -446,11 +489,11 @@ public sealed class TelemetryEngine : IDisposable
 
         float maxAccelMs2 = System.Math.Clamp(tuning.MaxGForceClamp, 0.3f, 6.0f) * GravityMs2;
         float surgeTarget = SlewRateLimiter.SoftClamp(
-            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
+            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2 + missileSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
         float swayTarget = SlewRateLimiter.SoftClamp(
             (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + rumbleSwayMs2) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
         float heaveTarget = SlewRateLimiter.SoftClamp(
-            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + rumbleHeaveMs2) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
+            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + rumbleHeaveMs2 + missileHeaveMs2) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
         safetyEngaged |= sClamp || wClamp || hClamp;
 
         // Layer 5: Hard per-axis slew-rate limiters (mathematically prevents violent kicks!)
@@ -579,6 +622,23 @@ public sealed class TelemetryEngine : IDisposable
                 }
             }
 
+            // Missile launch heavy 4-corner thump + rocket whoosh
+            if (missileHaptic > 0.01f)
+            {
+                if (missileInitialThump && tuning.EnableWeaponAbsHaptics)
+                    absPulse = true;
+
+                if (tuning.EnableSuspensionHaptics)
+                {
+                    float mFront = missileHaptic * 0.95f * hScale;
+                    float mRear = missileHaptic * 0.85f * hScale;
+                    suspFL += mFront;
+                    suspFR += mFront;
+                    suspRL += mRear;
+                    suspRR += mRear;
+                }
+            }
+
             if (tuning.EnableSuspensionHaptics && active)
             {
                 float boostRumble = raw.BoostActive ? 0.65f : 0f;
@@ -633,6 +693,7 @@ public sealed class TelemetryEngine : IDisposable
             SuspVelFR = suspFR,
             SuspVelRL = suspRL,
             SuspVelRR = suspRR,
+            IsMissileLaunching = _missileLaunchTimer > 0.01f,
             IsFlightRumbleActive = rumbleSmooth > 0.05f,
             SafetyLimiterEngaged = safetyEngaged,
             IsEmergencyParked = _emergencyParked
@@ -717,6 +778,8 @@ public sealed class TelemetryEngine : IDisposable
         _heaveSlew.Reset(0f);
         _prevBoostActive = false;
         _boostKickTimer = 0f;
+        _missileLaunchTimer = 0f;
+        _missileCooldownTimer = 0f;
         _activeFade = 0f;
         _flatSettleTimer = 0f;
     }
@@ -727,6 +790,7 @@ public sealed class TelemetryEngine : IDisposable
         _rollWashout.Reset();
         _prevBoostActive = false;
         _boostKickTimer = 0f;
+        _missileLaunchTimer = 0f;
     }
 
     public void Dispose()

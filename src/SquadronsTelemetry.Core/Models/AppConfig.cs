@@ -147,12 +147,13 @@ public sealed class MotionTuningSettings
     public float RoadRumbleStrength { get; set; } = 0.70f;
     public float SkidMotionStrength { get; set; } = 1.0f;
 
-    // Ambient low flight rumble (ButtKicker + subtle rig micro-vibration) & weapon recoil kick
+    // Ambient low flight rumble (ButtKicker + subtle rig micro-vibration) & weapon/missile kicks
     public bool EnableFlightAmbientRumble { get; set; } = true;
     public FlightRumbleGateMode FlightRumbleGate { get; set; } = FlightRumbleGateMode.GameFocusedAndActive;
     public float FlightRumbleButtKickerStrength { get; set; } = 0.35f;
     public float FlightRumbleMotionStrength { get; set; } = 0.25f;
     public float WeaponRecoilMotionStrength { get; set; } = 0.60f;
+    public float MissileLaunchStrength { get; set; } = 1.0f;
 }
 
 public sealed class HotasBindingSettings
@@ -163,14 +164,20 @@ public sealed class HotasBindingSettings
 
     /// <summary>
     /// When true (Recommended), holding the flight stick holds a clean proportional pitch/roll tilt
-    /// with zero laggy double-integration and zero 90°/180° gimbal flips or roll reversals.
+    /// with zero 90°/180° gimbal flips or roll reversals.
     /// </summary>
     public bool UseDirectStickCueing { get; set; } = true;
 
     /// <summary>
-    /// Stick response snappiness in Direct Stick Cueing mode (0.2 = silky smooth, 1.0 = instant).
+    /// Stick response snappiness in Direct Stick Cueing mode (0.2 = silky smooth, 1.0 = snappy).
     /// </summary>
     public float StickResponsiveness { get; set; } = 0.85f;
+
+    /// <summary>
+    /// 2nd-order rotational ship inertia (0.0 = instant arcade, 0.55 = Rebel Galaxy Outlaw thruster mass/momentum, 1.0 = heavy freighter).
+    /// Makes the ship take a brief realistic moment to start turning, accelerate in the stick direction, and smoothly counter-thrust when reversing direction.
+    /// </summary>
+    public float ShipInertia { get; set; } = 0.55f;
 
     // Axis slots: 0=X, 1=Y, 2=Z, 3=R(Rz), 4=U, 5=V
     public int PitchAxis { get; set; } = 1;

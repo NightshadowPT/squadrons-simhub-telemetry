@@ -757,9 +757,139 @@ public sealed class TelemetryCoreTests
         Assert.True(minSurge < -0.5f, $"Expected negative Surge recoil kick while firing guns, got {minSurge:F3} m/s²");
     }
 
+    [Fact]
+    public void ShipInertia_StartsSmoothlyAcceleratesAndCarriesMomentumOnDirectionReversal()
+    {
+        var inputProvider = new MutableInputProvider(new FlightControlInput
+        {
+            Roll = 1.0f,
+            Pitch = 0.0f,
+            Yaw = 0.0f,
+            Throttle = 0.65f,
+            ActiveDeviceName = "Test HOTAS",
+            HasActiveDevice = true
+        });
+
+        var bindings = new HotasBindingSettings
+        {
+            UseDirectStickCueing = true,
+            StickResponsiveness = 0.75f,
+            ShipInertia = 0.55f,
+            ShipPresetName = "Platypus (Starter Freighter)"
+        };
+        var rgo = GameProfileCatalog.GetById("rebel_galaxy_outlaw");
+        using var src = new FlightModelTelemetrySource(inputProvider, () => bindings, () => rgo);
+        src.Start();
+
+        const float dt = 1f / 60f;
+        var f1 = src.Sample(dt);
+        var f2 = src.Sample(dt);
+        var f3 = src.Sample(dt);
+
+        // 2nd-order inertia: frame 1 starts gently from rest and accelerates over early frames (S-curve start)
+        Assert.True(f1.RollDegrees > 0f && f1.RollDegrees < 3.0f,
+            $"Expected gentle initial launch with inertia, got {f1.RollDegrees:F2}°");
+        Assert.True(f3.RollRateDegPerSec > f1.RollRateDegPerSec,
+            $"Expected rotational velocity to accelerate from rest ({f1.RollRateDegPerSec:F1} -> {f3.RollRateDegPerSec:F1} deg/s)");
+
+        // Settle into steady bank right
+        TelemetryFrame steady = f3;
+        for (int i = 0; i < 120; i++)
+            steady = src.Sample(dt);
+
+        Assert.True(steady.RollDegrees > 20f, $"Expected steady right bank, got {steady.RollDegrees:F2}°");
+
+        // Snap stick hard left (-1.0) while banking right -> must decelerate smoothly before crossing zero and building speed left
+        inputProvider.Current = inputProvider.Current with { Roll = -1.0f };
+        var rev1 = src.Sample(dt);
+        var rev2 = src.Sample(dt);
+        var rev6 = rev2;
+        for (int i = 0; i < 4; i++)
+            rev6 = src.Sample(dt);
+
+        Assert.True(rev1.RollDegrees > 15f,
+            $"Expected ship mass to resist instant snap on reversal, got {rev1.RollDegrees:F2}°");
+        Assert.True(rev6.RollRateDegPerSec < rev1.RollRateDegPerSec,
+            $"Expected counter-thrust braking to accelerate smoothly toward left ({rev1.RollRateDegPerSec:F1} -> {rev6.RollRateDegPerSec:F1} deg/s)");
+
+        TelemetryFrame settledLeft = rev6;
+        for (int i = 0; i < 150; i++)
+            settledLeft = src.Sample(dt);
+
+        Assert.True(settledLeft.RollDegrees < -20f, $"Expected smooth settlement into left bank, got {settledLeft.RollDegrees:F2}°");
+    }
+
+    [Fact]
+    public void Fire2MissileLaunch_TriggersHeavySurgeHeaveAndFourCornerWhooshWithCooldown()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.1f;
+        cfg.Tuning.EnableFlightAmbientRumble = false;
+        cfg.Tuning.EnableSuspensionHaptics = true;
+        cfg.Tuning.EnableWeaponAbsHaptics = true;
+        cfg.Tuning.MissileLaunchStrength = 1.0f;
+
+        using var engine = new TelemetryEngine(cfg);
+        engine.EngageOutput();
+
+        var idle = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            Throttle = 0.5f,
+            SpeedKmh = 120f
+        };
+
+        // Ramp soft-start to 100%
+        for (int i = 0; i < 20; i++)
+            engine.ProcessFrame(idle, 1f / 60f);
+
+        // Hold Fire 2 (MissileFired) for 0.60s (36 frames) — should fire ONE discrete missile launch (0.42s), then stay in cooldown until 0.75s
+        var missileHeld = idle with { MissileFired = true };
+        float minSurge = 0f;
+        float maxHeave = 0f;
+        float maxFrontSusp = 0f;
+        float maxRearSusp = 0f;
+        bool sawAbsThump = false;
+        bool sawLaunchingFlag = false;
+        bool launchingStillTrueAtHalfSec = false;
+
+        for (int i = 0; i < 36; i++)
+        {
+            var f = engine.ProcessFrame(missileHeld, 1f / 60f);
+            minSurge = System.Math.Min(minSurge, f.LocalSurgeMs2);
+            maxHeave = System.Math.Max(maxHeave, f.LocalHeaveMs2);
+            maxFrontSusp = System.Math.Max(maxFrontSusp, f.SuspVelFL);
+            maxRearSusp = System.Math.Max(maxRearSusp, f.SuspVelRL);
+            if (f.AbsPulse) sawAbsThump = true;
+            if (f.IsMissileLaunching) sawLaunchingFlag = true;
+            if (i == 32) launchingStillTrueAtHalfSec = f.IsMissileLaunching; // ~0.55s > 0.42s envelope, < 0.75s cooldown
+        }
+
+        Assert.True(sawLaunchingFlag, "Expected IsMissileLaunching HUD flag to activate on Fire 2.");
+        Assert.True(sawAbsThump, "Expected initial missile tube-ejection ABS thump.");
+        Assert.True(minSurge < -2.0f, $"Expected heavy negative Surge missile recoil kick, got {minSurge:F2} m/s²");
+        Assert.True(maxHeave > 0.5f, $"Expected positive Heave pylon-drop thump, got {maxHeave:F2} m/s²");
+        Assert.True(maxFrontSusp > 0.35f && maxRearSusp > 0.30f,
+            $"Expected 4-corner ButtKicker missile thump/whoosh, got FL={maxFrontSusp:F2}, RL={maxRearSusp:F2}");
+        Assert.False(launchingStillTrueAtHalfSec,
+            "Missile launch should finish after ~0.42s and wait for its 0.75s reload cooldown rather than machine-gun pulsing.");
+    }
+
     private sealed class StaticInputProvider(FlightControlInput input) : IFlightInputProvider
     {
         public FlightControlInput ReadInput(HotasBindingSettings bindings) => input;
         public IReadOnlyList<string> EnumerateDevices() => [input.ActiveDeviceName];
+    }
+
+    private sealed class MutableInputProvider(FlightControlInput initial) : IFlightInputProvider
+    {
+        public FlightControlInput Current { get; set; } = initial;
+        public FlightControlInput ReadInput(HotasBindingSettings bindings) => Current;
+        public IReadOnlyList<string> EnumerateDevices() => [Current.ActiveDeviceName];
     }
 }

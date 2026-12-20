@@ -20,14 +20,15 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
     private readonly Func<HotasBindingSettings> _getBindings;
     private readonly Func<GameProfile> _getGameProfile;
 
-    // Direct Stick Cueing state (low-latency, zero gimbal flip)
+    // Direct Stick Cueing + 2nd-order Ship Inertia state (zero gimbal flip, authentic thruster mass)
     private float _directPitchDeg;
     private float _directRollDeg;
+    private float _directPitchVel;
+    private float _directRollVel;
+    private float _directYawAccelVel;
     private float _directHeadingDeg;
     private float _directSpeedMps;
     private float _smoothedThrottle;
-    private float _prevDirectPitchDeg;
-    private float _prevDirectRollDeg;
 
     // 360° Inertial Flight state (optional legacy mode)
     private Quaternion _orientation = Quaternion.Identity;
@@ -68,11 +69,12 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
     {
         _directPitchDeg = 0f;
         _directRollDeg = 0f;
+        _directPitchVel = 0f;
+        _directRollVel = 0f;
+        _directYawAccelVel = 0f;
         _directHeadingDeg = 0f;
         _directSpeedMps = 0f;
         _smoothedThrottle = 0f;
-        _prevDirectPitchDeg = 0f;
-        _prevDirectRollDeg = 0f;
 
         _orientation = Quaternion.Identity;
         _worldVelocity = Vector3.Zero;
@@ -107,11 +109,11 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
     }
 
     /// <summary>
-    /// Low-latency Direct Stick Cueing for motion rigs:
-    /// - Holding stick right holds clean right bank (never rolls past 90° and flips left!)
-    /// - Pulling stick back holds clean nose-up pitch + turn Heave G (zero 90° Euler gimbal flip!)
-    /// - Releasing stick smoothly levels back to 0°
-    /// - Pushing/pulling throttle gives immediate, crisp Surge acceleration &amp; deceleration cues!
+    /// Direct Stick Cueing with configurable 2nd-order Ship Thruster Inertia (Rebel Galaxy Outlaw feel):
+    /// - When ShipInertia > 0 (default 55%): ship takes a brief moment to overcome rotational mass, accelerates
+    ///   smoothly in the joystick direction, and counter-thrusts smoothly through momentum when changing direction!
+    /// - Holding stick right still holds a clean right bank (zero 90° gimbal flip, zero 180° roll reversal!)
+    /// - Separates Primary Fire (lasers/autocannons) from Fire 2 / Aux (heavy missile launch thump + whoosh).
     /// </summary>
     private TelemetryFrame SampleDirectStickFlight(
         float dt,
@@ -129,10 +131,10 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         else
             _boostCharge = System.Math.Min(1f, _boostCharge + dt * 0.18f);
 
-        // Ultra-responsive stick-to-attitude response (~18-45 ms depending on StickResponsiveness slider)
         float resp = System.Math.Clamp(bindings.StickResponsiveness, 0.2f, 1.0f);
-        float stickK = 12f + resp * 38f;
-        float stickBlend = 1f - MathF.Exp(-stickK * dt);
+        float inertia = System.Math.Clamp(bindings.ShipInertia, 0.0f, 1.0f);
+        // Heavier ships (Platypus, Y-Wing, Durston) naturally have slightly more inertia than nimble interceptors (Coyote, A-Wing)
+        float shipAgilityScale = System.Math.Clamp(spec.AngularDamping / 7.0f, 0.72f, 1.25f);
 
         float maxPitch = System.Math.Max(15f, profile.DefaultMaxPitchDeg);
         float maxRoll = System.Math.Max(15f, profile.DefaultMaxRollDeg);
@@ -140,18 +142,55 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
 
         float targetPitchDeg = System.Math.Clamp(input.Pitch * maxPitch * 1.15f * turnMult, -45f, 45f);
         float targetRollDeg = System.Math.Clamp(input.Roll * maxRoll * 1.15f, -45f, 45f);
-
-        _prevDirectPitchDeg = _directPitchDeg;
-        _prevDirectRollDeg = _directRollDeg;
-        _directPitchDeg += (targetPitchDeg - _directPitchDeg) * stickBlend;
-        _directRollDeg += (targetRollDeg - _directRollDeg) * stickBlend;
-
-        float pitchRate = (_directPitchDeg - _prevDirectPitchDeg) / dt;
-        float rollRate = (_directRollDeg - _prevDirectRollDeg) / dt;
-
-        // Pure Yaw rate from rudder/twist (no roll/pitch contamination!)
         float targetYawRate = input.Yaw * spec.MaxYawRateDegSec * turnMult;
-        _yawRateDeg += (targetYawRate - _yawRateDeg) * stickBlend;
+
+        float pitchAccelCue = 0f;
+        float rollAccelCue = 0f;
+
+        if (inertia < 0.02f)
+        {
+            // Pure 1st-order instant response (0% inertia)
+            float stickK = 12f + resp * 38f;
+            float stickBlend = 1f - MathF.Exp(-stickK * dt);
+            float prevP = _directPitchDeg;
+            float prevR = _directRollDeg;
+            _directPitchDeg += (targetPitchDeg - _directPitchDeg) * stickBlend;
+            _directRollDeg += (targetRollDeg - _directRollDeg) * stickBlend;
+            _directPitchVel = (_directPitchDeg - prevP) / dt;
+            _directRollVel = (_directRollDeg - prevR) / dt;
+            _yawRateDeg += (targetYawRate - _yawRateDeg) * stickBlend;
+            _directYawAccelVel = 0f;
+        }
+        else
+        {
+            // 2nd-order rotational thruster inertia (starts gently from rest, accelerates into turn, brakes & reverses smoothly!)
+            // Default RGO (inertia=0.55, resp=0.85): omega ≈ 7.2..11.5 rad/s, zeta ≈ 0.88 (authentic mass, no annoying bounce)
+            float omega = System.Math.Clamp((17.5f - inertia * 12.2f) * (0.65f + resp * 0.45f) * shipAgilityScale, 3.2f, 24.0f);
+            float zeta = 0.93f - inertia * 0.09f; // 0.84..0.93: smooth heavy S-curve acceleration & reversal momentum
+
+            float subDt = dt * 0.5f;
+            for (int s = 0; s < 2; s++)
+            {
+                float pAcc = omega * omega * (targetPitchDeg - _directPitchDeg) - 2f * zeta * omega * _directPitchVel;
+                _directPitchVel += pAcc * subDt;
+                _directPitchDeg += _directPitchVel * subDt;
+
+                float rAcc = omega * omega * (targetRollDeg - _directRollDeg) - 2f * zeta * omega * _directRollVel;
+                _directRollVel += rAcc * subDt;
+                _directRollDeg += _directRollVel * subDt;
+
+                // Yaw rate also builds momentum smoothly with thruster inertia
+                float yAcc = omega * omega * (targetYawRate - _yawRateDeg) - 2f * zeta * omega * _directYawAccelVel;
+                _directYawAccelVel += yAcc * subDt;
+                _yawRateDeg += _directYawAccelVel * subDt;
+
+                pitchAccelCue = pAcc;
+                rollAccelCue = rAcc;
+            }
+        }
+
+        _directPitchDeg = System.Math.Clamp(_directPitchDeg, -50f, 50f);
+        _directRollDeg = System.Math.Clamp(_directRollDeg, -50f, 50f);
         _directHeadingDeg = AngleMath.Wrap360(_directHeadingDeg + (_yawRateDeg + _directRollDeg * 0.55f) * dt);
 
         // Speed & crisp throttle push/pull Surge acceleration cues!
@@ -165,7 +204,6 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         _directSpeedMps += (targetSpeedMps - _directSpeedMps) * speedBlend;
         float speedAccelMs2 = (_directSpeedMps - prevSpeed) / dt;
 
-        // Immediate Surge pulse on throttle movement (push forward = press into seat, chop throttle = lean forward)
         float throtChase = 1f - MathF.Exp(-2.6f * dt);
         float throttleDelta = effThrottle - _smoothedThrottle;
         _smoothedThrottle += throttleDelta * throtChase;
@@ -176,14 +214,18 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         if (input.Brake > 0.05f)
             surgeMs2 -= input.Brake * spec.ForwardAccelMs2 * 0.65f;
 
-        // Crisp proportional Turn G-forces (Heave from Pitch pull, Sway from Yaw/Bank)
+        // Turn G-forces follow the inertial ship attitude smoothly (plus subtle thruster kick on reversal!)
+        float normPitch = _directPitchDeg / System.Math.Max(15f, maxPitch);
+        float normRoll = _directRollDeg / System.Math.Max(15f, maxRoll);
+        float normYaw = _yawRateDeg / System.Math.Max(30f, spec.MaxYawRateDegSec);
         float speedFactor = System.Math.Clamp(0.35f + (_directSpeedMps / System.Math.Max(20f, spec.MaxNormalSpeedMps)) * 0.65f, 0.35f, 1.3f);
-        float heaveMs2 = -input.Pitch * 11.5f * speedFactor * turnMult;
-        float swayMs2 = (-input.Yaw * 9.5f + input.Roll * 4.5f) * speedFactor * (driftActive ? 1.45f : 1.0f);
+
+        float heaveMs2 = (-normPitch * 11.0f * speedFactor * turnMult) - System.Math.Clamp(pitchAccelCue * 0.008f, -3.5f, 3.5f);
+        float swayMs2 = ((-normYaw * 9.0f + normRoll * 4.5f) * speedFactor * (driftActive ? 1.45f : 1.0f)) + System.Math.Clamp(rollAccelCue * 0.008f, -3.5f, 3.5f);
 
         // High-G aerodynamic stall buffet for combat jets when pulling hard pitch
-        float buffet = isJet && MathF.Abs(input.Pitch) > 0.68f
-            ? System.Math.Clamp((MathF.Abs(input.Pitch) - 0.68f) * 3.0f, 0f, 1f)
+        float buffet = isJet && MathF.Abs(normPitch) > 0.68f
+            ? System.Math.Clamp((MathF.Abs(normPitch) - 0.68f) * 3.0f, 0f, 1f)
             : 0f;
 
         float yawRad = _directHeadingDeg * AngleMath.DegToRad;
@@ -209,13 +251,13 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
             PitchDegrees = _directPitchDeg,
             RollDegrees = _directRollDeg,
             YawRateDegPerSec = _yawRateDeg,
-            PitchRateDegPerSec = pitchRate,
-            RollRateDegPerSec = rollRate,
+            PitchRateDegPerSec = _directPitchVel,
+            RollRateDegPerSec = _directRollVel,
             LocalSurgeMs2 = surgeMs2,
             LocalSwayMs2 = swayMs2,
             LocalHeaveMs2 = heaveMs2,
             LocalVelocityForwardMps = _directSpeedMps,
-            LocalVelocityLateralMps = driftActive ? input.Roll * _directSpeedMps * 0.25f : 0f,
+            LocalVelocityLateralMps = driftActive ? normRoll * _directSpeedMps * 0.25f : 0f,
             LocalVelocityUpMps = 0f,
             PositionNorth = _worldPosition.Z,
             PositionEast = _worldPosition.X,
@@ -226,7 +268,8 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
             BoostActive = boostActive,
             DriftActive = driftActive,
             OffRoadIntensity = buffet,
-            WeaponsFiring = input.PrimaryFireHeld || input.AuxFireHeld,
+            WeaponsFiring = input.PrimaryFireHeld,
+            MissileFired = input.AuxFireHeld,
             BoostLevel = _boostCharge,
             EngineRpm = rpm,
             EngineMaxRpm = spec.MaxRpm,
@@ -341,7 +384,8 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
             BoostActive = boostActive,
             DriftActive = driftActive,
             OffRoadIntensity = buffet,
-            WeaponsFiring = input.PrimaryFireHeld || input.AuxFireHeld,
+            WeaponsFiring = input.PrimaryFireHeld,
+            MissileFired = input.AuxFireHeld,
             BoostLevel = _boostCharge,
             EngineRpm = rpm,
             EngineMaxRpm = spec.MaxRpm,

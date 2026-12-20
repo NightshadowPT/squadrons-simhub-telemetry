@@ -1,4 +1,4 @@
-# Universal SimHub Telemetry Bridge (v2.3.0) — Flight, Space & MAME Arcade Motion
+# Universal SimHub Telemetry Bridge (v2.4.0) — Flight, Space & MAME Arcade Motion
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, game-hook suite, and live cockpit HUD that extracts 6DOF motion, wind, and ButtKicker/ShakeIt haptics telemetry from **games without native telemetry** and streams it into **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline**.
 
@@ -12,8 +12,8 @@ A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, game-hook suite, 
 
 | Game / Series | Genre | Included Hook / Telemetry Modes | Motion & ButtKicker Highlights |
 | :--- | :--- | :--- | :--- |
-| **STAR WARS: Squadrons** | Space Flight | `ControllerPhysics` (100% EAC online-safe) + Offline `MemoryReader` & 4×4 Matrix Scanner | 6DOF dogfighting, 360° space-roll folding, Boost kick, Drift slip, wing-cannon shakers |
-| **Rebel Galaxy Outlaw** | Space Flight | `ControllerPhysics` + Direct `MemoryReader` & 4×4 Matrix Scanner (no anti-cheat!) | Full ship preset catalog (`Platypus` → `Coyote`), afterburner surge, inertial drift |
+| **STAR WARS: Squadrons** | Space Flight | `ControllerPhysics` (100% EAC online-safe) + Offline `MemoryReader` & 4×4 Matrix Scanner | 6DOF dogfighting, 360° space-roll folding, Boost kick, Drift slip, wing-cannon & missile shakers |
+| **Rebel Galaxy Outlaw** | Space Flight | `ControllerPhysics` (2nd-order Ship Flight Inertia) + Direct `MemoryReader` & 4×4 Matrix Scanner | Full ship preset catalog (`Platypus` → `Coyote`), tunable ship rotational mass/inertia, Fire 2 missile launch thump & whoosh, ambient in-flight rumble |
 | **Ace Combat 7: Skies Unknown** | Combat Jet | **UE4SS Lua Hook** (`hooks\unreal\ac7_telemetry_hook.lua` → `ExternalHookUdp`) + `ControllerPhysics` | Supersonic high-G turns, afterburner thrust, high-G stall buffet on ButtKicker |
 | **Ace Combat 8: Wings of Theve** | Combat Jet (UE5) | **UE5 UE4SS Lua Hook** (`hooks\unreal\ac8_telemetry_hook.lua` → `ExternalHookUdp`) + `ControllerPhysics` | F-15EX / F-22A / F-35C / Su-57 / ASF-X profiles, afterburner & Mach G-scaling |
 | **Wing Commander Series** | Space Flight | DOSBox WC1–WC4 / Privateer / Prophecy (`ControllerPhysics`) + **WC Saga / FS2Open Hook** (`hooks\wingcommander\wc_telemetry-sct.tbm` → `ExternalHookUdp`) | Classic Hornet / Rapier / Hellcat / Excalibur / Centurion / Vampire profiles |
