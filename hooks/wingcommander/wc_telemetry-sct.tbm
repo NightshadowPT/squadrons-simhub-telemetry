@@ -1,7 +1,8 @@
 ; ============================================================================
-; Wing Commander Saga / FreeSpace 2 Open — SimHub Telemetry Table Hook (v2.0.0)
+; [EXPERIMENTAL] Wing Commander Saga / FreeSpace 2 Open — Motion Forge Telemetry Hook (v2.1.0)
+; STATUS: EXPERIMENTAL — Requires LuaSocket ('socket') accessible to FS2_Open's embedded Lua runtime.
 ; Install: Copy to <Wing Commander Saga>\data\tables\wc_telemetry-sct.tbm
-; Select "Wing Commander Series" + "ExternalHookUdp" in the Telemetry Bridge!
+; Select "Wing Commander Series" + "ExternalHookUdp" in Motion Forge!
 ; ============================================================================
 
 #Conditional Hooks
@@ -9,35 +10,98 @@ $Application: FS2_Open
 
 $On Game Init:
 [
+    wc_simhub_udp = nil
+    wc_simhub_prev_ab_fuel = nil
+    wc_simhub_idle_ticks = 0
+
+    local function mf_log(msg)
+        if ba and ba.println then
+            pcall(function() ba.println(msg) end)
+        end
+        pcall(function() print(msg) end)
+    end
+
     local ok, sock = pcall(require, "socket")
-    if ok and sock then
-        wc_simhub_udp = sock.udp()
-        wc_simhub_udp:settimeout(0)
-        wc_simhub_udp:setpeername("127.0.0.1", 20791)
+    if not ok or not sock then
+        mf_log("[MotionForge][ERROR] [EXPERIMENTAL] Wing Commander Saga hook FAILED to load: LuaSocket ('socket') is unavailable.")
+        mf_log("[MotionForge][ERROR] LuaSocket is NOT bundled with stock FS2_Open / Wing Commander Saga. Install LuaSocket into the game's Lua module path.")
+        mf_log("[MotionForge][ERROR] require('socket') detail: " .. tostring(sock))
+    else
+        local ok_udp, udp_or_err = pcall(function()
+            local s = sock.udp()
+            if not s then error("socket.udp() returned nil") end
+            s:settimeout(0)
+            local ok_peer, peer_err = s:setpeername("127.0.0.1", 20791)
+            if not ok_peer then error("setpeername failed: " .. tostring(peer_err)) end
+            return s
+        end)
+
+        if ok_udp and udp_or_err then
+            wc_simhub_udp = udp_or_err
+            mf_log("[MotionForge][EXPERIMENTAL] Wing Commander Saga / FS2_Open telemetry hook active -> udp://127.0.0.1:20791")
+        else
+            mf_log("[MotionForge][ERROR] [EXPERIMENTAL] Wing Commander Saga hook failed to open UDP socket: " .. tostring(udp_or_err))
+        end
     end
 ]
 
 $On Frame:
 [
-    if wc_simhub_udp and hv.Player and hv.Player:isValid() then
-        local ship = hv.Player
-        local ori = ship.Orientation
-        local vel = ship.Physics.Velocity
-        local pos = ship.Position
-        local speed_mps = vel:getMagnitude()
-        local ab = ship.AfterburnerFuelLeft < (ship.AfterburnerFuelMax or 100)
-        local payload = string.format(
-            '{"game":"Wing Commander Saga","vehicle":"%s","vehicle_id":"wc_saga","in_game":true,"pitch":%.3f,"roll":%.3f,"yaw":%.3f,"vx":%.3f,"vy":%.3f,"vz":%.3f,"x":%.2f,"y":%.2f,"z":%.2f,"speed_kmh":%.2f,"boost":%s}',
-            ship.Class.Name or "Confed Fighter",
-            math.deg(ori.p or 0),
-            math.deg(ori.b or 0),
-            math.deg(ori.h or 0),
-            vel.x or 0, vel.y or 0, vel.z or 0,
-            pos.x or 0, pos.y or 0, pos.z or 0,
-            speed_mps * 3.6,
-            ab and "true" or "false"
-        )
-        pcall(function() wc_simhub_udp:send(payload) end)
+    if wc_simhub_udp then
+        local function finite(v)
+            if type(v) ~= "number" or v ~= v or math.abs(v) == math.huge then
+                return 0.0
+            end
+            return v
+        end
+
+        if hv and hv.Player and hv.Player:isValid() then
+            wc_simhub_idle_ticks = 0
+            local ship = hv.Player
+            local ori = ship.Orientation
+            local vel = ship.Physics and ship.Physics.Velocity
+            local pos = ship.Position
+
+            if ori and vel and pos then
+                local speed_mps = finite(vel:getMagnitude())
+
+                -- Detect active afterburner by checking whether fuel is actively decreasing
+                -- frame-over-frame (avoids false positives while afterburner fuel is recharging!)
+                local ab = false
+                local ab_fuel = ship.AfterburnerFuelLeft
+                if type(ab_fuel) == "number" then
+                    if type(wc_simhub_prev_ab_fuel) == "number" and ab_fuel < (wc_simhub_prev_ab_fuel - 0.0001) then
+                        ab = true
+                    end
+                    wc_simhub_prev_ab_fuel = ab_fuel
+                else
+                    wc_simhub_prev_ab_fuel = nil
+                end
+
+                local raw_name = (ship.Class and ship.Class.Name) or "Confed Fighter"
+                local safe_name = tostring(raw_name):gsub('[\\"]', "")
+
+                local payload = string.format(
+                    '{"game":"Wing Commander Saga","vehicle":"%s","vehicle_id":"wc_saga","in_game":true,"paused":false,"pitch":%.3f,"roll":%.3f,"yaw":%.3f,"vx":%.3f,"vy":%.3f,"vz":%.3f,"x":%.2f,"y":%.2f,"z":%.2f,"speed_kmh":%.2f,"boost":%s}',
+                    safe_name,
+                    math.deg(finite(ori.p)),
+                    math.deg(finite(ori.b)),
+                    math.deg(finite(ori.h)),
+                    finite(vel.x), finite(vel.y), finite(vel.z),
+                    finite(pos.x), finite(pos.y), finite(pos.z),
+                    speed_mps * 3.6,
+                    ab and "true" or "false"
+                )
+                pcall(function() wc_simhub_udp:send(payload) end)
+            end
+        else
+            wc_simhub_prev_ab_fuel = nil
+            wc_simhub_idle_ticks = (wc_simhub_idle_ticks or 0) + 1
+            if wc_simhub_idle_ticks % 4 == 1 then
+                local paused_payload = '{"game":"Wing Commander Saga","vehicle":"Confed Fighter","vehicle_id":"wc_saga","in_game":false,"paused":true,"pitch":0.000,"roll":0.000,"yaw":0.000,"vx":0.000,"vy":0.000,"vz":0.000,"x":0.00,"y":0.00,"z":0.00,"speed_kmh":0.00,"boost":false}'
+                pcall(function() wc_simhub_udp:send(paused_payload) end)
+            end
+        end
     end
 ]
 #End

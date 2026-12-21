@@ -17,5 +17,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\simhub\StarWarsSquadrons.simdef" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\simhub\MotionForge.siprofile" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -7,6 +7,7 @@ internal static class Win32MemoryApi
 {
     public const uint PROCESS_VM_READ = 0x0010;
     public const uint PROCESS_QUERY_INFORMATION = 0x0400;
+    public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     public const uint MEM_COMMIT = 0x1000;
     public const uint MEM_PRIVATE = 0x20000;
     public const uint MEM_MAPPED = 0x40000;
@@ -40,6 +41,13 @@ internal static class Win32MemoryApi
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool QueryFullProcessImageNameW(
+        IntPtr hProcess,
+        uint dwFlags,
+        [Out] char[] lpExeName,
+        ref uint lpdwSize);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool ReadProcessMemory(
         IntPtr hProcess,
@@ -66,6 +74,12 @@ internal static class Win32MemoryApi
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern int GetWindowTextLengthW(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern int GetWindowTextW(IntPtr hWnd, [Out] char[] lpString, int nMaxCount);
 
     [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT lpPoint);

@@ -311,4 +311,61 @@
         <Setter Property="Foreground" Value="{StaticResource AccentCyanBrush}"/>
         <Setter Property="BorderThickness" Value="0"/>
     </Style>
+
+    <!-- Shared Converters & Output Effect Indicators -->
+    <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+    <!-- Flashes bright emerald green while an output effect is actively firing on its device -->
+    <Style x:Key="ActiveEffectLabel" TargetType="TextBlock" BasedOn="{StaticResource MutedLabel}">
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}" Value="True">
+                <Setter Property="Foreground" Value="#4ADE80"/>
+                <Setter Property="FontWeight" Value="Bold"/>
+                <DataTrigger.EnterActions>
+                    <BeginStoryboard x:Name="EffectFlashStoryboard">
+                        <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                             From="1.0" To="0.36" Duration="0:0:0.26"/>
+                        </Storyboard>
+                    </BeginStoryboard>
+                </DataTrigger.EnterActions>
+                <DataTrigger.ExitActions>
+                    <RemoveStoryboard BeginStoryboardName="EffectFlashStoryboard"/>
+                </DataTrigger.ExitActions>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Clickable Traffic-Light Readiness Pill Button -->
+    <Style x:Key="ReadinessPillButton" TargetType="Button">
+        <Setter Property="Background" Value="#0C121C"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+        <Setter Property="Padding" Value="9,4"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="pillBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="12"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="pillBorder" Property="Background" Value="#162234"/>
+                            <Setter TargetName="pillBorder" Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="pillBorder" Property="Background" Value="#0F1826"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 </ResourceDictionary>

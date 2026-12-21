@@ -1,0 +1,362 @@
+{
+  "CarChoices": [],
+  "IncludeOutputSettingsInProfile": false,
+  "UnmuteEffectsAfterSimhubRestart": true,
+  "AutomaticSwitch": false,
+  "Description": "Official Motion Forge profile tuned for a SINGLE under-seat ButtKicker (mono channel output, 25-55 Hz sweet spot, linear response gamma=1.0). Road Vibration & Road Impacts carry Motion Forge's linear synthesized haptics (Engine RPM, Primary Guns, Missiles, Afterburner, Drift/High-G/Skid, Incoming Hits, Racing Road/Off-Road). Gear Shift (30 Hz) drives Afterburner Kick & gear shifts; Wheels Lock & ABS Active drive tire skid & missile thump. Car RPMs, Engine Vibration (Parametric), Speed, and simulated Road Texture are EXPLICITLY DISABLED so SimHub never introduces mid-throttle dips, redline cutoffs, or hidden speed rumble.",
+  "EffectsContainers": [
+    {
+      "AutocalibrationMax": 95.0,
+      "UseAutoThreshold": false,
+      "AutoThresholdValue": 0.0,
+      "Filter": {
+        "GammaValue": 1.0,
+        "InputGain": 100.0,
+        "MinimumForce": 0,
+        "Threshold": 0,
+        "FilterType": "GammaFilter"
+      },
+      "SupportWarnInfo": null,
+      "IsMuted": false,
+      "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c01",
+      "ContainerType": "WheelsVibrationContainer",
+      "Description": "Road Vibration (ENABLED - Primary Motion Forge linear haptic bus via SuspVelFL/FR/RL/RR: Engine RPM, Guns, Afterburner Sustain, Drift/High-G/Skid & Road Surface)",
+      "AggregationMode": "Mono",
+      "Gain": 85.0,
+      "IsEnabled": true,
+      "Output": {
+        "UsePrehemptiveMode": false,
+        "Frequency": 35,
+        "UseHighFrequency": true,
+        "HighFrequency": 52,
+        "WhiteNoise": 0,
+        "UseWhiteNoise": false,
+        "EnableDurationModulation": false,
+        "DurationModulationValue": 34,
+        "FrequencyBasedOnPreFilter": false,
+        "Harmonics": 0,
+        "HoldMode": 1,
+        "DelayEnabled": false,
+        "IsAudio": true,
+        "AssignToChannelGroup": false,
+        "ChannelGroupName": "",
+        "PropertyName": null,
+        "ExportProperty": false,
+        "DisableOutput": false,
+        "OutputType": "ToneOutput"
+      },
+      "Algorythm": null
+    },
+    {
+      "AutocalibrationMin": 50.0,
+      "Filter": {
+        "GammaValue": 1.0,
+        "InputGain": 100.0,
+        "MinimumForce": 0,
+        "Threshold": 0,
+        "FilterType": "GammaFilter"
+      },
+      "SupportWarnInfo": null,
+      "IsMuted": false,
+      "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c02",
+      "ContainerType": "WheelsImpactContainer",
+      "Description": "Road Impacts (ENABLED - Sharp linear punch via SuspVelFL/FR/RL/RR for Primary Cannons, Missile Launch, Incoming Hit Impact & Racing Bumps/Off-Road)",
+      "AggregationMode": "Mono",
+      "Gain": 90.0,
+      "IsEnabled": true,
+      "Output": {
+        "UsePrehemptiveMode": false,
+        "Frequency": 28,
+        "UseHighFrequency": true,
+        "HighFrequency": 46,
+        "WhiteNoise": 0,
+        "UseWhiteNoise": false,
+        "EnableDurationModulation": false,
+        "DurationModulationValue": 34,
+        "FrequencyBasedOnPreFilter": false,
+        "Harmonics": 0,
+        "HoldMode": 1,
+        "DelayEnabled": false,
+        "IsAudio": true,
+        "AssignToChannelGroup": false,
+        "ChannelGroupName": "",
+        "PropertyName": null,
+        "ExportProperty": false,
+        "DisableOutput": false,
+        "OutputType": "ToneOutput"
+      },
+      "Algorythm": null
+    },
+    {
+      "IgnoreNeutral": true,
+      "NeutralDebouningTime": 200.0,
+      "Filter": {
+        "Duration": 85,
+        "FilterType": "PulseFilter"
+      },
+      "SupportWarnInfo": null,
+      "IsMuted": false,
+      "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c03",
+      "ContainerType": "GearEffectContainer",
+      "Description": "Gear Shift (ENABLED - Low-frequency 30 Hz under-seat thump for Afterburner Kick & Racing gear shifts)",
+      "AggregationMode": null,
+      "Gain": 80.0,
+      "IsEnabled": true,
+      "Output": {
+        "UsePrehemptiveMode": false,
+        "Frequency": 30,
+        "UseHighFrequency": false,
+        "HighFrequency": 38,
+        "WhiteNoise": 0,
+        "UseWhiteNoise": false,
+        "EnableDurationModulation": false,
+        "DurationModulationValue": 34,
+        "FrequencyBasedOnPreFilter": false,
+        "Harmonics": 0,
+        "HoldMode": 1,
+        "DelayEnabled": false,
+        "IsAudio": true,
+        "AssignToChannelGroup": false,
+        "ChannelGroupName": "",
+        "PropertyName": null,
+        "ExportProperty": false,
+        "DisableOutput": false,
+        "OutputType": "ToneOutput"
+      },
+      "Algorythm": null
+    },
+    {
+      "BrakeFilter": 0,
+      "Filter": {
+        "GammaValue": 1.0,
+        "InputGain": 100.0,
+        "MinimumForce": 0,
+        "Threshold": 0,
+        "FilterType": "GammaFilter"
+      },
+      "SupportWarnInfo": null,
+      "IsMuted": false,
+      "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c04",
+      "ContainerType": "WheelsLockContainer",
+      "Description": "Wheels Lock (ENABLED - Mono tire lock/skid texture for Racing & high-slip events)",
+      "AggregationMode": "Mono",
+      "Gain": 75.0,
+      "IsEnabled": true,
+      "Output": {
+        "UsePrehemptiveMode": false,
+        "Frequency": 42,
+        "UseHighFrequency": true,
+        "HighFrequency": 54,
+        "WhiteNoise": 0,
+        "UseWhiteNoise": false,
+        "EnableDurationModulation": false,
+        "DurationModulationValue": 34,
+        "FrequencyBasedOnPreFilter": false,
+        "Harmonics": 0,
+        "HoldMode": 1,
+        "DelayEnabled": false,
+        "IsAudio": true,
+        "AssignToChannelGroup": false,
+        "ChannelGroupName": "",
+        "PropertyName": null,
+        "ExportProperty": false,
+        "DisableOutput": false,
+        "OutputType": "ToneOutput"
+      },
+      "Algorythm": null
+    },
+    {
+      "AutocalibrationMax": 95.0,
+      "Filter": {
+        "GammaValue": 1.0,
+        "InputGain": 100.0,
+        "MinimumForce": 0,
+        "Threshold": 0,
+        "FilterType": "GammaFilter"
+      },
+      "FrontLeftFormula": {
+        "Expression": "[DataCorePlugin.GameData.NewData.ABSActive]*100"
+      },
+      "FrontRightFormula": {
+        "Expression": ""
+      },
+      "RearLeftFormula": {
+        "Expression": ""
+      },
+      "RearRightFormula": {
+        "Expression": ""
+      },
+      "ForceFrequencies": false,
+      "FrontLeftFrequencyFormula": {
+        "Expression": ""
+      },
+      "FrontRightFrequencyFormula": {
+        "Expression": ""
+      },
+      "RearLeftFrequencyFormula": {
+        "Expression": ""
+      },
+      "RearRightFrequencyFormula": {
+        "Expression": ""
+      },
+      "SupportWarnInfo": null,
+      "IsMuted": false,
+      "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c05",
+      "ContainerType": "CustomEffectContainer",
+      "Description": "ABS Active (ENABLED - Reads AbsActive telemetry for Racing tire skid & Missile initial thump)",
+      "AggregationMode": "Mono",
+      "Gain": 75.0,
+      "IsEnabled": true,
+      "Output": {
+        "UsePrehemptiveMode": false,
+        "Frequency": 34,
+        "UseHighFrequency": true,
+        "HighFrequency": 48,
+        "WhiteNoise": 0,
+        "UseWhiteNoise": false,
+        "EnableDurationModulation": false,
+        "DurationModulationValue": 34,
+        "FrequencyBasedOnPreFilter": false,
+        "Harmonics": 0,
+        "HoldMode": 1,
+        "DelayEnabled": false,
+        "IsAudio": true,
+        "AssignToChannelGroup": false,
+        "ChannelGroupName": "",
+        "PropertyName": null,
+        "ExportProperty": false,
+        "DisableOutput": false,
+        "OutputType": "ToneOutput"
+      },
+      "Algorythm": null
+    },
+    {
+      "Filter": {
+        "ControlPoints": [
+          "0;0",
+          "100;0"
+        ],
+        "CurveFitting": 0,
+        "FilterType": "SplineFilter"
+      },
+      "SupportWarnInfo": null,
+      "IsMuted": true,
+      "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c06",
+      "ContainerType": "RPMContainer",
+      "Description": "Car RPMs / Engine Vibration (Parametric) (EXPLICITLY DISABLED - Motion Forge synthesizes linear Engine RPM into Road Vibration to prevent SimHub mid-throttle dips and max-throttle redline cutoffs)",
+      "AggregationMode": null,
+      "Gain": 0.0,
+      "IsEnabled": false,
+      "Output": {
+        "UsePrehemptiveMode": false,
+        "Frequency": 35,
+        "UseHighFrequency": false,
+        "HighFrequency": 50,
+        "WhiteNoise": 0,
+        "UseWhiteNoise": false,
+        "EnableDurationModulation": false,
+        "DurationModulationValue": 34,
+        "FrequencyBasedOnPreFilter": false,
+        "Harmonics": 0,
+        "HoldMode": 1,
+        "DelayEnabled": false,
+        "IsAudio": true,
+        "AssignToChannelGroup": false,
+        "ChannelGroupName": "",
+        "PropertyName": null,
+        "ExportProperty": false,
+        "DisableOutput": true,
+        "OutputType": "ToneOutput"
+      },
+      "Algorythm": null
+    },
+    {
+      "Filter": {
+        "GammaValue": 1.0,
+        "FilterType": "SimpleGammaFilter"
+      },
+      "LowSpeed": 5,
+      "HighSpeed": 120,
+      "AutoMaxSpeed": false,
+      "MaxSpeedPercent": 100.0,
+      "SupportWarnInfo": null,
+      "IsMuted": true,
+      "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c07",
+      "ContainerType": "SpeedContainer",
+      "Description": "Speed (EXPLICITLY DISABLED - Prevents hidden constant speed rumble overriding Motion Forge's focused haptic mix)",
+      "AggregationMode": null,
+      "Gain": 0.0,
+      "IsEnabled": false,
+      "Output": {
+        "UsePrehemptiveMode": false,
+        "Frequency": 35,
+        "UseHighFrequency": false,
+        "HighFrequency": 50,
+        "WhiteNoise": 0,
+        "UseWhiteNoise": false,
+        "EnableDurationModulation": false,
+        "DurationModulationValue": 34,
+        "FrequencyBasedOnPreFilter": false,
+        "Harmonics": 0,
+        "HoldMode": 1,
+        "DelayEnabled": false,
+        "IsAudio": true,
+        "AssignToChannelGroup": false,
+        "ChannelGroupName": "",
+        "PropertyName": null,
+        "ExportProperty": false,
+        "DisableOutput": true,
+        "OutputType": "ToneOutput"
+      },
+      "Algorythm": null
+    },
+    {
+      "Grain": 50.0,
+      "Filter": {
+        "GammaValue": 1.0,
+        "FilterType": "SimpleGammaFilter"
+      },
+      "LowSpeed": 5,
+      "HighSpeed": 120,
+      "SupportWarnInfo": null,
+      "IsMuted": true,
+      "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c08",
+      "ContainerType": "RoadTextureContainer",
+      "Description": "Simulated Road Texture (EXPLICITLY DISABLED - Prevents synthetic speed-based rumble in flight/space sims)",
+      "AggregationMode": null,
+      "Gain": 0.0,
+      "IsEnabled": false,
+      "Output": {
+        "UsePrehemptiveMode": false,
+        "Frequency": 35,
+        "UseHighFrequency": false,
+        "HighFrequency": 50,
+        "WhiteNoise": 0,
+        "UseWhiteNoise": false,
+        "EnableDurationModulation": false,
+        "DurationModulationValue": 34,
+        "FrequencyBasedOnPreFilter": false,
+        "Harmonics": 0,
+        "HoldMode": 1,
+        "DelayEnabled": false,
+        "IsAudio": true,
+        "AssignToChannelGroup": false,
+        "ChannelGroupName": "",
+        "PropertyName": null,
+        "ExportProperty": false,
+        "DisableOutput": true,
+        "OutputType": "ToneOutput"
+      },
+      "Algorythm": null
+    }
+  ],
+  "AutoCalibrationRatio2": 100,
+  "OutputMode": 1,
+  "GlobalGain": 70.0,
+  "UseProfileGain": false,
+  "LastLoaded": "2026-01-01T00:00:00",
+  "Name": "Motion Forge (Single ButtKicker)",
+  "ProfileId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01b53",
+  "GameCode": null,
+  "CarChoice": null
+}

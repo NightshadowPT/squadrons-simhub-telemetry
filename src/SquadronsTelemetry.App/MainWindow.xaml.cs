@@ -78,7 +78,6 @@ public partial class MainWindow : Window
     private void OnUiTick(object? sender, EventArgs e)
     {
         var history = _vm.RefreshLiveUi();
-        ForcesWaveform.UpdateSamples(history);
-        AnglesWaveform.UpdateSamples(history);
+        LiveHudTabView.UpdateWaveforms(history);
     }
 }

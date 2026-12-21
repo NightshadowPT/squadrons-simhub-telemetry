@@ -13,7 +13,7 @@
     <Product>Motion Forge</Product>
     <AssemblyTitle>Motion Forge — Peripherals to Motion Translation Engine</AssemblyTitle>
     <Description>Peripherals to Motion Translation Engine (Racing, Flight &amp; Space) for SimHub &amp; DirectInput FFB</Description>
-    <Version>2.16.0-alpha.4</Version>
+    <Version>2.17.0-alpha.1</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SquadronsTelemetry.Core\SquadronsTelemetry.Core.csproj" />
@@ -25,6 +25,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\simhub\StarWarsSquadrons.simdef" Link="simhub\StarWarsSquadrons.simdef" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\simhub\MotionForge.siprofile" Link="simhub\MotionForge.siprofile" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\simhub\Sync-SimHubDefinition.ps1" Link="simhub\Sync-SimHubDefinition.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\simhub\icon.jpg" Link="simhub\icon.jpg" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\hooks\**\*" Link="hooks\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

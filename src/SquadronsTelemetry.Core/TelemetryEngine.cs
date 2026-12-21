@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using SquadronsTelemetry.Core.Impact;
 using SquadronsTelemetry.Core.Math;
 using SquadronsTelemetry.Core.Models;
@@ -15,24 +18,44 @@ public enum TelemetryOutputState
     StoppingToFlat = 2
 }
 
+public enum InlineTestBurstKind
+{
+    None = 0,
+    EngineSweep = 1,
+    GunBurst = 2,
+    MissileLaunch = 3,
+    AfterburnerBurst = 4,
+    DriftSkidBurst = 5,
+    HitImpact = 6
+}
+
 /// <summary>
 /// High-frequency (60-120 Hz) telemetry orchestrator with a 6-layer motion rig safety pipeline:
-///   1) Watchdog & teleport/discontinuity rejection
+///   1) Watchdog &amp; teleport/discontinuity rejection
 ///   2) Space-flight roll folding (eliminates +/-180 deg barrel-roll snaps) + angle washout
 ///   3) Low-pass EMA smoothing
 ///   4) Asymptotic soft-knee tanh clamping (angles, angular rates, linear G-forces)
 ///   5) Hard per-axis slew-rate limiters (deg/s and G/s) preventing violent kicks
-///   6) Safe Standby (held strictly flat), Soft-Start ramp-in, Graceful Park-to-Flat on Stop, & Soft E-STOP
+///   6) Safe Standby (held strictly flat), Soft-Start ramp-in, Graceful Park-to-Flat on Stop, &amp; Soft E-STOP
 /// </summary>
 public sealed class TelemetryEngine : IDisposable
 {
     public const int HistoryCapacity = 300;
+    public const int DiagnosticTraceCapacity = 1000;
     private const float GravityMs2 = 9.80665f;
     private const float FlatSettleHoldSeconds = 0.35f;
+    private const float ButtKickerKnee = 2.20f;
+    private const float ButtKickerCeiling = 2.80f;
+
+    private static readonly JsonSerializerOptions TraceJsonOptions = new()
+    {
+        WriteIndented = true
+    };
 
     private readonly Dictionary<TelemetrySourceMode, ITelemetrySource> _sources = new();
     private readonly SimHubUdpSender _udpSender = new();
     private readonly object _stateLock = new();
+    private readonly object _traceLock = new();
 
     private readonly LowPassFilter _pitchLp = new();
     private readonly LowPassFilter _rollLp = new();
@@ -60,10 +83,16 @@ public sealed class TelemetryEngine : IDisposable
     private int _historyHead;
     private int _historyCount;
 
+    // 10-second (1,000-frame @ 100 Hz) lock-safe diagnostic trace ring buffer
+    private readonly DiagnosticTraceEntry[] _traceRing = new DiagnosticTraceEntry[DiagnosticTraceCapacity];
+    private int _traceHead;
+    private int _traceCount;
+
     private CancellationTokenSource? _cts;
     private Thread? _workerThread;
     private TelemetrySourceMode _activeMode;
     private TelemetryFrame _latestRaw = new();
+    private TelemetryFrame _lastEffectiveRaw = new();
     private TelemetryFrame _latestProcessed = new();
 
     private float _weaponPulseTimer;
@@ -78,6 +107,8 @@ public sealed class TelemetryEngine : IDisposable
     private float _flatSettleTimer;
     private float _ambientRumbleFade;
     private float _recentActivityTimer;
+    private float _idleStandbyTimer;
+    private float _singleSeatDuckAmount;
     private float _prevThrottle;
     private float _prevThrottleForRumble;
     private bool _hasPrevThrottleForRumble;
@@ -89,6 +120,13 @@ public sealed class TelemetryEngine : IDisposable
     private float _roadPhase;
     private float _missileLaunchTimer;
     private float _missileCooldownTimer;
+
+    // Inline per-effect test burst state (plays short safe previews through real Motion + ButtKicker + StickFfb pipeline)
+    private InlineTestBurstKind _activeTestBurst = InlineTestBurstKind.None;
+    private float _testBurstDurationSec;
+    private float _testBurstElapsedSec;
+    private bool _testBurstActionTriggered;
+
     private readonly Func<bool> _isGameFocused;
     private readonly IStickFfbService? _stickFfbService;
     private readonly StickFfbSynthesizer _stickFfbSynthesizer = new();
@@ -96,6 +134,7 @@ public sealed class TelemetryEngine : IDisposable
     private StickFfbCommand _latestFfbCommand = StickFfbCommand.Zero;
     private ImpactTelemetryState _latestImpactState;
     private volatile bool _emergencyParked;
+    private volatile bool _pauseSyncActive;
     private volatile TelemetryOutputState _outputState;
     private long _safetyInterventionCount;
 
@@ -113,14 +152,76 @@ public sealed class TelemetryEngine : IDisposable
     public AppConfig Config { get; }
     public bool IsRunning => _workerThread != null && _workerThread.IsAlive;
     public bool IsEmergencyParked => _emergencyParked;
+    public bool PauseSyncActive { get => _pauseSyncActive; set => _pauseSyncActive = value; }
+    public void TogglePauseSync() => _pauseSyncActive = !_pauseSyncActive;
     public TelemetryOutputState OutputState => _outputState;
     public long SafetyInterventionCount => Interlocked.Read(ref _safetyInterventionCount);
     public StickFfbCommand LatestFfbCommand { get { lock (_stateLock) return _latestFfbCommand; } }
     public HybridImpactDetector ImpactDetector => _impactDetector;
     public ImpactTelemetryState LatestImpactState { get { lock (_stateLock) return _latestImpactState; } }
+    public InlineTestBurstKind ActiveTestBurst { get { lock (_stateLock) return _activeTestBurst; } }
+    public bool IsInlineTestActive { get { lock (_stateLock) return _activeTestBurst != InlineTestBurstKind.None && _testBurstElapsedSec < _testBurstDurationSec; } }
+    public int DiagnosticTraceCount { get { lock (_traceLock) return _traceCount; } }
+
+    // Existing direct Stick FFB test helpers (work even in Safe Standby)
     public void TriggerTestStickGunBurst() => _stickFfbSynthesizer.TriggerTestGunBurst();
     public void TriggerTestStickMissileKick() => _stickFfbSynthesizer.TriggerTestMissileLaunch();
-    public void TriggerTestHitImpact() => _impactDetector.TriggerTestHitImpact();
+
+    // Inline Per-Effect Test Bursts (play 1.2-2.0s previews through real Motion + ButtKicker + StickFfb pipeline, bypassing focus gate)
+    public void TriggerTestEngineSweep() => StartInlineTestBurst(InlineTestBurstKind.EngineSweep, 2.0f);
+
+    public void TriggerTestGunBurst()
+    {
+        if (_outputState == TelemetryOutputState.Standby)
+            _stickFfbSynthesizer.TriggerTestGunBurst();
+        StartInlineTestBurst(InlineTestBurstKind.GunBurst, 1.5f);
+    }
+
+    public void TriggerTestMissileLaunch()
+    {
+        if (_outputState == TelemetryOutputState.Standby)
+            _stickFfbSynthesizer.TriggerTestMissileLaunch();
+        StartInlineTestBurst(InlineTestBurstKind.MissileLaunch, 1.4f);
+    }
+
+    public void TriggerTestAfterburnerBurst() => StartInlineTestBurst(InlineTestBurstKind.AfterburnerBurst, 1.8f);
+
+    public void TriggerTestDriftSkidBurst() => StartInlineTestBurst(InlineTestBurstKind.DriftSkidBurst, 1.6f);
+
+    public void TriggerTestHitImpact()
+    {
+        _impactDetector.TriggerTestHitImpact();
+        StartInlineTestBurst(InlineTestBurstKind.HitImpact, 1.2f);
+    }
+
+    public void CancelTestBurst()
+    {
+        lock (_stateLock)
+        {
+            _activeTestBurst = InlineTestBurstKind.None;
+            _testBurstDurationSec = 0f;
+            _testBurstElapsedSec = 0f;
+            _testBurstActionTriggered = false;
+        }
+    }
+
+    private void StartInlineTestBurst(InlineTestBurstKind kind, float durationSeconds)
+    {
+        if (_emergencyParked)
+            return;
+
+        lock (_stateLock)
+        {
+            _activeTestBurst = kind;
+            _testBurstDurationSec = durationSeconds;
+            _testBurstElapsedSec = 0f;
+            _testBurstActionTriggered = false;
+            if (kind == InlineTestBurstKind.MissileLaunch)
+                _missileCooldownTimer = 0f;
+            else if (kind == InlineTestBurstKind.AfterburnerBurst)
+                _prevBoostActive = false;
+        }
+    }
 
     /// <summary>
     /// Engages SimHub UDP transmission starting strictly from a flat, level platform (0°, 0 G)
@@ -142,6 +243,7 @@ public sealed class TelemetryEngine : IDisposable
 
             _emergencyParked = false;
             _flatSettleTimer = 0f;
+            _idleStandbyTimer = 0f;
             _outputState = TelemetryOutputState.Transmitting;
             Config.SimHub.OutputEnabled = true;
         }
@@ -158,6 +260,10 @@ public sealed class TelemetryEngine : IDisposable
             if (_outputState == TelemetryOutputState.Standby)
                 return;
 
+            _activeTestBurst = InlineTestBurstKind.None;
+            _testBurstDurationSec = 0f;
+            _testBurstElapsedSec = 0f;
+            _testBurstActionTriggered = false;
             _outputState = TelemetryOutputState.StoppingToFlat;
             _flatSettleTimer = 0f;
             // Keep OutputEnabled = true while StoppingToFlat so SimHub receives the smooth return-to-flat packets!
@@ -168,6 +274,7 @@ public sealed class TelemetryEngine : IDisposable
     public void TriggerEmergencyPark()
     {
         _emergencyParked = true;
+        CancelTestBurst();
         _stickFfbSynthesizer.Reset();
         _impactDetector.Reset();
         _stickFfbService?.StopAll();
@@ -180,6 +287,7 @@ public sealed class TelemetryEngine : IDisposable
         {
             _emergencyParked = false;
             _activeFade = 0f;
+            _idleStandbyTimer = 0f;
             if (_sources.TryGetValue(_activeMode, out var src) && src is SimulatorTelemetrySource sim)
                 sim.ResetToFlat();
             _udpSender.SignalDiscontinuity();
@@ -295,7 +403,7 @@ public sealed class TelemetryEngine : IDisposable
     }
 
     /// <summary>
-    /// Processes a single raw telemetry frame through all 6 safety layers, filters, and haptic synthesis.
+    /// Processes a single raw telemetry frame through all 6 safety layers, output gate, filters, and haptic synthesis.
     /// Public for deterministic unit testing.
     /// </summary>
     public TelemetryFrame ProcessFrame(TelemetryFrame raw, float dt)
@@ -303,20 +411,24 @@ public sealed class TelemetryEngine : IDisposable
         var tuning = Config.Tuning;
         dt = System.Math.Clamp(dt, 0.001f, 0.25f);
         bool safetyEngaged = false;
-
-        // Always step Hybrid Impact Detector (Audio + Screen) so live meters & MOZA AB9 test hits stay responsive
-        ImpactTelemetryState impactState = _impactDetector.Step(raw, Config.Impact, _isGameFocused(), _emergencyParked, dt);
-        lock (_stateLock)
-            _latestImpactState = impactState;
+        bool gameFocused = _isGameFocused();
 
         // While in Safe Standby, hold all internal filters & outputs cleanly flat at 0.0
         // so engaging telemetry NEVER inherits a stale tilted state!
         if (_outputState == TelemetryOutputState.Standby)
         {
+            ImpactTelemetryState standbyImpact = _impactDetector.Step(raw, Config.Impact, gameFocused, _emergencyParked, dt);
+            lock (_stateLock)
+            {
+                _latestImpactState = standbyImpact;
+                _lastEffectiveRaw = raw;
+            }
             ResetFiltersToZeroInternal();
-            return raw with
+            var standbyFrame = raw with
             {
                 StatusMessage = $"Safe Standby (Flat) — {raw.StatusMessage}",
+                OutputGateStatus = "Standby (Flat)",
+                IsOutputGatedPaused = false,
                 IsSessionPaused = true,
                 PitchDegrees = 0f,
                 RollDegrees = 0f,
@@ -335,14 +447,33 @@ public sealed class TelemetryEngine : IDisposable
                 SuspVelFR = 0f,
                 SuspVelRL = 0f,
                 SuspVelRR = 0f,
-                HitImpactIntensity = impactState.HitEnvelope01,
-                HitDirectionX = impactState.HitDirectionX,
+                HitImpactIntensity = standbyImpact.HitEnvelope01,
+                HitDirectionX = standbyImpact.HitDirectionX,
                 SafetyLimiterEngaged = false,
                 IsEmergencyParked = false
             };
+            RecordDiagnosticTrace(raw, standbyFrame, LatestFfbCommand);
+            return standbyFrame;
         }
 
         bool stoppingToFlat = _outputState == TelemetryOutputState.StoppingToFlat;
+
+        // Apply active inline per-effect test burst overlay (bypasses focus/play gate while active; respects all safety clamps)
+        InlineTestBurstKind activeTestKind = InlineTestBurstKind.None;
+        bool testBurstActive = false;
+        if (!stoppingToFlat && !_emergencyParked)
+        {
+            raw = ApplyInlineTestBurstOverlay(raw, dt, out activeTestKind);
+            testBurstActive = activeTestKind != InlineTestBurstKind.None;
+        }
+
+        // Always step Hybrid Impact Detector (Audio + Screen) so live meters & MOZA AB9 test hits stay responsive
+        ImpactTelemetryState impactState = _impactDetector.Step(raw, Config.Impact, gameFocused || testBurstActive, _emergencyParked, dt);
+        lock (_stateLock)
+        {
+            _latestImpactState = impactState;
+            _lastEffectiveRaw = raw;
+        }
 
         // Layer 1: Watchdog check for non-finite inputs or E-STOP
         bool finiteInputs =
@@ -356,10 +487,113 @@ public sealed class TelemetryEngine : IDisposable
         if (!finiteInputs)
             safetyEngaged = true;
 
-        bool active = !stoppingToFlat && !_emergencyParked && finiteInputs && raw.IsSessionRunning && raw.IsDataValid && !raw.IsSessionPaused;
+        // Track recent pilot activity (stick movement, throttle/brake change, boost, fire, missiles) for idle standby & rumble gating
+        float clampedRawThrottle = System.Math.Clamp(raw.Throttle, 0f, 1f);
+        bool stickOrActionActive =
+            MathF.Abs(raw.PitchDegrees) > 1.5f ||
+            MathF.Abs(raw.RollDegrees) > 1.5f ||
+            MathF.Abs(raw.PitchRateDegPerSec) > 2.0f ||
+            MathF.Abs(raw.RollRateDegPerSec) > 2.0f ||
+            MathF.Abs(raw.YawRateDegPerSec) > 4f ||
+            MathF.Abs(raw.Throttle - _prevThrottle) > 0.015f ||
+            raw.Brake > 0.02f ||
+            raw.BoostActive ||
+            raw.DriftActive ||
+            raw.WeaponsFiring ||
+            raw.MissileFired;
+        _prevThrottle = raw.Throttle;
+
+        if (stickOrActionActive)
+            _recentActivityTimer = 4.5f;
+        else if (_recentActivityTimer > 0f)
+            _recentActivityTimer = System.Math.Max(0f, _recentActivityTimer - dt);
+
+        if (clampedRawThrottle > 0.02f || stickOrActionActive || testBurstActive)
+            _idleStandbyTimer = 0f;
+        else
+            _idleStandbyTimer += dt;
+
+        // True 3-Mode Telemetry Output Gate:
+        //  - AlwaysWhenStarted: streams whenever Transmitting (default for backward compatibility & desk testing)
+        //  - OnlyWhenGameFocused: smoothly pauses to flat whenever !_isGameFocused() (except TestSimulator & inline test bursts)
+        //  - GameFocusedAndPlaying: focus gate + hook pause/menu + PauseSyncActive + ControllerPhysics idle standby timeout
+        bool isOutputGatedPaused = false;
+        string outputGateStatus;
+
+        if (stoppingToFlat)
+        {
+            outputGateStatus = "Stopping to Flat";
+        }
+        else if (_emergencyParked)
+        {
+            outputGateStatus = "E-STOP Parked";
+        }
+        else if (testBurstActive)
+        {
+            outputGateStatus = $"Test Preview — {FormatTestBurstLabel(activeTestKind)}";
+        }
+        else if (_pauseSyncActive)
+        {
+            isOutputGatedPaused = true;
+            outputGateStatus = "Paused — Pause Sync";
+        }
+        else if (raw.SourceMode == TelemetrySourceMode.TestSimulator)
+        {
+            outputGateStatus = "Active (Test Simulator)";
+        }
+        else
+        {
+            switch (tuning.OutputGateMode)
+            {
+                case TelemetryOutputGateMode.OnlyWhenGameFocused:
+                    if (!gameFocused)
+                    {
+                        isOutputGatedPaused = true;
+                        outputGateStatus = "Paused — Game Not Focused";
+                    }
+                    else
+                    {
+                        outputGateStatus = "Active — Game Focused";
+                    }
+                    break;
+
+                case TelemetryOutputGateMode.GameFocusedAndPlaying:
+                    if (!gameFocused)
+                    {
+                        isOutputGatedPaused = true;
+                        outputGateStatus = "Paused — Game Not Focused";
+                    }
+                    else if (raw.IsSessionPaused || !raw.IsSessionRunning)
+                    {
+                        isOutputGatedPaused = true;
+                        outputGateStatus = "Paused — Game Menu / Paused";
+                    }
+                    else if (raw.SourceMode == TelemetrySourceMode.ControllerPhysics &&
+                             _idleStandbyTimer >= System.Math.Clamp(tuning.IdleStandbySeconds, 1f, 300f))
+                    {
+                        isOutputGatedPaused = true;
+                        outputGateStatus = "Paused — Pilot Idle Standby";
+                    }
+                    else
+                    {
+                        outputGateStatus = "Active — Playing";
+                    }
+                    break;
+
+                default: // AlwaysWhenStarted
+                    outputGateStatus = (raw.IsSessionRunning && raw.IsDataValid && !raw.IsSessionPaused)
+                        ? "Active (Always On)"
+                        : "Waiting for Source";
+                    break;
+            }
+        }
+
+        bool active = !stoppingToFlat && !_emergencyParked && !isOutputGatedPaused && finiteInputs && raw.IsSessionRunning && raw.IsDataValid && !raw.IsSessionPaused;
 
         // Layer 6: Soft-start ramp-in / gentle park-to-flat ramp-out
         float softStartDur = System.Math.Clamp(tuning.SoftStartSeconds, 0.1f, 5.0f);
+        if (testBurstActive)
+            softStartDur = System.Math.Min(softStartDur, 0.12f); // Crisp safe preview ramp (still bounded by slew limiters)
         float fadeTarget = active ? 1f : 0f;
         float rampRate = active ? (1.0f / softStartDur) : (1.0f / 0.85f);
         _activeFade += System.Math.Clamp(fadeTarget - _activeFade, -rampRate * dt, rampRate * dt);
@@ -404,23 +638,6 @@ public sealed class TelemetryEngine : IDisposable
         // Advance haptics clock & weapon firing pulse BEFORE final Surge/Heave clamping so gun recoil & ambient micro-rumble stay 100% safety-clamped!
         _hapticClock += dt;
         bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
-
-        // Track recent pilot activity (stick movement, throttle change, boost, fire, missiles) for smart in-flight rumble gating
-        bool stickOrActionActive =
-            MathF.Abs(raw.PitchDegrees) > 1.5f ||
-            MathF.Abs(raw.RollDegrees) > 1.5f ||
-            MathF.Abs(raw.YawRateDegPerSec) > 4f ||
-            MathF.Abs(raw.Throttle - _prevThrottle) > 0.015f ||
-            raw.BoostActive ||
-            raw.DriftActive ||
-            raw.WeaponsFiring ||
-            raw.MissileFired;
-        _prevThrottle = raw.Throttle;
-
-        if (stickOrActionActive)
-            _recentActivityTimer = 4.5f;
-        else if (_recentActivityTimer > 0f)
-            _recentActivityTimer = System.Math.Max(0f, _recentActivityTimer - dt);
 
         // Engine RPM Vibration (unified across Flight & Racing — strictly monotonic 0% -> 100% throttle/RPM):
         // - Silent at 0% throttle / 0 RPM
@@ -755,6 +972,41 @@ public sealed class TelemetryEngine : IDisposable
         // ── Cockpit Haptics / ButtKicker / ShakeIt Synthesis ──────────────────
         float hScale = System.Math.Clamp(tuning.HapticsStrength, 0f, 2f) * smoothFade;
         float roadScale = System.Math.Clamp(tuning.RoadRumbleStrength, 0f, 2f) * hScale;
+        bool isSingleUnderSeat = tuning.ButtKickerLayout == ButtKickerLayoutMode.SingleUnderSeat;
+
+        float weaponShakerScale = System.Math.Clamp(tuning.WeaponShakerIntensity, 0f, 2f);
+        float missileShakerScale = System.Math.Clamp(tuning.MissileShakerIntensity, 0f, 2f);
+        float boostKickShakerScale = System.Math.Clamp(tuning.BoostShakerIntensity, 0f, 2f);
+        float boostSustainShakerScale = System.Math.Clamp(tuning.BoostSustainShakerIntensity, 0f, 2f);
+        float driftBuffetScale = System.Math.Clamp(tuning.DriftBuffetShakerIntensity, 0f, 2f);
+        float offRoadScale = System.Math.Clamp(tuning.OffRoadAndCrashShakerIntensity, 0f, 2f);
+        float hitBkStr = System.Math.Clamp(Config.Impact.ButtKickerHitStrength, 0f, 2f);
+        float bkKickEnv = _boostKickTimer > 0f ? (_boostKickTimer / boostKickDuration) : 0f;
+
+        // Single Under-Seat Smart Transient Priority Soft-Ducking:
+        // When high-priority transients fire (Missile, Incoming Hit Impact, Boost Kick, Primary Gun Recoil, Racing Crash),
+        // smoothly duck background Engine RPM & Afterburner Sustain by ~40% so punches stand out crisply on a single piston.
+        float transientPriority = 0f;
+        if (isSingleUnderSeat && active && hScale > 0.001f)
+        {
+            if (!isRacing && missileHaptic > 0.01f && missileShakerScale > 0.001f)
+                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(missileHaptic * missileShakerScale, 0f, 1f));
+            if (hitEnv > 0.02f && hitBkStr > 0.01f)
+                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(hitEnv * hitBkStr, 0f, 1f));
+            if (!isRacing && bkKickEnv > 0.01f && boostKickShakerScale > 0.005f)
+                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(bkKickEnv * boostKickShakerScale, 0f, 1f));
+            if (!isRacing && weaponShakerEnv > 0.005f && weaponShakerScale > 0.005f)
+                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(weaponShakerEnv * weaponShakerScale, 0f, 1f));
+            if (isRacing && raw.CrashImpact > 0.05f && offRoadScale > 0.001f)
+                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(raw.CrashImpact * offRoadScale, 0f, 1f));
+        }
+
+        float targetDuck = isSingleUnderSeat && active ? transientPriority : 0f;
+        float duckRate = targetDuck > _singleSeatDuckAmount ? 65.0f : 8.0f;
+        _singleSeatDuckAmount += (targetDuck - _singleSeatDuckAmount) * (1f - MathF.Exp(-duckRate * dt));
+        if (_singleSeatDuckAmount < 0.001f && targetDuck == 0f)
+            _singleSeatDuckAmount = 0f;
+        float bgDuckFactor = isSingleUnderSeat ? (1.0f - 0.40f * _singleSeatDuckAmount) : 1.0f;
 
         bool absPulse = false;
         float suspFL = 0f, suspFR = 0f, suspRL = 0f, suspRR = 0f;
@@ -769,15 +1021,26 @@ public sealed class TelemetryEngine : IDisposable
                 float roadFreqHz = 10.0f + System.Math.Clamp(speedNorm, 0f, 1.25f) * 7.2f; // 10..19 Hz alias-free band
                 _roadPhase = (_roadPhase + TwoPi * roadFreqHz * dt) % TwoPi;
                 float roadBase = speedNorm * 0.68f * roadScale * (0.50f + 0.50f * MathF.Sin(_roadPhase));
-                suspFL += roadBase;
-                suspFR += roadBase;
-                suspRL += roadBase * 1.15f;
-                suspRR += roadBase * 1.15f;
+                if (isSingleUnderSeat)
+                {
+                    float monoRoad = roadBase * 1.15f;
+                    suspFL += monoRoad;
+                    suspFR += monoRoad;
+                    suspRL += monoRoad;
+                    suspRR += monoRoad;
+                }
+                else
+                {
+                    suspFL += roadBase;
+                    suspFR += roadBase;
+                    suspRL += roadBase * 1.15f;
+                    suspRR += roadBase * 1.15f;
+                }
                 activeEffects |= ActiveOutputEffects.ButtKickerRoadRumble;
             }
 
             // 2. Car Skidding / Tire Slip reaction (ABS pulses + lateral tire chatter on ButtKicker — independent of Motion Rig!)
-            float skidShakerScale = System.Math.Clamp(tuning.DriftBuffetShakerIntensity, 0f, 2f);
+            float skidShakerScale = driftBuffetScale;
             if (raw.SkidIntensity > 0.12f && skidShakerScale > 0.001f && hScale > 0.001f)
             {
                 float skidMag = raw.SkidIntensity * skidShakerScale;
@@ -794,33 +1057,52 @@ public sealed class TelemetryEngine : IDisposable
                 if (tuning.EnableSuspensionHaptics)
                 {
                     float chatter = (0.25f + 0.75f * MathF.Abs(MathF.Sin(_hapticClock * 46f))) * skidMag * 0.95f * hScale;
-                    suspRL += chatter;
-                    suspRR += chatter;
-                    suspFL += chatter * 0.6f;
-                    suspFR += chatter * 0.6f;
+                    if (isSingleUnderSeat)
+                    {
+                        suspFL += chatter;
+                        suspFR += chatter;
+                        suspRL += chatter;
+                        suspRR += chatter;
+                    }
+                    else
+                    {
+                        suspRL += chatter;
+                        suspRR += chatter;
+                        suspFL += chatter * 0.6f;
+                        suspFR += chatter * 0.6f;
+                    }
                 }
                 if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
                     activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
             }
 
             // 3. Off-road gravel / curbs / crash impact thumps
-            float offRoadScale = System.Math.Clamp(tuning.OffRoadAndCrashShakerIntensity, 0f, 2f);
             if (tuning.EnableSuspensionHaptics && offRoadScale > 0.001f && hScale > 0.001f && (raw.OffRoadIntensity > 0.05f || raw.CrashImpact > 0.05f))
             {
                 float offL = raw.OffRoadIntensity * (0.25f + 0.75f * MathF.Abs(MathF.Sin(_hapticClock * 37f))) * 0.95f * offRoadScale * hScale;
                 float offR = raw.OffRoadIntensity * (0.25f + 0.75f * MathF.Abs(MathF.Cos(_hapticClock * 31f))) * 0.95f * offRoadScale * hScale;
                 float crash = raw.CrashImpact * 1.25f * offRoadScale * hScale;
-                suspFL += offL + crash;
-                suspFR += offR + crash;
-                suspRL += offL + crash;
-                suspRR += offR + crash;
+                if (isSingleUnderSeat)
+                {
+                    float monoOffRoad = 0.5f * (offL + offR) + crash;
+                    suspFL += monoOffRoad;
+                    suspFR += monoOffRoad;
+                    suspRL += monoOffRoad;
+                    suspRR += monoOffRoad;
+                }
+                else
+                {
+                    suspFL += offL + crash;
+                    suspFR += offR + crash;
+                    suspRL += offL + crash;
+                    suspRR += offR + crash;
+                }
                 activeEffects |= ActiveOutputEffects.ButtKickerOffRoadCrash;
             }
         }
         else
         {
             // Flight / Space / Combat Jet haptics
-            float weaponShakerScale = System.Math.Clamp(tuning.WeaponShakerIntensity, 0f, 2f);
             if (raw.WeaponsFiring && active && weaponShakerScale > 0.005f && hScale > 0.001f &&
                 (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics))
             {
@@ -830,25 +1112,33 @@ public sealed class TelemetryEngine : IDisposable
             {
                 if (tuning.EnableSuspensionHaptics)
                 {
-                    // Clean 4-corner shaped percussive cannon thump (reaches seat/rear ButtKickers + subtle L/R wing alternation)
-                    // without harsh 1-bit ABS chatter distortion or square-wave edge clipping!
+                    // Clean shaped percussive cannon thump (without harsh 1-bit ABS chatter distortion or square-wave edge clipping)
                     float gunAmp = weaponShakerEnv * 1.05f * weaponShakerScale * hScale;
-                    float leftW = _weaponSideToggle ? 1.00f : 0.55f;
-                    float rightW = _weaponSideToggle ? 0.55f : 1.00f;
-                    suspFL += gunAmp * leftW;
-                    suspFR += gunAmp * rightW;
-                    suspRL += gunAmp * leftW * 0.90f;
-                    suspRR += gunAmp * rightW * 0.90f;
+                    if (isSingleUnderSeat)
+                    {
+                        suspFL += gunAmp;
+                        suspFR += gunAmp;
+                        suspRL += gunAmp;
+                        suspRR += gunAmp;
+                    }
+                    else
+                    {
+                        float leftW = _weaponSideToggle ? 1.00f : 0.55f;
+                        float rightW = _weaponSideToggle ? 0.55f : 1.00f;
+                        suspFL += gunAmp * leftW;
+                        suspFR += gunAmp * rightW;
+                        suspRL += gunAmp * leftW * 0.90f;
+                        suspRR += gunAmp * rightW * 0.90f;
+                    }
                 }
                 else if (weaponFirePulse && tuning.EnableWeaponAbsHaptics && weaponShakerScale >= 0.25f && hScale >= 0.15f)
                 {
-                    // Fallback to ABS pulse only if the user explicitly disabled 4-corner Suspension Haptics
+                    // Fallback to ABS pulse only if the user explicitly disabled Suspension Haptics
                     absPulse = true;
                 }
             }
 
-            // Missile launch heavy 4-corner thump + rocket whoosh (independent of Motion Rig MissileLaunchStrength!)
-            float missileShakerScale = System.Math.Clamp(tuning.MissileShakerIntensity, 0f, 2f);
+            // Missile launch heavy thump + rocket whoosh (independent of Motion Rig MissileLaunchStrength!)
             if (missileHaptic > 0.01f && missileShakerScale > 0.001f && hScale > 0.001f)
             {
                 if (missileInitialThump && tuning.EnableWeaponAbsHaptics && missileShakerScale >= 0.25f && hScale >= 0.15f)
@@ -857,11 +1147,21 @@ public sealed class TelemetryEngine : IDisposable
                 if (tuning.EnableSuspensionHaptics)
                 {
                     float mFront = missileHaptic * 0.95f * missileShakerScale * hScale;
-                    float mRear = missileHaptic * 0.85f * missileShakerScale * hScale;
-                    suspFL += mFront;
-                    suspFR += mFront;
-                    suspRL += mRear;
-                    suspRR += mRear;
+                    if (isSingleUnderSeat)
+                    {
+                        suspFL += mFront;
+                        suspFR += mFront;
+                        suspRL += mFront;
+                        suspRR += mFront;
+                    }
+                    else
+                    {
+                        float mRear = missileHaptic * 0.85f * missileShakerScale * hScale;
+                        suspFL += mFront;
+                        suspFR += mFront;
+                        suspRL += mRear;
+                        suspRR += mRear;
+                    }
                 }
                 if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
                     activeEffects |= ActiveOutputEffects.ButtKickerMissileShaker;
@@ -869,19 +1169,14 @@ public sealed class TelemetryEngine : IDisposable
 
             if (tuning.EnableSuspensionHaptics && active && hScale > 0.001f)
             {
-                float boostKickShakerScale = System.Math.Clamp(tuning.BoostShakerIntensity, 0f, 2f);
-                float boostSustainShakerScale = System.Math.Clamp(tuning.BoostSustainShakerIntensity, 0f, 2f);
-                float driftBuffetScale = System.Math.Clamp(tuning.DriftBuffetShakerIntensity, 0f, 2f);
-
                 // Phase 1 (0.00s..0.15s): Crisp Boost / Afterburner Ignition Kick
-                float kickEnv = _boostKickTimer > 0f ? (_boostKickTimer / boostKickDuration) : 0f;
-                float kick = kickEnv * 1.45f * boostKickShakerScale;
+                float kick = bkKickEnv * 1.45f * boostKickShakerScale;
 
                 // Phase 2 (starts at 0.08s, full by 0.18s): Full-swing 24 Hz pulsing wave so SimHub ShakeIt
                 // suspension/road-impact high-pass filters feel it unmistakably (0.00x = completely silent!)
                 float boostSustainMod = 0.55f + 0.45f * MathF.Sin(_hapticClock * 150f);
                 float boostSustainRumble = boostSustainSmooth > 0.02f && boostSustainShakerScale > 0.005f
-                    ? boostSustainSmooth * 2.10f * boostSustainMod * boostSustainShakerScale
+                    ? boostSustainSmooth * 2.10f * boostSustainMod * boostSustainShakerScale * bgDuckFactor
                     : 0f;
 
                 // Full-swing alias-free 16.5 Hz wave for Drift & High-G Buffet (replaces flat DC stripped by SimHub!)
@@ -897,15 +1192,24 @@ public sealed class TelemetryEngine : IDisposable
                     activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
 
                 float rearMag = (kick + boostSustainRumble + driftRumble + jetBuffet) * hScale;
-                suspFL += (jetBuffet * 0.5f + boostSustainRumble * 0.45f) * hScale;
-                suspFR += (jetBuffet * 0.5f + boostSustainRumble * 0.45f) * hScale;
-                suspRL += rearMag;
-                suspRR += rearMag;
+                if (isSingleUnderSeat)
+                {
+                    suspFL += rearMag;
+                    suspFR += rearMag;
+                    suspRL += rearMag;
+                    suspRR += rearMag;
+                }
+                else
+                {
+                    suspFL += (jetBuffet * 0.5f + boostSustainRumble * 0.45f) * hScale;
+                    suspFR += (jetBuffet * 0.5f + boostSustainRumble * 0.45f) * hScale;
+                    suspRL += rearMag;
+                    suspRR += rearMag;
+                }
             }
         }
 
-        // Hybrid Incoming Hit Impact on ButtKicker / ShakeIt (directional 4-corner thump + ABS pulse)
-        float hitBkStr = System.Math.Clamp(Config.Impact.ButtKickerHitStrength, 0f, 2f);
+        // Hybrid Incoming Hit Impact on ButtKicker / ShakeIt (symmetric in SingleUnderSeat, directional 4-corner in MultiCorner)
         if (hitEnv > 0.02f && hitBkStr > 0.01f && hScale > 0.001f)
         {
             if (hitEnv > 0.45f && tuning.EnableWeaponAbsHaptics && hitBkStr >= 0.25f && hScale >= 0.15f)
@@ -913,14 +1217,24 @@ public sealed class TelemetryEngine : IDisposable
 
             if (tuning.EnableSuspensionHaptics)
             {
-                // Positive HitDirectionX = hit came from left -> punch FL/RL harder; negative -> punch FR/RR harder
-                float leftBias = System.Math.Clamp(1.0f + impactState.HitDirectionX * 0.45f, 0.55f, 1.45f);
-                float rightBias = System.Math.Clamp(1.0f - impactState.HitDirectionX * 0.45f, 0.55f, 1.45f);
                 float hitShakerBase = hitEnv * 1.10f * hitBkStr * hScale;
-                suspFL += hitShakerBase * leftBias;
-                suspRL += hitShakerBase * leftBias;
-                suspFR += hitShakerBase * rightBias;
-                suspRR += hitShakerBase * rightBias;
+                if (isSingleUnderSeat)
+                {
+                    suspFL += hitShakerBase;
+                    suspFR += hitShakerBase;
+                    suspRL += hitShakerBase;
+                    suspRR += hitShakerBase;
+                }
+                else
+                {
+                    // Positive HitDirectionX = hit came from left -> punch FL/RL harder; negative -> punch FR/RR harder
+                    float leftBias = System.Math.Clamp(1.0f + impactState.HitDirectionX * 0.45f, 0.55f, 1.45f);
+                    float rightBias = System.Math.Clamp(1.0f - impactState.HitDirectionX * 0.45f, 0.55f, 1.45f);
+                    suspFL += hitShakerBase * leftBias;
+                    suspRL += hitShakerBase * leftBias;
+                    suspFR += hitShakerBase * rightBias;
+                    suspRR += hitShakerBase * rightBias;
+                }
             }
             if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
                 activeEffects |= ActiveOutputEffects.ButtKickerHitImpact;
@@ -947,11 +1261,21 @@ public sealed class TelemetryEngine : IDisposable
         {
             float bkWaveMod = 0.50f + 0.50f * MathF.Sin(_bkEnginePhase);
             float bkChannelGain = isRacing ? 0.45f : 0.78f;
-            float bkEngineWave = engineRumbleScale * rumbleSmooth * rpmScale * bkChannelGain * hScale * bkWaveMod;
-            suspRL += bkEngineWave;
-            suspRR += bkEngineWave;
-            suspFL += bkEngineWave * 0.55f;
-            suspFR += bkEngineWave * 0.55f;
+            float bkEngineWave = engineRumbleScale * rumbleSmooth * rpmScale * bkChannelGain * hScale * bkWaveMod * bgDuckFactor;
+            if (isSingleUnderSeat)
+            {
+                suspFL += bkEngineWave;
+                suspFR += bkEngineWave;
+                suspRL += bkEngineWave;
+                suspRR += bkEngineWave;
+            }
+            else
+            {
+                suspRL += bkEngineWave;
+                suspRR += bkEngineWave;
+                suspFL += bkEngineWave * 0.55f;
+                suspFR += bkEngineWave * 0.55f;
+            }
             activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
 
             // Keep clean real car RPM in Arcade Racing for SimHub tachometers/shift lights;
@@ -966,19 +1290,31 @@ public sealed class TelemetryEngine : IDisposable
             activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
         }
 
+        // Smooth C1-continuous soft-knee tanh headroom limiter on final SuspVel* output:
+        // Strictly 1:1 linear below ButtKickerKnee (2.20) so single-effect 0.5x/1.0x/1.5x/2.0x scaling stays exact,
+        // and smoothly asymptotically approaches ButtKickerCeiling (2.80) so stacking multiple 2.00x sliders never clips an amp.
+        suspFL = SoftLimitButtKicker(suspFL);
+        suspFR = SoftLimitButtKicker(suspFR);
+        suspRL = SoftLimitButtKicker(suspRL);
+        suspRR = SoftLimitButtKicker(suspRR);
+
         string gearOut = isRacing
             ? (string.IsNullOrWhiteSpace(raw.Gear) ? "1" : raw.Gear)
             : (tuning.EnableBoostGearKick && tuning.BoostShakerIntensity > 0.01f && raw.BoostActive && active ? "2" : "1");
 
         string statusMsg = stoppingToFlat
             ? "Parking platform smoothly to flat level..."
-            : (_emergencyParked ? "SOFT E-STOP ACTIVE — Rig Parked at Neutral" : raw.StatusMessage);
+            : (_emergencyParked
+                ? "SOFT E-STOP ACTIVE — Rig Parked at Neutral"
+                : (isOutputGatedPaused ? outputGateStatus : raw.StatusMessage));
 
-        return raw with
+        var processedFrame = raw with
         {
             StatusMessage = statusMsg,
+            OutputGateStatus = outputGateStatus,
+            IsOutputGatedPaused = isOutputGatedPaused,
             IsSessionRunning = stoppingToFlat || raw.IsSessionRunning,
-            IsSessionPaused = !stoppingToFlat && (raw.IsSessionPaused || _emergencyParked),
+            IsSessionPaused = !stoppingToFlat && (raw.IsSessionPaused || _emergencyParked || isOutputGatedPaused),
             YawDegrees = yawOut,
             PitchDegrees = pitchOut,
             RollDegrees = rollOut,
@@ -1004,6 +1340,399 @@ public sealed class TelemetryEngine : IDisposable
             SafetyLimiterEngaged = safetyEngaged,
             IsEmergencyParked = _emergencyParked
         };
+
+        RecordDiagnosticTrace(raw, processedFrame, LatestFfbCommand);
+        return processedFrame;
+    }
+
+    private static float SoftLimitButtKicker(float value)
+    {
+        if (!float.IsFinite(value))
+            return 0f;
+
+        float abs = MathF.Abs(value);
+        if (abs <= ButtKickerKnee)
+            return value;
+
+        const float headroom = ButtKickerCeiling - ButtKickerKnee;
+        float limited = ButtKickerKnee + headroom * MathF.Tanh((abs - ButtKickerKnee) / headroom);
+        return MathF.CopySign(limited, value);
+    }
+
+    private TelemetryFrame ApplyInlineTestBurstOverlay(TelemetryFrame raw, float dt, out InlineTestBurstKind activeKind)
+    {
+        float elapsed;
+        float duration;
+        bool alreadyTriggered;
+
+        lock (_stateLock)
+        {
+            activeKind = _activeTestBurst;
+            if (activeKind == InlineTestBurstKind.None)
+                return raw;
+
+            elapsed = _testBurstElapsedSec;
+            duration = _testBurstDurationSec;
+            alreadyTriggered = _testBurstActionTriggered;
+            _testBurstElapsedSec += dt;
+
+            if (_testBurstElapsedSec >= duration)
+            {
+                _activeTestBurst = InlineTestBurstKind.None;
+                _testBurstDurationSec = 0f;
+                _testBurstElapsedSec = 0f;
+                _testBurstActionTriggered = false;
+            }
+        }
+
+        float maxRpm = raw.EngineMaxRpm > 0f ? raw.EngineMaxRpm : 10000f;
+        bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
+
+        switch (activeKind)
+        {
+            case InlineTestBurstKind.EngineSweep:
+            {
+                // Smooth 2.0s sine sweep 0% -> 100% -> 0% throttle & RPM
+                float tNorm = System.Math.Clamp(elapsed / System.Math.Max(0.1f, duration), 0f, 1f);
+                float level = MathF.Sin(tNorm * MathF.PI);
+                return raw with
+                {
+                    IsSessionRunning = true,
+                    IsSessionPaused = false,
+                    IsDataValid = true,
+                    Throttle = level,
+                    EngineRpm = level * maxRpm * 0.90f,
+                    EngineMaxRpm = maxRpm,
+                    SpeedKmh = System.Math.Max(raw.SpeedKmh, level * 180f),
+                    StatusMessage = "Test Preview — Engine RPM Sweep"
+                };
+            }
+
+            case InlineTestBurstKind.GunBurst:
+            {
+                bool firing = elapsed < System.Math.Max(0.2f, duration - 0.30f);
+                return raw with
+                {
+                    Genre = isRacing ? GameGenre.SpaceFlight : raw.Genre,
+                    IsSessionRunning = true,
+                    IsSessionPaused = false,
+                    IsDataValid = true,
+                    WeaponsFiring = firing,
+                    StatusMessage = "Test Preview — Primary Gun Recoil"
+                };
+            }
+
+            case InlineTestBurstKind.MissileLaunch:
+            {
+                // If ramping in from unfocused pause (_activeFade < 0.7), wait ~0.09s for fast safe fade-in so ejection kick lands cleanly
+                bool readyToFire = !alreadyTriggered && (_activeFade >= 0.70f || elapsed >= 0.09f);
+                if (readyToFire)
+                {
+                    lock (_stateLock)
+                    {
+                        _testBurstActionTriggered = true;
+                        _missileCooldownTimer = 0f;
+                    }
+                }
+                return raw with
+                {
+                    Genre = isRacing ? GameGenre.SpaceFlight : raw.Genre,
+                    IsSessionRunning = true,
+                    IsSessionPaused = false,
+                    IsDataValid = true,
+                    MissileFired = readyToFire,
+                    StatusMessage = "Test Preview — Missile Launch"
+                };
+            }
+
+            case InlineTestBurstKind.AfterburnerBurst:
+            {
+                // Brief pre-roll if starting from flat pause so Phase 1 Ignition Kick + Phase 2 Sustain both land cleanly
+                bool preRollDone = alreadyTriggered || _activeFade >= 0.70f || elapsed >= 0.09f;
+                if (preRollDone && !alreadyTriggered)
+                {
+                    lock (_stateLock)
+                    {
+                        _testBurstActionTriggered = true;
+                        _prevBoostActive = false;
+                    }
+                }
+                bool boostOn = preRollDone && elapsed < System.Math.Max(0.4f, duration - 0.30f);
+                return raw with
+                {
+                    Genre = isRacing ? GameGenre.SpaceFlight : raw.Genre,
+                    IsSessionRunning = true,
+                    IsSessionPaused = false,
+                    IsDataValid = true,
+                    BoostActive = boostOn,
+                    BoostLevel = boostOn ? 1.0f : 0f,
+                    StatusMessage = "Test Preview — Afterburner Kick & Sustain"
+                };
+            }
+
+            case InlineTestBurstKind.DriftSkidBurst:
+            {
+                bool buffetOn = elapsed < System.Math.Max(0.3f, duration - 0.30f);
+                return raw with
+                {
+                    IsSessionRunning = true,
+                    IsSessionPaused = false,
+                    IsDataValid = true,
+                    DriftActive = buffetOn,
+                    SkidIntensity = isRacing && buffetOn ? 0.85f : raw.SkidIntensity,
+                    OffRoadIntensity = buffetOn ? (isRacing ? 0.25f : 0.45f) : 0f,
+                    SpeedKmh = System.Math.Max(raw.SpeedKmh, buffetOn ? 180f : raw.SpeedKmh),
+                    StatusMessage = "Test Preview — Drift / Skid Buffet"
+                };
+            }
+
+            case InlineTestBurstKind.HitImpact:
+            {
+                return raw with
+                {
+                    IsSessionRunning = true,
+                    IsSessionPaused = false,
+                    IsDataValid = true,
+                    StatusMessage = "Test Preview — Incoming Hit Impact"
+                };
+            }
+
+            default:
+                return raw;
+        }
+    }
+
+    private static string FormatTestBurstLabel(InlineTestBurstKind kind) => kind switch
+    {
+        InlineTestBurstKind.EngineSweep => "Engine Sweep",
+        InlineTestBurstKind.GunBurst => "Gun Burst",
+        InlineTestBurstKind.MissileLaunch => "Missile Launch",
+        InlineTestBurstKind.AfterburnerBurst => "Afterburner",
+        InlineTestBurstKind.DriftSkidBurst => "Drift / Skid",
+        InlineTestBurstKind.HitImpact => "Hit Impact",
+        _ => "Test"
+    };
+
+    private unsafe void RecordDiagnosticTrace(TelemetryFrame raw, TelemetryFrame processed, StickFfbCommand ffb)
+    {
+        var pkt = SimHubTelemetryPacket.FromFrame(processed, Config.SimHub, 0UL, 0UL, 0UL, 0.0, 0u);
+        string pktGear = SimHubTelemetryPacket.ReadUtf8Z(pkt.Gear, 8);
+
+        var entry = new DiagnosticTraceEntry
+        {
+            TimestampUtc = processed.TimestampUtc,
+            OutputGateStatus = processed.OutputGateStatus,
+            IsOutputGatedPaused = processed.IsOutputGatedPaused,
+            SourceMode = processed.SourceMode,
+            Genre = processed.Genre,
+
+            RawThrottle = raw.Throttle,
+            RawPitchDeg = raw.PitchDegrees,
+            RawRollDeg = raw.RollDegrees,
+            RawYawRateDegPerSec = raw.YawRateDegPerSec,
+            RawBoostActive = raw.BoostActive,
+            RawDriftActive = raw.DriftActive,
+            RawWeaponsFiring = raw.WeaponsFiring,
+            RawMissileFired = raw.MissileFired,
+            RawEngineRpm = raw.EngineRpm,
+
+            PitchDeg = processed.PitchDegrees,
+            RollDeg = processed.RollDegrees,
+            YawDeg = processed.YawDegrees,
+            SurgeG = processed.SurgeG,
+            SwayG = processed.SwayG,
+            HeaveG = processed.HeaveG,
+            SafetyLimiterEngaged = processed.SafetyLimiterEngaged,
+
+            SuspVelFL = processed.SuspVelFL,
+            SuspVelFR = processed.SuspVelFR,
+            SuspVelRL = processed.SuspVelRL,
+            SuspVelRR = processed.SuspVelRR,
+            AbsPulse = processed.AbsPulse,
+            EngineRpm = processed.EngineRpm,
+
+            StickFfbForceX = ffb.ConstantForceX,
+            StickFfbForceY = ffb.ConstantForceY,
+            StickFfbWeaponVibMag = ffb.WeaponVibMagnitude,
+            StickFfbWeaponVibFreqHz = ffb.WeaponVibFreqHz,
+            StickFfbEngineVibMag = ffb.EngineVibMagnitude,
+            StickFfbEngineVibFreqHz = ffb.EngineVibFreqHz,
+            StickFfbActive = ffb.IsActive,
+            StickFfbCueSummary = ffb.ActiveCueSummary ?? "IDLE",
+            StickFfbActiveEffects = ffb.ActiveEffects.ToString(),
+
+            ActiveEffects = processed.ActiveEffects.ToString(),
+
+            PacketEngineRpm = pkt.EngineRpm,
+            PacketGroundSpeedKmh = pkt.GroundSpeedKmh,
+            PacketSuspVelFL = pkt.SuspensionVelocityFrontLeftMps,
+            PacketSuspVelFR = pkt.SuspensionVelocityFrontRightMps,
+            PacketSuspVelRL = pkt.SuspensionVelocityRearLeftMps,
+            PacketSuspVelRR = pkt.SuspensionVelocityRearRightMps,
+            PacketAbsActive = pkt.AbsActive,
+            PacketGear = pktGear,
+            PacketIsSessionRunning = pkt.IsSessionRunning,
+            PacketIsSessionPaused = pkt.IsSessionPaused
+        };
+
+        lock (_traceLock)
+        {
+            _traceRing[_traceHead] = entry;
+            _traceHead = (_traceHead + 1) % DiagnosticTraceCapacity;
+            if (_traceCount < DiagnosticTraceCapacity)
+                _traceCount++;
+        }
+    }
+
+    private void UpdateLatestTraceStickFfb(StickFfbCommand ffb)
+    {
+        lock (_traceLock)
+        {
+            if (_traceCount <= 0)
+                return;
+
+            int lastIdx = (_traceHead - 1 + DiagnosticTraceCapacity) % DiagnosticTraceCapacity;
+            _traceRing[lastIdx] = _traceRing[lastIdx] with
+            {
+                StickFfbForceX = ffb.ConstantForceX,
+                StickFfbForceY = ffb.ConstantForceY,
+                StickFfbWeaponVibMag = ffb.WeaponVibMagnitude,
+                StickFfbWeaponVibFreqHz = ffb.WeaponVibFreqHz,
+                StickFfbEngineVibMag = ffb.EngineVibMagnitude,
+                StickFfbEngineVibFreqHz = ffb.EngineVibFreqHz,
+                StickFfbActive = ffb.IsActive,
+                StickFfbCueSummary = ffb.ActiveCueSummary ?? "IDLE",
+                StickFfbActiveEffects = ffb.ActiveEffects.ToString()
+            };
+        }
+    }
+
+    /// <summary>
+    /// Returns a chronological snapshot of up to 1,000 recent frames (10 seconds at 100 Hz).
+    /// </summary>
+    public DiagnosticTraceEntry[] GetDiagnosticTraceSnapshot()
+    {
+        lock (_traceLock)
+        {
+            var result = new DiagnosticTraceEntry[_traceCount];
+            int start = (_traceHead - _traceCount + DiagnosticTraceCapacity) % DiagnosticTraceCapacity;
+            for (int i = 0; i < _traceCount; i++)
+            {
+                result[i] = _traceRing[(start + i) % DiagnosticTraceCapacity];
+            }
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Exports the 10-second diagnostic trace ring buffer to timestamped .json and .csv files
+    /// inside <paramref name="outputDirectory"/> and returns the generated .json file path.
+    /// </summary>
+    public string ExportDiagnosticTrace(string outputDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(outputDirectory))
+            throw new ArgumentException("Output directory cannot be null or empty.", nameof(outputDirectory));
+
+        Directory.CreateDirectory(outputDirectory);
+        DiagnosticTraceEntry[] frames = GetDiagnosticTraceSnapshot();
+
+        string stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
+        string basePath = Path.Combine(outputDirectory, $"motion_forge_trace_{stamp}");
+        string jsonPath = basePath + ".json";
+        string csvPath = basePath + ".csv";
+
+        var payload = new
+        {
+            ExportedAtUtc = DateTime.UtcNow,
+            Config.ActiveGameId,
+            ActiveSource = Config.ActiveSource.ToString(),
+            OutputGateMode = Config.Tuning.OutputGateMode.ToString(),
+            ButtKickerLayout = Config.Tuning.ButtKickerLayout.ToString(),
+            FrameCount = frames.Length,
+            Frames = frames
+        };
+
+        File.WriteAllText(jsonPath, JsonSerializer.Serialize(payload, TraceJsonOptions), Encoding.UTF8);
+
+        var csv = new StringBuilder(frames.Length * 220 + 512);
+        csv.AppendLine(
+            "TimestampUtc,OutputGateStatus,IsOutputGatedPaused,SourceMode,Genre," +
+            "RawThrottle,RawPitchDeg,RawRollDeg,RawYawRateDegPerSec,RawBoostActive,RawDriftActive,RawWeaponsFiring,RawMissileFired,RawEngineRpm," +
+            "PitchDeg,RollDeg,YawDeg,SurgeG,SwayG,HeaveG,SafetyLimiterEngaged," +
+            "SuspVelFL,SuspVelFR,SuspVelRL,SuspVelRR,AbsPulse,EngineRpm," +
+            "StickFfbForceX,StickFfbForceY,StickFfbWeaponVibMag,StickFfbWeaponVibFreqHz,StickFfbEngineVibMag,StickFfbEngineVibFreqHz,StickFfbActive,StickFfbCueSummary,StickFfbActiveEffects," +
+            "ActiveEffects," +
+            "PacketEngineRpm,PacketGroundSpeedKmh,PacketSuspVelFL,PacketSuspVelFR,PacketSuspVelRL,PacketSuspVelRR,PacketAbsActive,PacketGear,PacketIsSessionRunning,PacketIsSessionPaused");
+
+        var inv = CultureInfo.InvariantCulture;
+        foreach (var f in frames)
+        {
+            csv.Append(f.TimestampUtc.ToString("O", inv)).Append(',');
+            csv.Append(EscapeCsv(f.OutputGateStatus)).Append(',');
+            csv.Append(f.IsOutputGatedPaused).Append(',');
+            csv.Append(f.SourceMode).Append(',');
+            csv.Append(f.Genre).Append(',');
+
+            csv.Append(f.RawThrottle.ToString("F4", inv)).Append(',');
+            csv.Append(f.RawPitchDeg.ToString("F3", inv)).Append(',');
+            csv.Append(f.RawRollDeg.ToString("F3", inv)).Append(',');
+            csv.Append(f.RawYawRateDegPerSec.ToString("F3", inv)).Append(',');
+            csv.Append(f.RawBoostActive).Append(',');
+            csv.Append(f.RawDriftActive).Append(',');
+            csv.Append(f.RawWeaponsFiring).Append(',');
+            csv.Append(f.RawMissileFired).Append(',');
+            csv.Append(f.RawEngineRpm.ToString("F1", inv)).Append(',');
+
+            csv.Append(f.PitchDeg.ToString("F3", inv)).Append(',');
+            csv.Append(f.RollDeg.ToString("F3", inv)).Append(',');
+            csv.Append(f.YawDeg.ToString("F3", inv)).Append(',');
+            csv.Append(f.SurgeG.ToString("F4", inv)).Append(',');
+            csv.Append(f.SwayG.ToString("F4", inv)).Append(',');
+            csv.Append(f.HeaveG.ToString("F4", inv)).Append(',');
+            csv.Append(f.SafetyLimiterEngaged).Append(',');
+
+            csv.Append(f.SuspVelFL.ToString("F4", inv)).Append(',');
+            csv.Append(f.SuspVelFR.ToString("F4", inv)).Append(',');
+            csv.Append(f.SuspVelRL.ToString("F4", inv)).Append(',');
+            csv.Append(f.SuspVelRR.ToString("F4", inv)).Append(',');
+            csv.Append(f.AbsPulse).Append(',');
+            csv.Append(f.EngineRpm.ToString("F1", inv)).Append(',');
+
+            csv.Append(f.StickFfbForceX.ToString("F4", inv)).Append(',');
+            csv.Append(f.StickFfbForceY.ToString("F4", inv)).Append(',');
+            csv.Append(f.StickFfbWeaponVibMag.ToString("F4", inv)).Append(',');
+            csv.Append(f.StickFfbWeaponVibFreqHz.ToString("F2", inv)).Append(',');
+            csv.Append(f.StickFfbEngineVibMag.ToString("F4", inv)).Append(',');
+            csv.Append(f.StickFfbEngineVibFreqHz.ToString("F2", inv)).Append(',');
+            csv.Append(f.StickFfbActive).Append(',');
+            csv.Append(EscapeCsv(f.StickFfbCueSummary)).Append(',');
+            csv.Append(EscapeCsv(f.StickFfbActiveEffects)).Append(',');
+
+            csv.Append(EscapeCsv(f.ActiveEffects)).Append(',');
+
+            csv.Append(f.PacketEngineRpm.ToString("F1", inv)).Append(',');
+            csv.Append(f.PacketGroundSpeedKmh.ToString("F2", inv)).Append(',');
+            csv.Append(f.PacketSuspVelFL.ToString("F4", inv)).Append(',');
+            csv.Append(f.PacketSuspVelFR.ToString("F4", inv)).Append(',');
+            csv.Append(f.PacketSuspVelRL.ToString("F4", inv)).Append(',');
+            csv.Append(f.PacketSuspVelRR.ToString("F4", inv)).Append(',');
+            csv.Append(f.PacketAbsActive).Append(',');
+            csv.Append(EscapeCsv(f.PacketGear)).Append(',');
+            csv.Append(f.PacketIsSessionRunning).Append(',');
+            csv.Append(f.PacketIsSessionPaused).AppendLine();
+        }
+
+        File.WriteAllText(csvPath, csv.ToString(), Encoding.UTF8);
+        return jsonPath;
+    }
+
+    private static string EscapeCsv(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return string.Empty;
+        if (value.IndexOfAny([',', '"', '\r', '\n']) < 0)
+            return value;
+        return "\"" + value.Replace("\"", "\"\"") + "\"";
     }
 
     private void RunLoop(CancellationToken ct)
@@ -1034,9 +1763,14 @@ public sealed class TelemetryEngine : IDisposable
             TelemetryFrame processed = ProcessFrame(raw, dt);
             bool motionEnabled = _outputState == TelemetryOutputState.Transmitting && !_emergencyParked;
 
-            // Synthesize & send MOZA AB9 / DirectInput Force Feedback ONLY when Motion is enabled (or during an explicit UI test burst)
+            TelemetryFrame effectiveRaw;
+            lock (_stateLock)
+                effectiveRaw = _lastEffectiveRaw;
+
+            // Synthesize & send MOZA AB9 / DirectInput Force Feedback ONLY when Motion is enabled and not gated-paused
+            // (or during an explicit inline / UI test burst)
             StickFfbCommand ffbCmd = _stickFfbSynthesizer.Synthesize(
-                raw,
+                effectiveRaw,
                 processed,
                 Config.StickFfb,
                 _emergencyParked,
@@ -1044,7 +1778,9 @@ public sealed class TelemetryEngine : IDisposable
                 Config.Impact.StickFfbHitStrength,
                 motionEnabled);
 
-            if (!motionEnabled && !ffbCmd.IsActive)
+            UpdateLatestTraceStickFfb(ffbCmd);
+
+            if ((!motionEnabled || processed.IsOutputGatedPaused) && !ffbCmd.IsActive)
             {
                 _stickFfbService?.StopAll();
             }
@@ -1112,6 +1848,8 @@ public sealed class TelemetryEngine : IDisposable
         _activeFade = 0f;
         _flatSettleTimer = 0f;
         _ambientRumbleFade = 0f;
+        _idleStandbyTimer = 0f;
+        _singleSeatDuckAmount = 0f;
         _throttleDynamicMod = 0f;
         _hasPrevThrottleForRumble = false;
         _bkEnginePhase = 0f;
@@ -1127,6 +1865,7 @@ public sealed class TelemetryEngine : IDisposable
         _boostElapsedSec = 0f;
         _boostSustainFade = 0f;
         _missileLaunchTimer = 0f;
+        _singleSeatDuckAmount = 0f;
     }
 
     public void Dispose()

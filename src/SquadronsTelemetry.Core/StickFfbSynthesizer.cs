@@ -87,9 +87,11 @@ public sealed class StickFfbSynthesizer
         if (testMissile)
             _testMissileRequested = false;
 
-        // When Motion is NOT enabled (Standby / Stopping), send ZERO gameplay/joystick/impact signals to the AB9!
+        // When Motion is NOT enabled (Standby / Stopping) OR Output Gate is paused (unfocused / game menu / idle standby),
+        // send ZERO gameplay/joystick/impact signals to the AB9!
         // Only allow explicit short UI test clicks (Test Gun Burst / Test Missile Kick) to play out and immediately stop.
-        if (!motionEnabled && !testGuns && !testMissile && _missileTimer <= 0.001f)
+        bool effectiveMotionEnabled = motionEnabled && !processed.IsOutputGatedPaused;
+        if (!effectiveMotionEnabled && !testGuns && !testMissile && _missileTimer <= 0.001f)
         {
             _softEnableFade = 0f;
             _gunPulseTimer = 0.105f;
@@ -109,9 +111,9 @@ public sealed class StickFfbSynthesizer
         float pitchSign = settings.InvertPitchForce ? -1f : 1f;
         bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
 
-        bool gunsActive = (motionEnabled && !isRacing && raw.WeaponsFiring) || testGuns;
-        bool missileTrigger = (motionEnabled && !isRacing && raw.MissileFired) || testMissile;
-        bool boostActive = motionEnabled && !isRacing && raw.BoostActive;
+        bool gunsActive = (effectiveMotionEnabled && !isRacing && raw.WeaponsFiring) || testGuns;
+        bool missileTrigger = (effectiveMotionEnabled && !isRacing && raw.MissileFired) || testMissile;
+        bool boostActive = effectiveMotionEnabled && !isRacing && raw.BoostActive;
 
         float cfX = 0f;
         float cfY = 0f;
@@ -210,7 +212,7 @@ public sealed class StickFfbSynthesizer
         }
 
         // 2b) Incoming Hit Impact (Hybrid Audio + Screen Shield/Flash Detector)
-        float hitEnv = motionEnabled ? System.Math.Clamp(processed.HitImpactIntensity, 0f, 1f) : 0f;
+        float hitEnv = effectiveMotionEnabled ? System.Math.Clamp(processed.HitImpactIntensity, 0f, 1f) : 0f;
         float hitGain = System.Math.Clamp(hitImpactStrength, 0f, 2f);
         if (hitEnv > 0.02f && hitGain > 0.01f)
         {
@@ -289,7 +291,7 @@ public sealed class StickFfbSynthesizer
 
         // 4a) Engine RPM Vibration (works in both Flight & Racing; strictly monotonic 0..100% throttle/RPM; 0.00x = OFF)
         float engGain = System.Math.Clamp(settings.EngineAndBuffetGain, 0f, 2f);
-        if (motionEnabled && engGain > 0.01f)
+        if (effectiveMotionEnabled && engGain > 0.01f)
         {
             float rpmNorm = raw.EngineMaxRpm > 0f && raw.EngineRpm > 50f
                 ? System.Math.Clamp(raw.EngineRpm / raw.EngineMaxRpm, 0f, 1f)
@@ -317,7 +319,7 @@ public sealed class StickFfbSynthesizer
 
         // 4b) High-G / Drift / Skid Buffet (independently tunable via BuffetGain; 0 = OFF)
         float buffetGain = System.Math.Clamp(settings.BuffetGain, 0f, 2f);
-        if (motionEnabled && buffetGain > 0.01f)
+        if (effectiveMotionEnabled && buffetGain > 0.01f)
         {
             float turnRateSum = MathF.Abs(processed.RollRateDegPerSec) + MathF.Abs(processed.PitchRateDegPerSec);
             float highGRateBuffet = turnRateSum > 140f
@@ -346,7 +348,7 @@ public sealed class StickFfbSynthesizer
 
         // 5) Optional Subtle Dynamic G-Load Stick Weight (light resistance proportional to turn/pitch Gs)
         float gLoadGain = System.Math.Clamp(settings.DynamicGLoadGain, 0f, 2f);
-        if (motionEnabled && !isRacing && gLoadGain > 0.01f && processed.IsSessionRunning && (processed.IsFlightRumbleActive || boostActive || MathF.Abs(raw.PitchDegrees) > 3f || MathF.Abs(raw.RollDegrees) > 3f))
+        if (effectiveMotionEnabled && !isRacing && gLoadGain > 0.01f && processed.IsSessionRunning && (processed.IsFlightRumbleActive || boostActive || MathF.Abs(raw.PitchDegrees) > 3f || MathF.Abs(raw.RollDegrees) > 3f))
         {
             float targetLoadX = System.Math.Clamp(processed.SwayG * 0.14f, -0.30f, 0.30f) * gLoadGain;
             float targetLoadY = System.Math.Clamp(-processed.HeaveG * 0.12f - processed.SurgeG * 0.08f, -0.32f, 0.32f) * gLoadGain * pitchSign;

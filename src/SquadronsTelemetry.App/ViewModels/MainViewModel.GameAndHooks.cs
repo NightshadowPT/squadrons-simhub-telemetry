@@ -1,0 +1,1140 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using SquadronsTelemetry.Core.Models;
+using SquadronsTelemetry.Windows.Memory;
+using SquadronsTelemetry.Windows.SimHub;
+
+namespace SquadronsTelemetry.App.ViewModels;
+
+public sealed partial class MainViewModel
+{
+    public string PerShipAutosaveStatus
+    {
+        get => _perShipAutosaveStatus;
+        private set { _perShipAutosaveStatus = value; OnPropertyChanged(); }
+    }
+
+    // ── Game Selection (1:1 Tied to Game's Valid Hook + Per-Game Tuning Switch) ─
+    public IReadOnlyList<GameProfile> GameProfiles => GameProfileCatalog.Profiles;
+
+    public GameProfile SelectedGameProfile
+    {
+        get => _selectedGameProfile;
+        set
+        {
+            if (value == null || _selectedGameProfile.Id == value.Id)
+                return;
+
+            string outgoingGameId = _selectedGameProfile.Id;
+
+            // Save outgoing game's active ship joystick profile before switching games
+            Config.SaveActiveShipHotasProfile(outgoingGameId);
+
+            // Switch per-game Motion, Stick FFB, and Impact tuning cleanly
+            bool restoredTuning;
+            _suppressTuningAutosave = true;
+            try
+            {
+                restoredTuning = Config.SwitchGameTuningProfile(outgoingGameId, value.Id, saveOutgoing: true);
+                if (!restoredTuning)
+                {
+                    // Apply genre-appropriate safety limits for first-time visit to this game
+                    Config.Tuning.UseSpaceRollFolding = value.UseSpaceRollFolding;
+                    Config.Tuning.MaxPitchAngleDeg = value.DefaultMaxPitchDeg;
+                    Config.Tuning.MaxRollAngleDeg = value.DefaultMaxRollDeg;
+                    Config.Tuning.MaxGForceClamp = value.DefaultMaxGClamp;
+                }
+            }
+            finally
+            {
+                _suppressTuningAutosave = false;
+            }
+
+            _selectedGameProfile = value;
+            Config.ActiveGameId = value.Id;
+
+            // Update vehicle presets & restore last-flown ship + per-ship joystick profile for this game
+            RefreshVehiclePresetsForProfile(value, preserveExistingIfValid: false);
+
+            // Populate memory profile defaults for this game
+            Config.MemoryProfile.Name = value.DisplayName;
+            Config.MemoryProfile.ProcessName = value.ProcessNames.FirstOrDefault() ?? "starwarssquadrons";
+            Config.MemoryProfile.BaseOffsetHex = value.DefaultBaseOffsetHex;
+            Config.MemoryProfile.PointerOffsetsHex = value.DefaultPointerOffsetsHex;
+            Config.MemoryProfile.SwapFrostbiteXZAxes = value.SwapXZAxes;
+            Config.MemoryProfile.MatrixLayout = TransformMatrixLayout.Auto;
+            Config.MemoryProfile.DirectMatrixAddressHex = string.Empty;
+            _memorySource.ForceReResolve();
+
+            // 1:1 tie: automatically activate this game's primary/saved hook!
+            TelemetrySourceMode gameMode = ResolveModeForGame(value);
+            _selectedConnectionOption = value.GetOptionOrDefault(gameMode);
+
+            if (!_isTestRigMode)
+                _engine.SetActiveSource(_selectedConnectionOption.Mode);
+
+            // Keep Test Rig maneuver aligned to the new game's genre (smooth cosine crossfade)
+            if (value.Genre == GameGenre.ArcadeRacing &&
+                ActiveManeuver is not (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble or SimulatorManeuver.ManualSliders))
+            {
+                ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
+            }
+            else if (value.Genre != GameGenre.ArcadeRacing &&
+                     ActiveManeuver is (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble))
+            {
+                ActiveManeuver = SimulatorManeuver.DogfightOrbit;
+            }
+
+            _flightModelSource.ResetFlightState();
+            _engine.ImpactDetector.Screen.ResetShieldTracker();
+            _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
+            UpdateForegroundFocusCache(force: true);
+            FlushAutosaveNow();
+
+            TuningAutosaveStatus = restoredTuning
+                ? $"Loaded saved tuning profile for {value.DisplayName}"
+                : $"Per-Game Tuning Auto-Save: Active ({value.DisplayName})";
+
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(GameConnectionOptions));
+            OnPropertyChanged(nameof(SelectedConnectionOption));
+            OnPropertyChanged(nameof(ImpactShieldRegionSummary));
+            OnPropertyChanged(nameof(IsIdleStandbyEnabled));
+            OnPropertyChanged(nameof(IsSingleUnderSeatLayout));
+            OnPropertyChanged(nameof(ButtKickerLayoutHintText));
+            OnPropertyChanged(nameof(OutputGateLiveReadout));
+            OnPropertyChanged(nameof(ControlsPillState));
+            OnPropertyChanged(nameof(ControlsPillText));
+            NotifyContextAwarePanelsAndLabels();
+            OnPropertyChanged(nameof(Config));
+            SaveBanner = $"Active Game: {value.DisplayName} → {_selectedConnectionOption.DisplayName}";
+        }
+    }
+
+    public IReadOnlyList<GameConnectionOption> GameConnectionOptions => _selectedGameProfile.ConnectionOptions;
+
+    public GameConnectionOption SelectedConnectionOption
+    {
+        get => _selectedConnectionOption;
+        set
+        {
+            if (value == null || _selectedConnectionOption.Mode == value.Mode)
+                return;
+
+            _selectedConnectionOption = value;
+            Config.PerGameConnectionModes[_selectedGameProfile.Id] = value.Mode;
+
+            // Picking a hook method applies it directly (exiting Test Rig Mode if active)
+            if (_isTestRigMode)
+            {
+                _isTestRigMode = false;
+                OnPropertyChanged(nameof(IsTestRigMode));
+                OnPropertyChanged(nameof(TestRigButtonText));
+                OnPropertyChanged(nameof(IsManualSimMode));
+            }
+
+            _engine.SetActiveSource(value.Mode);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ControlsPillState));
+            OnPropertyChanged(nameof(ControlsPillText));
+            NotifyContextAwarePanelsAndLabels();
+            SaveBanner = $"Connection method: {value.DisplayName}";
+        }
+    }
+
+    // ── Dedicated Top-Bar Test Rig Mode Toggle ────────────────────────────────
+    public bool IsTestRigMode
+    {
+        get => _isTestRigMode;
+        set
+        {
+            if (_isTestRigMode == value)
+                return;
+
+            _isTestRigMode = value;
+            if (_isTestRigMode)
+            {
+                if (_selectedGameProfile.Genre == GameGenre.ArcadeRacing &&
+                    ActiveManeuver is not (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble or SimulatorManeuver.ManualSliders))
+                {
+                    _simSource.ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
+                    OnPropertyChanged(nameof(ActiveManeuver));
+                }
+                _simSource.ResetToFlat();
+                _engine.SetActiveSource(TelemetrySourceMode.TestSimulator);
+                SaveBanner = "Test Rig Mode ON — safely testing motion maneuvers from flat";
+            }
+            else
+            {
+                _engine.SetActiveSource(_selectedConnectionOption.Mode);
+                SaveBanner = $"Test Rig Mode OFF — connected to {_selectedConnectionOption.DisplayName}";
+            }
+
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TestRigButtonText));
+            OnPropertyChanged(nameof(ActiveConnectionSummary));
+            OnPropertyChanged(nameof(IsManualSimMode));
+            OnPropertyChanged(nameof(ControlsPillState));
+            OnPropertyChanged(nameof(ControlsPillText));
+        }
+    }
+
+    public string TestRigButtonText => IsTestRigMode ? "TEST RIG: ON" : "TEST RIG MODE";
+    public bool IsManualSimMode => IsTestRigMode && ActiveManeuver == SimulatorManeuver.ManualSliders;
+
+    public string ActiveConnectionSummary => IsTestRigMode
+        ? $"TEST RIG MODE ({ActiveManeuver}) — click 'TEST RIG: ON' to return to {_selectedGameProfile.DisplayName}"
+        : $"{_selectedGameProfile.GenreDisplayName}  •  {_selectedConnectionOption.DisplayName}";
+
+    // ── Context-Aware Tab 2 Panel Visibility (ONLY show active game's hook!) ─
+    public bool ShowMameHookPanel =>
+        _selectedGameProfile.Id == "mame_arcade_racing" &&
+        _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook;
+
+    public bool ShowAceCombatHookPanel =>
+        (_selectedGameProfile.Id == "ace_combat_7" || _selectedGameProfile.Id == "ace_combat_8") &&
+        _selectedConnectionOption.Mode == TelemetrySourceMode.ExternalHookUdp;
+
+    public bool ShowWingCommanderSagaPanel =>
+        _selectedGameProfile.Id == "wing_commander" &&
+        _selectedConnectionOption.Mode == TelemetrySourceMode.ExternalHookUdp;
+
+    public bool ShowMemoryReaderPanel =>
+        _selectedConnectionOption.Mode == TelemetrySourceMode.MemoryReader;
+
+    public bool ShowControllerPhysicsPanel =>
+        _selectedConnectionOption.Mode == TelemetrySourceMode.ControllerPhysics;
+
+    public bool ShowFlightAxes => _selectedGameProfile.Genre != GameGenre.ArcadeRacing;
+    public bool ShowBrakeAxis => _selectedGameProfile.Genre != GameGenre.SpaceFlight;
+
+    public string AceCombatHookHeader => _selectedGameProfile.Id == "ace_combat_8"
+        ? "ACE COMBAT 8: WINGS OF THEVE — UE5 DIRECT TELEMETRY HOOK (EXPERIMENTAL)"
+        : "ACE COMBAT 7: SKIES UNKNOWN — UE4SS DIRECT TELEMETRY HOOK";
+
+    public string AceCombatHookSteps => _selectedGameProfile.Id == "ace_combat_8"
+        ? "1. Install UE4SS (UE5 build) + LuaSocket into <Steam>\\steamapps\\common\\ACE COMBAT 8\\Game\\Binaries\\Win64\\\n" +
+          "2. Click 'Open Hooks Folder' below, copy hooks\\unreal\\ac8_telemetry_hook.lua into ue4ss\\Mods\\SimHubTelemetry\\Scripts\\main.lua\n" +
+          "3. Create an empty enabled.txt file inside ue4ss\\Mods\\SimHubTelemetry\\ and launch Ace Combat 8 (single-player)."
+        : "1. Install UE4SS + LuaSocket into <Steam>\\steamapps\\common\\ACE COMBAT 7\\Game\\Binaries\\Win64\\\n" +
+          "2. Click 'Open Hooks Folder' below, copy hooks\\unreal\\ac7_telemetry_hook.lua into ue4ss\\Mods\\SimHubTelemetry\\Scripts\\main.lua\n" +
+          "3. Create an empty enabled.txt file inside ue4ss\\Mods\\SimHubTelemetry\\ and launch Ace Combat 7.";
+
+    // ── Live Hook Diagnostics (MAME TCP & External Hook UDP) ─────────────────
+    public bool IsMameHookConnected => _mameSource.IsHookConnected;
+    public string MameActiveRomName => string.IsNullOrWhiteSpace(_mameSource.ActiveRomName) ? "None" : _mameSource.ActiveRomName;
+    public string MamePacketRateText => $"{_mameSource.PacketRateHz:F1} Hz";
+    public string MameDetectedInputsSummary => string.IsNullOrWhiteSpace(_mameSource.DetectedInputsSummary) ? "None" : _mameSource.DetectedInputsSummary;
+
+    public string MameHookStatusText => _mameSource.IsHookConnected
+        ? $"CONNECTED — ROM: {MameActiveRomName} ({MamePacketRateText} on TCP :{Config.Hooks.MameTcpPort})"
+        : $"Waiting for MAME on TCP 127.0.0.1:{Config.Hooks.MameTcpPort} — launch with: mame.exe -plugin simhub_bridge outrun";
+
+    public bool IsExternalHookConnected => _externalUdpSource.IsHookConnected;
+    public string ExternalHookLastGameName => string.IsNullOrWhiteSpace(_externalUdpSource.LastGameName) ? "None" : _externalUdpSource.LastGameName;
+    public string ExternalHookLastVehicleName => string.IsNullOrWhiteSpace(_externalUdpSource.LastVehicleName) ? "None" : _externalUdpSource.LastVehicleName;
+    public string ExternalHookPacketRateText => $"{_externalUdpSource.PacketRateHz:F1} Hz";
+
+    public string ExternalHookStatusText => _externalUdpSource.IsHookConnected
+        ? $"CONNECTED — {ExternalHookLastGameName} / {ExternalHookLastVehicleName} ({ExternalHookPacketRateText} on UDP :{Config.Hooks.ExternalUdpPort})"
+        : $"Listening on UDP 127.0.0.1:{Config.Hooks.ExternalUdpPort} — waiting for {_selectedGameProfile.DisplayName} hook";
+
+    // ── Vehicle Presets & Controller Axis Labels ──────────────────────────────
+    public ObservableCollection<string> VehiclePresetNames { get; } = new();
+
+    public string SelectedVehiclePresetName
+    {
+        get => Config.Hotas.ShipPresetName;
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value) || Config.Hotas.ShipPresetName == value)
+                return;
+
+            _suppressHotasAutosave = true;
+            bool restored;
+            try
+            {
+                restored = Config.SwitchShipHotasProfile(
+                    _selectedGameProfile.Id,
+                    value,
+                    saveOutgoing: true,
+                    defaultInvertPitch: _selectedGameProfile.DefaultInvertPitch,
+                    defaultInvertRoll: _selectedGameProfile.DefaultInvertRoll);
+            }
+            finally
+            {
+                _suppressHotasAutosave = false;
+            }
+
+            FlushAutosaveNow();
+            PerShipAutosaveStatus = restored
+                ? $"Loaded saved joystick profile for {value}"
+                : $"Auto-saving joystick profile for {value}";
+            SaveBanner = PerShipAutosaveStatus;
+            if (IsListeningForBind)
+                CancelBindListen();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Config));
+            NotifyActionBindingDisplayProperties();
+        }
+    }
+
+    public Array SimulatorManeuvers { get; } = Enum.GetValues(typeof(SimulatorManeuver));
+    public Array MatrixLayouts { get; } = Enum.GetValues(typeof(TransformMatrixLayout));
+    public string[] AxisSlotNames { get; } = ["Axis 0 (X)", "Axis 1 (Y)", "Axis 2 (Z / Throttle)", "Axis 3 (Rz / Twist)", "Axis 4 (U / Brake)", "Axis 5 (V)"];
+
+    public ObservableCollection<string> DetectedDevices { get; } = new();
+    public ObservableCollection<MatrixCandidate> ScannerCandidates { get; } = new();
+
+    private string _globalHotkeyLabel = "F9";
+    public string GlobalHotkeyLabel => _globalHotkeyLabel;
+    public string AutoDetectButtonText => IsScanning
+        ? "CANCEL AUTO-DETECT"
+        : $"AUTO-DETECT SHIP (HANDS-FREE) [{_globalHotkeyLabel}]";
+
+    public void SetGlobalHotkeyLabel(string label)
+    {
+        _globalHotkeyLabel = string.IsNullOrWhiteSpace(label) ? "F9" : label;
+        OnPropertyChanged(nameof(GlobalHotkeyLabel));
+        OnPropertyChanged(nameof(AutoDetectButtonText));
+    }
+
+    public void TriggerGlobalAutoDetect()
+    {
+        if (IsScanning)
+            return;
+
+        // If the selected game supports Direct Memory Reader (e.g., Rebel Galaxy Outlaw / Squadrons), switch to it automatically!
+        var memOpt = _selectedGameProfile.ConnectionOptions.FirstOrDefault(o => o.Mode == TelemetrySourceMode.MemoryReader);
+        if (memOpt != null)
+            SelectedConnectionOption = memOpt;
+
+        _ = AutoDetectShipAsync();
+    }
+
+    // ── 1-Click Listen-to-Bind Action Button & Throttle Axis State ───────────
+    public bool IsListeningForBind => _listeningBindSlot != ActionBindSlot.None;
+    public bool IsListeningBtn1 => _listeningBindSlot == ActionBindSlot.PrimaryFire;
+    public bool IsListeningBtn2 => _listeningBindSlot == ActionBindSlot.Boost;
+    public bool IsListeningBtn3 => _listeningBindSlot == ActionBindSlot.Drift;
+    public bool IsListeningBtn4 => _listeningBindSlot == ActionBindSlot.AuxFire;
+    public bool IsListeningThrottle => _listeningBindSlot == ActionBindSlot.ThrottleAxis;
+
+    public string ThrottleBindButtonText => IsListeningThrottle
+        ? "MOVE THROTTLE..."
+        : HotasBindingSettings.FormatThrottleBindingDisplay(Config.Hotas.ThrottleDeviceName, Config.Hotas.ThrottleDirectInputAxisIndex);
+
+    public string Btn1BindingDisplay => IsListeningBtn1
+        ? "PRESS BTN / KEY..."
+        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.PrimaryFireButton, Config.Hotas.PrimaryFireKeyVk, Config.Hotas.PrimaryFireJoystickIndex, Config.Hotas.JoystickIndex, Config.Hotas.PrimaryFireDeviceName);
+    public string Btn2BindingDisplay => IsListeningBtn2
+        ? "PRESS BTN / KEY..."
+        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.BoostButton, Config.Hotas.BoostKeyVk, Config.Hotas.BoostJoystickIndex, Config.Hotas.JoystickIndex, Config.Hotas.BoostDeviceName);
+    public string Btn3BindingDisplay => IsListeningBtn3
+        ? "PRESS BTN / KEY..."
+        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.DriftButton, Config.Hotas.DriftKeyVk, Config.Hotas.DriftJoystickIndex, Config.Hotas.JoystickIndex, Config.Hotas.DriftDeviceName);
+    public string Btn4BindingDisplay => IsListeningBtn4
+        ? "PRESS BTN / KEY..."
+        : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.AuxFireButton, Config.Hotas.AuxFireKeyVk, Config.Hotas.AuxFireJoystickIndex, Config.Hotas.JoystickIndex, Config.Hotas.AuxFireDeviceName);
+
+    public string BindListenHintText => IsListeningThrottle
+        ? "Listening for Throttle Axis — slide your VKB STECS / USB throttle lever forward or back (Esc cancels)..."
+        : (IsListeningForBind
+            ? $"Listening for {GetBindSlotDisplayName(_listeningBindSlot)} — press ANY button/hat on ANY USB stick/throttle (AB9, VKB STECS, etc.) or keyboard key (Esc cancels)..."
+            : "Click any action button below (or Detect Throttle above), then press a button/lever on ANY USB controller (AB9, VKB STECS, etc.) or keyboard key (auto-saves per ship).");
+
+    // ── Genre-Aware Dynamic Labels ────────────────────────────────────────────
+    public bool IsRacingGenre => _liveFrame.Genre == GameGenre.ArcadeRacing || _selectedGameProfile.Genre == GameGenre.ArcadeRacing;
+    public string BoostOrNitroLabel => IsRacingGenre ? "NITRO / TURBO" : (_selectedGameProfile.Genre == GameGenre.CombatJet ? "AFTERBURNER" : "BOOST");
+    public string DriftOrSkidLabel => IsRacingGenre ? "TIRE SKID" : "DRIFT";
+    public string WeaponOrOffRoadLabel => IsRacingGenre ? "OFF-ROAD" : "GUNS";
+    public string MissileOrShiftLabel => IsRacingGenre ? "ABS / SLIP" : "MISSILES";
+    public string BoostBarLabel => IsRacingGenre ? "SKID / SLIP" : "BOOST CAP";
+    public string VehiclePresetLabel => IsRacingGenre
+        ? "Car / Bike Preset (sends VehicleId to SimHub):"
+        : (_selectedGameProfile.Genre == GameGenre.CombatJet ? "Fighter Jet Preset (sends VehicleId to SimHub):" : "Starfighter Preset (sends VehicleId to SimHub):");
+
+    public string RollOrSteerAxisLabel => IsRacingGenre ? "Steering Wheel Axis Slot" : "Roll Axis Slot";
+    public string RollOrSteerInvertLabel => IsRacingGenre ? "Invert Steering" : "Invert Roll";
+    public string ThrottleOrGasAxisLabel => IsRacingGenre ? "Gas Pedal Axis Slot" : "Throttle Axis Slot";
+    public string ThrottleOrGasInvertLabel => IsRacingGenre ? "Invert Gas Pedal" : "Invert Throttle";
+    public string BrakeOrAirbrakeLabel => IsRacingGenre ? "Brake Pedal Axis Slot" : "Airbrake Axis Slot";
+    public string Btn1Label => IsRacingGenre ? "Shift Up Btn" : "Primary Fire Btn";
+    public string Btn2Label => IsRacingGenre ? "Nitro / Turbo Btn" : "Boost / AB Btn";
+    public string Btn3Label => IsRacingGenre ? "High Gear / Skid" : "Drift Btn";
+    public string Btn4Label => IsRacingGenre ? "Shift Down Btn" : "Missiles / Fire 2";
+
+    public string ShakerFLLabel => IsRacingGenre ? "FL ROAD / SKID (SUSP FL)" : "FL CANNON / MISSILE (SUSP FL)";
+    public string ShakerFRLabel => IsRacingGenre ? "FR ROAD / SKID (SUSP FR)" : "FR CANNON / MISSILE (SUSP FR)";
+    public string ShakerRLLabel => IsRacingGenre ? "RL BUTTKICKER (SUSP RL)" : "RL THRUSTER / HUM (SUSP RL)";
+    public string ShakerRRLabel => IsRacingGenre ? "RR BUTTKICKER (SUSP RR)" : "RR THRUSTER / HUM (SUSP RR)";
+
+    // ── Simulator Controls ────────────────────────────────────────────────────
+    public SimulatorManeuver ActiveManeuver
+    {
+        get => _simSource.ActiveManeuver;
+        set
+        {
+            if (_simSource.ActiveManeuver != value)
+            {
+                _simSource.ActiveManeuver = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsManualSimMode));
+                OnPropertyChanged(nameof(ActiveConnectionSummary));
+            }
+        }
+    }
+
+    public double ManualPitch { get => _simSource.ManualPitchDeg; set { _simSource.ManualPitchDeg = (float)value; OnPropertyChanged(); } }
+    public double ManualRoll { get => _simSource.ManualRollDeg; set { _simSource.ManualRollDeg = (float)value; OnPropertyChanged(); } }
+    public double ManualYaw { get => _simSource.ManualYawDeg; set { _simSource.ManualYawDeg = (float)value; OnPropertyChanged(); } }
+    public double ManualSurgeG { get => _simSource.ManualSurgeG; set { _simSource.ManualSurgeG = (float)value; OnPropertyChanged(); } }
+    public double ManualSwayG { get => _simSource.ManualSwayG; set { _simSource.ManualSwayG = (float)value; OnPropertyChanged(); } }
+    public double ManualHeaveG { get => _simSource.ManualHeaveG; set { _simSource.ManualHeaveG = (float)value; OnPropertyChanged(); } }
+    public double ManualThrottle { get => _simSource.ManualThrottle; set { _simSource.ManualThrottle = (float)value; OnPropertyChanged(); } }
+    public bool ManualBoost { get => _simSource.ManualBoost; set { _simSource.ManualBoost = value; OnPropertyChanged(); } }
+    public bool ManualWeapons { get => _simSource.ManualWeapons; set { _simSource.ManualWeapons = value; OnPropertyChanged(); } }
+
+    // ── Memory Diagnostics & Scanner ──────────────────────────────────────────
+    public string MemoryAttachedInfo => _memorySource.AttachedProcessId is int pid
+        ? $"PID {pid} | Matrix: 0x{_memorySource.CurrentMatrixAddress.ToInt64():X12}"
+        : "Not Attached";
+
+    private bool _isScanning;
+    public bool IsScanning
+    {
+        get => _isScanning;
+        set
+        {
+            _isScanning = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(AutoDetectButtonText));
+            ScanMemoryCommand.RaiseCanExecuteChanged();
+            FilterMemoryCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private double _scanProgress;
+    public double ScanProgress { get => _scanProgress; set { _scanProgress = value; OnPropertyChanged(); } }
+
+    private string _scannerStatus = "Launch your game into space flight, then press F9 in-game (or click Auto-Detect Ship and switch to the game) and pitch/roll for ~6s!";
+    public string ScannerStatus { get => _scannerStatus; set { _scannerStatus = value; OnPropertyChanged(); } }
+
+    private MatrixCandidate? _selectedCandidate;
+    public MatrixCandidate? SelectedCandidate
+    {
+        get => _selectedCandidate;
+        set { _selectedCandidate = value; OnPropertyChanged(); LockCandidateCommand.RaiseCanExecuteChanged(); }
+    }
+
+    private string _mameInstallMessage = "Point to your MAME folder (containing mame.exe) and click '1-Click Install MAME Plugin'.";
+    public string MameInstallMessage { get => _mameInstallMessage; set { _mameInstallMessage = value; OnPropertyChanged(); } }
+
+    private TelemetrySourceMode ResolveModeForGame(GameProfile profile)
+    {
+        if (Config.PerGameConnectionModes.TryGetValue(profile.Id, out var saved) &&
+            profile.ConnectionOptions.Any(o => o.Mode == saved))
+        {
+            return saved;
+        }
+        return profile.RecommendedSource;
+    }
+
+    private void RefreshVehiclePresetsForProfile(GameProfile profile, bool preserveExistingIfValid)
+    {
+        VehiclePresetNames.Clear();
+        foreach (var v in profile.Vehicles)
+            VehiclePresetNames.Add(v.Name);
+
+        string? chosenShip = null;
+        if (preserveExistingIfValid &&
+            VehiclePresetNames.Any(n => n.Equals(Config.Hotas.ShipPresetName, StringComparison.OrdinalIgnoreCase)))
+        {
+            chosenShip = VehiclePresetNames.First(n => n.Equals(Config.Hotas.ShipPresetName, StringComparison.OrdinalIgnoreCase));
+        }
+        else if (Config.PerGameLastShipPreset.TryGetValue(profile.Id, out string? lastShip) &&
+                 VehiclePresetNames.Any(n => n.Equals(lastShip, StringComparison.OrdinalIgnoreCase)))
+        {
+            chosenShip = VehiclePresetNames.First(n => n.Equals(lastShip, StringComparison.OrdinalIgnoreCase));
+        }
+        else if (profile.Vehicles.Count > 0)
+        {
+            chosenShip = profile.Vehicles[0].Name;
+        }
+
+        if (!string.IsNullOrWhiteSpace(chosenShip))
+        {
+            _suppressHotasAutosave = true;
+            bool restored;
+            try
+            {
+                restored = Config.SwitchShipHotasProfile(
+                    profile.Id,
+                    chosenShip,
+                    saveOutgoing: false,
+                    defaultInvertPitch: profile.DefaultInvertPitch,
+                    defaultInvertRoll: profile.DefaultInvertRoll);
+            }
+            finally
+            {
+                _suppressHotasAutosave = false;
+            }
+            PerShipAutosaveStatus = restored
+                ? $"Auto-Save ON — Loaded profile for {chosenShip}"
+                : $"Auto-Save ON — Active ship: {chosenShip}";
+        }
+
+        OnPropertyChanged(nameof(SelectedVehiclePresetName));
+        NotifyActionBindingDisplayProperties();
+    }
+
+    private void NotifyContextAwarePanelsAndLabels()
+    {
+        OnPropertyChanged(nameof(ActiveConnectionSummary));
+        OnPropertyChanged(nameof(ShowMameHookPanel));
+        OnPropertyChanged(nameof(ShowAceCombatHookPanel));
+        OnPropertyChanged(nameof(ShowWingCommanderSagaPanel));
+        OnPropertyChanged(nameof(ShowMemoryReaderPanel));
+        OnPropertyChanged(nameof(ShowControllerPhysicsPanel));
+        OnPropertyChanged(nameof(ShowFlightAxes));
+        OnPropertyChanged(nameof(ShowBrakeAxis));
+        OnPropertyChanged(nameof(AceCombatHookHeader));
+        OnPropertyChanged(nameof(AceCombatHookSteps));
+        OnPropertyChanged(nameof(IsRacingGenre));
+        OnPropertyChanged(nameof(BoostOrNitroLabel));
+        OnPropertyChanged(nameof(DriftOrSkidLabel));
+        OnPropertyChanged(nameof(WeaponOrOffRoadLabel));
+        OnPropertyChanged(nameof(MissileOrShiftLabel));
+        OnPropertyChanged(nameof(BoostBarLabel));
+        OnPropertyChanged(nameof(VehiclePresetLabel));
+        OnPropertyChanged(nameof(RollOrSteerAxisLabel));
+        OnPropertyChanged(nameof(RollOrSteerInvertLabel));
+        OnPropertyChanged(nameof(ThrottleOrGasAxisLabel));
+        OnPropertyChanged(nameof(ThrottleOrGasInvertLabel));
+        OnPropertyChanged(nameof(BrakeOrAirbrakeLabel));
+        OnPropertyChanged(nameof(Btn1Label));
+        OnPropertyChanged(nameof(Btn2Label));
+        OnPropertyChanged(nameof(Btn3Label));
+        OnPropertyChanged(nameof(Btn4Label));
+        OnPropertyChanged(nameof(ShakerFLLabel));
+        OnPropertyChanged(nameof(ShakerFRLabel));
+        OnPropertyChanged(nameof(ShakerRLLabel));
+        OnPropertyChanged(nameof(ShakerRRLabel));
+    }
+
+    private void InstallMamePlugin()
+    {
+        var result = MamePluginInstallerService.InstallMamePlugin(Config.Hooks.MameInstallPath);
+        MameInstallMessage = result.Message;
+        if (result.Success)
+        {
+            Config.Save(_configPath);
+            SaveBanner = "MAME simhub_bridge Lua plugin installed & enabled in plugin.ini!";
+        }
+    }
+
+    private void OpenHooksFolder()
+    {
+        MamePluginInstallerService.OpenHooksFolderInExplorer();
+    }
+
+    private async Task AutoDetectOrCancelAsync()
+    {
+        if (IsScanning)
+        {
+            _scanCts?.Cancel();
+            ScannerStatus = "Auto-Detect canceled.";
+            return;
+        }
+
+        await AutoDetectShipAsync();
+    }
+
+    private async Task AutoDetectShipAsync()
+    {
+        _scanCts?.Cancel();
+        _scanCts = new CancellationTokenSource();
+        IsScanning = true;
+        ScanProgress = 0;
+
+        try
+        {
+            var progress = new Progress<(double ProgressPct, string Status)>(p =>
+            {
+                ScanProgress = p.ProgressPct;
+                ScannerStatus = p.Status;
+            });
+
+            var result = await _scanner.AutoDetectPlayerShipAsync(
+                Config.MemoryProfile.ProcessName,
+                _selectedGameProfile.ProcessNames,
+                Config.MemoryProfile.SwapFrostbiteXZAxes,
+                Config.MemoryProfile.MatrixLayout,
+                () => _inputReader.ReadInput(Config.Hotas),
+                Config.MemoryProfile.PlayAutoDetectChime,
+                progress,
+                _scanCts.Token);
+
+            _rawCandidates = result.RankedCandidates;
+            ScannerCandidates.Clear();
+            foreach (var c in result.RankedCandidates)
+                ScannerCandidates.Add(c);
+
+            ScannerStatus = result.Status;
+
+            if (result.Success && result.BestCandidate != null)
+            {
+                SelectedCandidate = result.BestCandidate;
+                Config.MemoryProfile.DirectMatrixAddressHex = result.BestCandidate.AddressHex;
+                Config.MemoryProfile.MatrixLayout = result.BestCandidate.Layout;
+                OnPropertyChanged(nameof(Config));
+
+                var memOpt = _selectedGameProfile.ConnectionOptions.FirstOrDefault(o => o.Mode == TelemetrySourceMode.MemoryReader);
+                if (memOpt != null)
+                    SelectedConnectionOption = memOpt;
+
+                _memorySource.ForceReResolve();
+                SaveConfig();
+                SaveBanner = $"Auto-Locked {result.BestCandidate.AddressHex} [{result.BestCandidate.LayoutTag}]";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ScannerStatus = "Auto-Detect canceled.";
+        }
+        catch (Exception ex)
+        {
+            ScannerStatus = $"Auto-Detect error: {ex.Message}";
+        }
+        finally
+        {
+            IsScanning = false;
+            FilterMemoryCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private async Task ScanInitialAsync()
+    {
+        _scanCts?.Cancel();
+        _scanCts = new CancellationTokenSource();
+        IsScanning = true;
+        ScanProgress = 0;
+        ScannerStatus = $"Sweeping {Config.MemoryProfile.ProcessName} writable heap (Row4x4 + Ogre3D Col4x4)...";
+
+        try
+        {
+            var progress = new Progress<double>(p => ScanProgress = p * 100.0);
+            var (candidates, status) = await _scanner.ScanInitialAsync(
+                Config.MemoryProfile.ProcessName,
+                _selectedGameProfile.ProcessNames,
+                Config.MemoryProfile.SwapFrostbiteXZAxes,
+                Config.MemoryProfile.MatrixLayout,
+                progress,
+                _scanCts.Token);
+
+            _rawCandidates = candidates;
+            ScannerCandidates.Clear();
+            foreach (var c in candidates.Take(150))
+                ScannerCandidates.Add(c);
+
+            ScannerStatus = status;
+        }
+        catch (OperationCanceledException)
+        {
+            ScannerStatus = "Scan canceled.";
+        }
+        catch (Exception ex)
+        {
+            ScannerStatus = $"Scan error: {ex.Message}";
+        }
+        finally
+        {
+            IsScanning = false;
+            FilterMemoryCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private async Task FilterMovingAsync()
+    {
+        _scanCts?.Cancel();
+        _scanCts = new CancellationTokenSource();
+        IsScanning = true;
+        ScannerStatus = "Filtering candidates that moved or rotated smoothly with your ship...";
+
+        try
+        {
+            var (filtered, status) = await _scanner.FilterMovingAsync(
+                Config.MemoryProfile.ProcessName,
+                _selectedGameProfile.ProcessNames,
+                _rawCandidates,
+                Config.MemoryProfile.SwapFrostbiteXZAxes,
+                ct: _scanCts.Token);
+
+            _rawCandidates = filtered;
+            ScannerCandidates.Clear();
+            foreach (var c in filtered.Take(150))
+                ScannerCandidates.Add(c);
+
+            ScannerStatus = status;
+        }
+        catch (OperationCanceledException)
+        {
+            ScannerStatus = "Filter canceled.";
+        }
+        catch (Exception ex)
+        {
+            ScannerStatus = $"Filter error: {ex.Message}";
+        }
+        finally
+        {
+            IsScanning = false;
+            FilterMemoryCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private void LockSelectedCandidate()
+    {
+        if (SelectedCandidate == null)
+            return;
+
+        Config.MemoryProfile.DirectMatrixAddressHex = SelectedCandidate.AddressHex;
+        Config.MemoryProfile.MatrixLayout = SelectedCandidate.Layout;
+        OnPropertyChanged(nameof(Config));
+        var memOpt = _selectedGameProfile.ConnectionOptions.FirstOrDefault(o => o.Mode == TelemetrySourceMode.MemoryReader);
+        if (memOpt != null)
+            SelectedConnectionOption = memOpt;
+        _memorySource.ForceReResolve();
+        ScannerStatus = $"Locked live telemetry to {SelectedCandidate.AddressHex} [{SelectedCandidate.LayoutTag}]!";
+        SaveConfig();
+    }
+
+    private void ClearDirectAddress()
+    {
+        Config.MemoryProfile.DirectMatrixAddressHex = string.Empty;
+        OnPropertyChanged(nameof(Config));
+        _memorySource.ForceReResolve();
+        ScannerStatus = "Cleared direct override; using static pointer chain.";
+        SaveConfig();
+    }
+
+    private void OnHotasPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        NotifyActionBindingDisplayProperties();
+        if (_suppressHotasAutosave)
+            return;
+
+        Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+        ScheduleDebouncedAutosave();
+    }
+
+    private void StartBindThrottleAxis()
+    {
+        if (_listeningBindSlot == ActionBindSlot.ThrottleAxis)
+        {
+            CancelBindListen("Throttle axis detection canceled.");
+            return;
+        }
+
+        _inputReader.EndInputCapture();
+        _bindBaseline = null;
+        _inputReader.BeginThrottleAxisCapture();
+        _listeningBindSlot = ActionBindSlot.ThrottleAxis;
+        _bindListenExpiresUtc = DateTime.UtcNow.AddSeconds(10.0);
+        NotifyActionBindingDisplayProperties();
+        SaveBanner = BindListenHintText;
+    }
+
+    private void ClearBindThrottleAxis()
+    {
+        if (_listeningBindSlot == ActionBindSlot.ThrottleAxis)
+        {
+            _listeningBindSlot = ActionBindSlot.None;
+            _inputReader.EndThrottleAxisCapture();
+        }
+
+        _suppressHotasAutosave = true;
+        try
+        {
+            Config.Hotas.ThrottleDeviceId = string.Empty;
+            Config.Hotas.ThrottleDeviceName = string.Empty;
+            Config.Hotas.ThrottleDirectInputAxisIndex = -1;
+        }
+        finally
+        {
+            _suppressHotasAutosave = false;
+        }
+
+        FlushAutosaveNow();
+        NotifyActionBindingDisplayProperties();
+        SaveBanner = $"Reset throttle axis to primary stick (saved for {Config.Hotas.ShipPresetName})";
+    }
+
+    private void StartBindSlot(object? parameter)
+    {
+        ActionBindSlot slot = ParseBindSlot(parameter);
+        if (slot == ActionBindSlot.None)
+            return;
+
+        // Clicking an already-listening button toggles listening off cleanly
+        if (_listeningBindSlot == slot)
+        {
+            CancelBindListen("Button binding canceled.");
+            return;
+        }
+
+        _inputReader.EndThrottleAxisCapture();
+        _bindBaseline = _inputReader.CaptureAllInputBaselines();
+        _listeningBindSlot = slot;
+        _bindListenExpiresUtc = DateTime.UtcNow.AddSeconds(10.0);
+        NotifyActionBindingDisplayProperties();
+        SaveBanner = BindListenHintText;
+    }
+
+    private void ClearBindSlot(object? parameter)
+    {
+        ActionBindSlot slot = ParseBindSlot(parameter);
+        if (slot == ActionBindSlot.None)
+            return;
+
+        if (_listeningBindSlot == slot)
+        {
+            _listeningBindSlot = ActionBindSlot.None;
+            _bindBaseline = null;
+            _inputReader.EndInputCapture();
+        }
+
+        ApplyClearBind(slot);
+        FlushAutosaveNow();
+        NotifyActionBindingDisplayProperties();
+        SaveBanner = $"Cleared {GetBindSlotDisplayName(slot)} binding (saved for {Config.Hotas.ShipPresetName})";
+    }
+
+    private void CancelBindListen(string? bannerMessage = null)
+    {
+        if (_listeningBindSlot == ActionBindSlot.None)
+            return;
+
+        _listeningBindSlot = ActionBindSlot.None;
+        _bindBaseline = null;
+        _inputReader.EndInputCapture();
+        _inputReader.EndThrottleAxisCapture();
+        NotifyActionBindingDisplayProperties();
+        if (!string.IsNullOrWhiteSpace(bannerMessage))
+            SaveBanner = bannerMessage;
+    }
+
+    /// <summary>
+    /// Handles keyboard presses captured from MainWindow.PreviewKeyDown while listen-to-bind is active.
+    /// Returns true if the key was consumed so WPF buttons/controls do not double-trigger.
+    /// </summary>
+    public bool HandleBindKeyDown(int virtualKey)
+    {
+        if (_listeningBindSlot == ActionBindSlot.None || virtualKey <= 0)
+            return false;
+
+        // Always keep F12 reserved for Soft E-Stop safety!
+        if (virtualKey == 0x7B)
+        {
+            CancelBindListen();
+            return false;
+        }
+
+        if (virtualKey == 0x1B) // Esc cancels
+        {
+            CancelBindListen("Binding canceled.");
+            return true;
+        }
+
+        // Throttle axis capture only binds analog USB axes, not keyboard keys
+        if (_listeningBindSlot == ActionBindSlot.ThrottleAxis)
+            return true;
+
+        ActionBindSlot slot = _listeningBindSlot;
+        _listeningBindSlot = ActionBindSlot.None;
+        _bindBaseline = null;
+        _inputReader.EndInputCapture();
+
+        if (virtualKey == 0x2E || virtualKey == 0x08) // Del / Backspace clears
+        {
+            ApplyClearBind(slot);
+            FlushAutosaveNow();
+            NotifyActionBindingDisplayProperties();
+            SaveBanner = $"Cleared {GetBindSlotDisplayName(slot)} binding (saved for {Config.Hotas.ShipPresetName})";
+            return true;
+        }
+
+        ApplyKeyBind(slot, virtualKey);
+        FlushAutosaveNow();
+        NotifyActionBindingDisplayProperties();
+        string keyName = HotasBindingSettings.FormatVirtualKeyName(virtualKey);
+        SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → Key: {keyName} (saved for {Config.Hotas.ShipPresetName})";
+        return true;
+    }
+
+    private void PollJoystickBindCapture()
+    {
+        if (_listeningBindSlot == ActionBindSlot.None)
+            return;
+
+        if (DateTime.UtcNow >= _bindListenExpiresUtc)
+        {
+            CancelBindListen("Listen timed out — click again to bind.");
+            return;
+        }
+
+        if (_listeningBindSlot == ActionBindSlot.ThrottleAxis)
+        {
+            var movedAxis = _inputReader.PollCapturedThrottleAxis();
+            if (movedAxis is not { } ax)
+                return;
+
+            _listeningBindSlot = ActionBindSlot.None;
+            _inputReader.EndThrottleAxisCapture();
+
+            _suppressHotasAutosave = true;
+            try
+            {
+                Config.Hotas.ThrottleDeviceId = ax.DeviceGuid;
+                Config.Hotas.ThrottleDeviceName = ax.DeviceName;
+                Config.Hotas.ThrottleDirectInputAxisIndex = ax.AxisIndex;
+                if (ax.AxisIndex >= 0 && ax.AxisIndex < AxisSlotNames.Length)
+                    Config.Hotas.ThrottleAxis = ax.AxisIndex;
+            }
+            finally
+            {
+                _suppressHotasAutosave = false;
+            }
+
+            FlushAutosaveNow();
+            NotifyActionBindingDisplayProperties();
+            string label = HotasBindingSettings.FormatThrottleBindingDisplay(ax.DeviceName, ax.AxisIndex);
+            SaveBanner = $"Bound Throttle Axis → {label} (saved for {Config.Hotas.ShipPresetName})";
+            return;
+        }
+
+        if (_bindBaseline == null)
+            return;
+
+        var pressed = _inputReader.DetectNewlyPressedControllerButton(_bindBaseline, Config.Hotas.JoystickIndex);
+        if (pressed is not { } hit)
+            return;
+
+        ActionBindSlot slot = _listeningBindSlot;
+        _listeningBindSlot = ActionBindSlot.None;
+        _bindBaseline = null;
+        _inputReader.EndInputCapture();
+
+        if (hit.VirtualKey > 0)
+        {
+            ApplyKeyBind(slot, hit.VirtualKey);
+            FlushAutosaveNow();
+            NotifyActionBindingDisplayProperties();
+            string keyName = HotasBindingSettings.FormatVirtualKeyName(hit.VirtualKey);
+            SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → Key: {keyName} (saved for {Config.Hotas.ShipPresetName})";
+            return;
+        }
+
+        int joyIndexOverride = hit.WinMmJoystickIndex >= 0 && hit.WinMmJoystickIndex != Config.Hotas.JoystickIndex
+            ? hit.WinMmJoystickIndex
+            : -1;
+
+        ApplyJoystickBind(slot, hit.ButtonNumber, joyIndexOverride, hit.DeviceGuid, hit.DeviceName);
+        FlushAutosaveNow();
+        NotifyActionBindingDisplayProperties();
+
+        string display = HotasBindingSettings.FormatBindingDisplay(
+            hit.ButtonNumber, 0, joyIndexOverride, Config.Hotas.JoystickIndex, hit.DeviceName);
+        SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → {display} (saved for {Config.Hotas.ShipPresetName})";
+    }
+
+    private void ApplyJoystickBind(ActionBindSlot slot, int buttonNumber, int joyIndexOverride, string deviceId, string deviceName)
+    {
+        _suppressHotasAutosave = true;
+        try
+        {
+            switch (slot)
+            {
+                case ActionBindSlot.PrimaryFire:
+                    Config.Hotas.PrimaryFireButton = buttonNumber;
+                    Config.Hotas.PrimaryFireJoystickIndex = joyIndexOverride;
+                    Config.Hotas.PrimaryFireDeviceId = deviceId;
+                    Config.Hotas.PrimaryFireDeviceName = deviceName;
+                    break;
+                case ActionBindSlot.Boost:
+                    Config.Hotas.BoostButton = buttonNumber;
+                    Config.Hotas.BoostJoystickIndex = joyIndexOverride;
+                    Config.Hotas.BoostDeviceId = deviceId;
+                    Config.Hotas.BoostDeviceName = deviceName;
+                    break;
+                case ActionBindSlot.Drift:
+                    Config.Hotas.DriftButton = buttonNumber;
+                    Config.Hotas.DriftJoystickIndex = joyIndexOverride;
+                    Config.Hotas.DriftDeviceId = deviceId;
+                    Config.Hotas.DriftDeviceName = deviceName;
+                    break;
+                case ActionBindSlot.AuxFire:
+                    Config.Hotas.AuxFireButton = buttonNumber;
+                    Config.Hotas.AuxFireJoystickIndex = joyIndexOverride;
+                    Config.Hotas.AuxFireDeviceId = deviceId;
+                    Config.Hotas.AuxFireDeviceName = deviceName;
+                    break;
+            }
+        }
+        finally
+        {
+            _suppressHotasAutosave = false;
+        }
+    }
+
+    private void ApplyKeyBind(ActionBindSlot slot, int virtualKey)
+    {
+        _suppressHotasAutosave = true;
+        try
+        {
+            switch (slot)
+            {
+                case ActionBindSlot.PrimaryFire:
+                    Config.Hotas.PrimaryFireButton = 0;
+                    Config.Hotas.PrimaryFireJoystickIndex = -1;
+                    Config.Hotas.PrimaryFireDeviceId = string.Empty;
+                    Config.Hotas.PrimaryFireDeviceName = string.Empty;
+                    Config.Hotas.PrimaryFireKeyVk = virtualKey;
+                    break;
+                case ActionBindSlot.Boost:
+                    Config.Hotas.BoostButton = 0;
+                    Config.Hotas.BoostJoystickIndex = -1;
+                    Config.Hotas.BoostDeviceId = string.Empty;
+                    Config.Hotas.BoostDeviceName = string.Empty;
+                    Config.Hotas.BoostKeyVk = virtualKey;
+                    break;
+                case ActionBindSlot.Drift:
+                    Config.Hotas.DriftButton = 0;
+                    Config.Hotas.DriftJoystickIndex = -1;
+                    Config.Hotas.DriftDeviceId = string.Empty;
+                    Config.Hotas.DriftDeviceName = string.Empty;
+                    Config.Hotas.DriftKeyVk = virtualKey;
+                    break;
+                case ActionBindSlot.AuxFire:
+                    Config.Hotas.AuxFireButton = 0;
+                    Config.Hotas.AuxFireJoystickIndex = -1;
+                    Config.Hotas.AuxFireDeviceId = string.Empty;
+                    Config.Hotas.AuxFireDeviceName = string.Empty;
+                    Config.Hotas.AuxFireKeyVk = virtualKey;
+                    break;
+            }
+        }
+        finally
+        {
+            _suppressHotasAutosave = false;
+        }
+    }
+
+    private void ApplyClearBind(ActionBindSlot slot)
+    {
+        _suppressHotasAutosave = true;
+        try
+        {
+            switch (slot)
+            {
+                case ActionBindSlot.PrimaryFire:
+                    Config.Hotas.PrimaryFireButton = 0;
+                    Config.Hotas.PrimaryFireJoystickIndex = -1;
+                    Config.Hotas.PrimaryFireDeviceId = string.Empty;
+                    Config.Hotas.PrimaryFireDeviceName = string.Empty;
+                    Config.Hotas.PrimaryFireKeyVk = 0;
+                    break;
+                case ActionBindSlot.Boost:
+                    Config.Hotas.BoostButton = 0;
+                    Config.Hotas.BoostJoystickIndex = -1;
+                    Config.Hotas.BoostDeviceId = string.Empty;
+                    Config.Hotas.BoostDeviceName = string.Empty;
+                    Config.Hotas.BoostKeyVk = 0;
+                    break;
+                case ActionBindSlot.Drift:
+                    Config.Hotas.DriftButton = 0;
+                    Config.Hotas.DriftJoystickIndex = -1;
+                    Config.Hotas.DriftDeviceId = string.Empty;
+                    Config.Hotas.DriftDeviceName = string.Empty;
+                    Config.Hotas.DriftKeyVk = 0;
+                    break;
+                case ActionBindSlot.AuxFire:
+                    Config.Hotas.AuxFireButton = 0;
+                    Config.Hotas.AuxFireJoystickIndex = -1;
+                    Config.Hotas.AuxFireDeviceId = string.Empty;
+                    Config.Hotas.AuxFireDeviceName = string.Empty;
+                    Config.Hotas.AuxFireKeyVk = 0;
+                    break;
+            }
+        }
+        finally
+        {
+            _suppressHotasAutosave = false;
+        }
+    }
+
+    private static ActionBindSlot ParseBindSlot(object? parameter) => parameter?.ToString() switch
+    {
+        "1" => ActionBindSlot.PrimaryFire,
+        "2" => ActionBindSlot.Boost,
+        "3" => ActionBindSlot.Drift,
+        "4" => ActionBindSlot.AuxFire,
+        _ => ActionBindSlot.None
+    };
+
+    private string GetBindSlotDisplayName(ActionBindSlot slot) => slot switch
+    {
+        ActionBindSlot.PrimaryFire => Btn1Label,
+        ActionBindSlot.Boost => Btn2Label,
+        ActionBindSlot.Drift => Btn3Label,
+        ActionBindSlot.AuxFire => Btn4Label,
+        _ => "Action"
+    };
+
+    private void NotifyActionBindingDisplayProperties()
+    {
+        OnPropertyChanged(nameof(IsListeningForBind));
+        OnPropertyChanged(nameof(IsListeningBtn1));
+        OnPropertyChanged(nameof(IsListeningBtn2));
+        OnPropertyChanged(nameof(IsListeningBtn3));
+        OnPropertyChanged(nameof(IsListeningBtn4));
+        OnPropertyChanged(nameof(IsListeningThrottle));
+        OnPropertyChanged(nameof(ThrottleBindButtonText));
+        OnPropertyChanged(nameof(Btn1BindingDisplay));
+        OnPropertyChanged(nameof(Btn2BindingDisplay));
+        OnPropertyChanged(nameof(Btn3BindingDisplay));
+        OnPropertyChanged(nameof(Btn4BindingDisplay));
+        OnPropertyChanged(nameof(BindListenHintText));
+    }
+
+    private void ResetCurrentShipHotas()
+    {
+        var defaults = new HotasBindingSettings();
+        _suppressHotasAutosave = true;
+        try
+        {
+            // Reset flight feel curves & game-default inversions for this ship while preserving hardware axes & buttons
+            Config.Hotas.UseDirectStickCueing = defaults.UseDirectStickCueing;
+            Config.Hotas.StickResponsiveness = defaults.StickResponsiveness;
+            Config.Hotas.ShipInertia = defaults.ShipInertia;
+            Config.Hotas.Deadzone = defaults.Deadzone;
+            Config.Hotas.InvertPitchAxis = _selectedGameProfile.DefaultInvertPitch;
+            Config.Hotas.InvertRollAxis = _selectedGameProfile.DefaultInvertRoll;
+        }
+        finally
+        {
+            _suppressHotasAutosave = false;
+        }
+
+        FlushAutosaveNow();
+        SaveBanner = $"Reset stick feel defaults for {Config.Hotas.ShipPresetName} (hardware axes/buttons preserved)";
+    }
+
+    private void RefreshInputDevices()
+    {
+        DetectedDevices.Clear();
+        foreach (string dev in _inputReader.EnumerateDevices())
+            DetectedDevices.Add(dev);
+        OnPropertyChanged(nameof(ControlsPillState));
+        OnPropertyChanged(nameof(ControlsPillText));
+    }
+}

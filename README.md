@@ -1,8 +1,15 @@
-# Motion Forge (v2.16.0-alpha.4) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
+# Motion Forge (v2.17.0-alpha.1) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
 
-A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **MOZA AB9 / DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, and game hooks into 6DOF motion, stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline**.
+A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **MOZA AB9 / DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, and game hooks into 6DOF motion, stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline** and a **3-mode Telemetry Output Gate**.
 
-> **Direct Download (Ready-to-Run Windows x64 `MotionForge.exe` + All Game Hooks + Full Source):**
+### What's New in v2.17.0-alpha.1
+- **Single Under-Seat ButtKicker Mode + Bundled `MotionForge.siprofile`**: Symmetric Mono routing with smooth 40% transient-priority soft-ducking & soft-knee headroom limiting, plus a ready-to-import SimHub ShakeIt Bass Shakers profile auto-installed with backup by 1-Click Sync (or 1-click **"Open / Import ShakeIt Profile"** in Tab 4).
+- **True 3-Mode Telemetry Output Gate & 10 Hz Focus Monitor**: Choose `Always When Started`, `Only When Game Focused`, or `Game Focused + Playing` (with configurable `5–60 s` idle standby), plus **`Pause Sync`**, live foreground readout, and 1-click **"Use Current Window"** override.
+- **Top-Level 3-Pill Readiness Bar**: Live clickable traffic-light pills (`SimHub` · `Controls` · `Output Gate / Focus`) jump directly to the relevant tab.
+- **Per-Game Auto-Saved Tuning Profiles + JSON Export/Import & Inline Effect Tests**: 500 ms debounced auto-save per game for Motion, Stick FFB & Hit Detection, inline `Test` buttons (`Engine Sweep`, `Gun Burst`, `Missile`, `Afterburner`, `Drift / Skid`, `Hit Impact`), and **10-second Diagnostic Trace** export (`.json` + `.csv`).
+- **Hook Support Tier Badges & Hardened Hooks**: Clear `VERIFIED BUILT-IN`, `MOD HOOK (SETUP REQUIRED)`, and `EXPERIMENTAL` badges, live MAME TCP & External UDP diagnostics, thread-safe UE4SS hooks, OutRun 68000 RAM reads, and automatic `plugin.ini` enablement.
+
+> **Direct Download (Ready-to-Run Windows x64 `MotionForge.exe` + All Game Hooks + ShakeIt Profile + Full Source):**
 > **[Download MotionForge.zip](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
 > *(View [Latest GitHub Release](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/latest))*
 
@@ -12,12 +19,12 @@ A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **MOZA AB9 / Dire
 
 | Game / Series | Genre | Included Hook / Telemetry Modes | Motion, MOZA AB9 FFB & ButtKicker Highlights |
 | :--- | :--- | :--- | :--- |
-| **STAR WARS: Squadrons** | Space Flight | `ControllerPhysics` (100% EAC online-safe) + Offline `MemoryReader` & 4×4 Matrix Scanner | 6DOF dogfighting, 360° space-roll folding, Boost kick, Drift slip, MOZA AB9 gun/missile FFB |
-| **Rebel Galaxy Outlaw** | Space Flight | `ControllerPhysics` (**Per-Ship Auto-Save**, **1-Click Listen-to-Bind Buttons/Keys** + 2nd-order Ship Flight Inertia) + Direct `MemoryReader` | Full ship catalog (`Platypus` → `Coyote`) with **automatic per-ship joystick save/restore**, **MOZA AB9 stick FFB** (machine gun recoil, missile ejection & rocket whoosh, boost, engine hum — gated on `START MOTION`), ambient flight rumble |
-| **Ace Combat 7: Skies Unknown** | Combat Jet | **UE4SS Lua Hook** (`hooks\unreal\ac7_telemetry_hook.lua` → `ExternalHookUdp`) + `ControllerPhysics` | Supersonic high-G turns, afterburner thrust, high-G stall buffet on ButtKicker |
-| **Ace Combat 8: Wings of Theve** | Combat Jet (UE5) | **UE5 UE4SS Lua Hook** (`hooks\unreal\ac8_telemetry_hook.lua` → `ExternalHookUdp`) + `ControllerPhysics` | F-15EX / F-22A / F-35C / Su-57 / ASF-X profiles, afterburner & Mach G-scaling |
-| **Wing Commander Series** | Space Flight | DOSBox WC1–WC4 / Privateer / Prophecy (`ControllerPhysics`) + **WC Saga / FS2Open Hook** (`hooks\wingcommander\wc_telemetry-sct.tbm` → `ExternalHookUdp`) | Classic Hornet / Rapier / Hellcat / Excalibur / Centurion / Vampire profiles |
-| **MAME Arcade Racing (OutRun & Classics)** | Arcade Racing | **1-Click Stock-MAME Lua Plugin** (`hooks\mame\simhub_bridge\` → `MameTcpHook` TCP `20790`) + `ControllerPhysics` (Cannonball / other emulators) | **Car skidding / traction-loss yaw & sway shudder**, braking pitch dive, Low/High gear kick, off-road gravel heave, **speed-proportional ButtKicker road texture**! |
+| **STAR WARS: Squadrons** | Space Flight | `ControllerPhysics` (**Verified Built-In**, 100% EAC online-safe) + Offline `MemoryReader` (**Experimental**) | 6DOF dogfighting, 360° space-roll folding, Boost kick, Drift slip, MOZA AB9 gun/missile FFB |
+| **Rebel Galaxy Outlaw** | Space Flight | `ControllerPhysics` (**Verified Built-In** — Per-Ship Auto-Save, 1-Click Listen-to-Bind + 2nd-order Ship Inertia) + Direct `MemoryReader` (**Experimental**) | Full ship catalog (`Platypus` → `Coyote`) with **automatic per-ship joystick & per-game tuning auto-save**, **MOZA AB9 stick FFB**, ambient flight rumble |
+| **Ace Combat 7: Skies Unknown** | Combat Jet | `ControllerPhysics` (**Verified Built-In**, default / online-safe) + **UE4SS Lua Hook** (**Mod Hook — Setup Required**, `hooks\unreal\ac7_telemetry_hook.lua` → `ExternalHookUdp`) | Supersonic high-G turns, afterburner thrust, high-G stall buffet on ButtKicker |
+| **Ace Combat 8: Wings of Theve** | Combat Jet (UE5) | `ControllerPhysics` (**Verified Built-In**, default / online-safe) + **UE5 UE4SS Lua Hook** (**Experimental**, `hooks\unreal\ac8_telemetry_hook.lua` → `ExternalHookUdp`) | F-15EX / F-22A / F-35C / Su-57 / ASF-X profiles, afterburner & Mach G-scaling |
+| **Wing Commander Series** | Space Flight | DOSBox WC1–WC4 / Privateer / Prophecy (`ControllerPhysics`, **Verified Built-In**) + **WC Saga / FS2Open Hook** (**Experimental**, `hooks\wingcommander\wc_telemetry-sct.tbm` → `ExternalHookUdp`) | Classic Hornet / Rapier / Hellcat / Excalibur / Centurion / Vampire profiles |
+| **MAME Arcade Racing (OutRun & Classics)** | Arcade Racing | **1-Click Stock-MAME Lua Plugin** (**Mod Hook**, `hooks\mame\simhub_bridge\` → `MameTcpHook` TCP `20790`, auto-enables `plugin.ini`) + `ControllerPhysics` (**Verified Built-In**, Cannonball / other emulators) | **OutRun 68000 RAM speed/skid/crash & off-road reads**, car skidding yaw & sway shudder, braking pitch dive, Low/High gear kick, **speed-proportional ButtKicker road texture**! |
 
 ---
 
@@ -49,6 +56,7 @@ MotionForge/
 │   ├── Run-With-Diagnostics.bat              # Diagnostic launcher if needed
 │   ├── simhub/
 │   │   ├── StarWarsSquadrons.simdef          # SimHub 9.11.5+ External Sim definition (multi-game)
+│   │   ├── MotionForge.siprofile             # Pre-tuned SimHub ShakeIt Bass Shakers profile (Mono ButtKicker)
 │   │   ├── Sync-SimHubDefinition.ps1         # Automatic signature sync & installer
 │   │   └── icon.jpg                          # SimHub game tile icon
 │   └── hooks/                                # Shipped game hooks!
@@ -61,7 +69,7 @@ MotionForge/
 │       └── wingcommander/                    # FreeSpace 2 Open hook for Wing Commander Saga
 │           └── wc_telemetry-sct.tbm
 ├── hooks/                                    # Source copies of all game hooks
-├── simhub/                                   # Source copies of .simdef, icon, & sync script
+├── simhub/                                   # Source copies of .simdef, .siprofile, icon, & sync script
 ├── src/                                      # Full C# / .NET 8 WPF source code
 ├── tests/                                    # Automated xUnit test suite
 ├── SquadronsSimHubTelemetry.sln              # Visual Studio / .NET 8 solution

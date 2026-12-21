@@ -15,6 +15,8 @@ namespace SquadronsTelemetry.Core.Sources;
 /// </summary>
 public sealed class MameTcpBridgeSource : ITelemetrySource
 {
+    private const double TimeoutSeconds = 2.0;
+
     private readonly Func<HookSettings> _getHookSettings;
     private readonly object _sync = new();
 
@@ -26,6 +28,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private DateTime _lastPacketUtc = DateTime.MinValue;
     private bool _clientConnected;
     private string _activeRom = string.Empty;
+    private string _detectedInputs = string.Empty;
+    private readonly Queue<DateTime> _packetTimestamps = new();
     private float _prevSpeedMps;
     private float _headingDeg;
     private double _posN;
@@ -39,8 +43,78 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
     public TelemetrySourceMode Mode => TelemetrySourceMode.MameTcpHook;
     public string DisplayName => "MAME Lua Plugin Hook (OutRun & Arcade Racers)";
-    public bool IsMameConnected => _clientConnected && (DateTime.UtcNow - _lastPacketUtc).TotalSeconds < 2.0;
-    public string ActiveRomName => string.IsNullOrEmpty(_activeRom) ? "Waiting for MAME..." : _activeRom;
+
+    public bool IsMameConnected
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _clientConnected &&
+                       _lastPacketUtc != DateTime.MinValue &&
+                       (DateTime.UtcNow - _lastPacketUtc).TotalSeconds < TimeoutSeconds;
+            }
+        }
+    }
+
+    public bool IsHookConnected => IsMameConnected;
+
+    public string ActiveRomName
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return string.IsNullOrEmpty(_activeRom) ? "Waiting for MAME..." : _activeRom;
+            }
+        }
+    }
+
+    public string DetectedInputsSummary
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return string.IsNullOrWhiteSpace(_detectedInputs) ? "None" : _detectedInputs;
+            }
+        }
+    }
+
+    public double PacketRateHz
+    {
+        get
+        {
+            lock (_sync)
+            {
+                if (!_clientConnected || _lastPacketUtc == DateTime.MinValue)
+                    return 0.0;
+
+                DateTime now = DateTime.UtcNow;
+                if ((now - _lastPacketUtc).TotalSeconds >= TimeoutSeconds)
+                {
+                    _packetTimestamps.Clear();
+                    return 0.0;
+                }
+
+                PrunePacketTimestampsLocked(now);
+                return _packetTimestamps.Count;
+            }
+        }
+    }
+
+    public double LastPacketAgeSeconds
+    {
+        get
+        {
+            lock (_sync)
+            {
+                if (_lastPacketUtc == DateTime.MinValue)
+                    return double.PositiveInfinity;
+                return System.Math.Max(0.0, (DateTime.UtcNow - _lastPacketUtc).TotalSeconds);
+            }
+        }
+    }
 
     public void Start()
     {
@@ -74,13 +148,31 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         _cts = null;
         _listener = null;
         _acceptThread = null;
-        _clientConnected = false;
+
+        lock (_sync)
+        {
+            _clientConnected = false;
+            _lastPacketUtc = DateTime.MinValue;
+            _activeRom = string.Empty;
+            _detectedInputs = string.Empty;
+            _latest = new MamePacket();
+            _packetTimestamps.Clear();
+        }
+        _prevSpeedMps = 0f;
+        _headingDeg = 0f;
+        _posN = 0;
+        _posE = 0;
     }
 
     /// <summary>
     /// Parses a single JSON line from MAME's Lua plugin. Public for deterministic unit testing.
     /// </summary>
-    public bool IngestJsonLine(string line)
+    public bool IngestJsonLine(string line) => IngestJsonLine(line, DateTime.UtcNow);
+
+    /// <summary>
+    /// Parses a single JSON line with an explicit UTC timestamp for deterministic testing.
+    /// </summary>
+    public bool IngestJsonLine(string line, DateTime timestampUtc)
     {
         if (string.IsNullOrWhiteSpace(line))
             return false;
@@ -89,13 +181,31 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         {
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return false;
+
+            string currentRom;
+            string currentInputs;
+            lock (_sync)
+            {
+                currentRom = _activeRom;
+                currentInputs = _detectedInputs;
+            }
+
+            string rom = GetStr(root, "rom", currentRom);
+            bool romChanged = !string.Equals(rom, currentRom, StringComparison.OrdinalIgnoreCase);
+            string inputs = GetStr(root, "inputs", romChanged ? string.Empty : currentInputs);
+
+            float rawSpeedKmh = GetFloat(root, "speed_kmh", -1f);
+            if (rawSpeedKmh > 1000f) rawSpeedKmh = 1000f;
 
             var pkt = new MamePacket
             {
-                Rom = GetStr(root, "rom", _activeRom),
+                Rom = rom,
+                Inputs = inputs,
                 InGame = GetBool(root, "in_game", true),
-                SpeedKmh = GetFloat(root, "speed_kmh", -1f),
-                SpeedNorm = GetFloat(root, "speed_norm", 0f),
+                SpeedKmh = rawSpeedKmh,
+                SpeedNorm = System.Math.Clamp(GetFloat(root, "speed_norm", 0f), 0f, 1.5f),
                 Steer = System.Math.Clamp(GetFloat(root, "steer", 0f), -1f, 1f),
                 Throttle = System.Math.Clamp(GetFloat(root, "throttle", 0f), 0f, 1f),
                 Brake = System.Math.Clamp(GetFloat(root, "brake", 0f), 0f, 1f),
@@ -113,8 +223,11 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             {
                 _latest = pkt;
                 _activeRom = pkt.Rom;
-                _lastPacketUtc = DateTime.UtcNow;
+                _detectedInputs = pkt.Inputs;
+                _lastPacketUtc = timestampUtc;
                 _clientConnected = true;
+                _packetTimestamps.Enqueue(timestampUtc);
+                PrunePacketTimestampsLocked(timestampUtc);
             }
             return true;
         }
@@ -126,7 +239,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
     public TelemetryFrame Sample(float dt)
     {
-        dt = System.Math.Clamp(dt, 0.001f, 0.1f);
+        dt = System.Math.Clamp(float.IsFinite(dt) ? dt : 0.016f, 0.001f, 0.1f);
         _simTime += dt;
 
         MamePacket pkt;
@@ -134,7 +247,11 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         lock (_sync)
         {
             pkt = _latest;
-            connected = _clientConnected && (DateTime.UtcNow - _lastPacketUtc).TotalSeconds < 2.0;
+            connected = _clientConnected &&
+                        _lastPacketUtc != DateTime.MinValue &&
+                        (DateTime.UtcNow - _lastPacketUtc).TotalSeconds < TimeoutSeconds;
+            if (!connected)
+                _packetTimestamps.Clear();
         }
 
         int port = _getHookSettings().MameTcpPort;
@@ -155,6 +272,27 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         }
 
         var (vehName, vehId, maxKmh, maxRpm) = ResolveRomVehicle(pkt.Rom);
+
+        if (!pkt.InGame)
+        {
+            _prevSpeedMps = 0f;
+            return new TelemetryFrame
+            {
+                SourceMode = TelemetrySourceMode.MameTcpHook,
+                Genre = GameGenre.ArcadeRacing,
+                IsSessionRunning = false,
+                IsSessionPaused = true,
+                IsDataValid = true,
+                StatusMessage = $"MAME Connected ({pkt.Rom}) — Attract / Menu",
+                YawDegrees = _headingDeg,
+                PositionNorth = _posN,
+                PositionEast = _posE,
+                EngineMaxRpm = maxRpm,
+                Gear = string.IsNullOrWhiteSpace(pkt.Gear) ? "1" : pkt.Gear,
+                VehicleName = vehName,
+                VehicleId = vehId
+            };
+        }
 
         float speedKmh = pkt.SpeedKmh >= 0f
             ? pkt.SpeedKmh
@@ -207,33 +345,31 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         _posN += MathF.Cos(yawRad) * speedMps * dt;
         _posE += MathF.Sin(yawRad) * speedMps * dt;
 
-        string status = pkt.InGame
-            ? $"MAME Live: {vehName} ({pkt.Rom}) | {speedKmh:F0} km/h{(isSkidding ? " [SKID]" : "")}{(pkt.OffRoad > 0.1f ? " [OFF-ROAD]" : "")}"
-            : $"MAME Connected ({pkt.Rom}) — Attract / Menu";
+        string status = $"MAME Live: {vehName} ({pkt.Rom}) | {speedKmh:F0} km/h{(isSkidding ? " [SKID]" : "")}{(pkt.OffRoad > 0.1f ? " [OFF-ROAD]" : "")}";
 
         return new TelemetryFrame
         {
             SourceMode = TelemetrySourceMode.MameTcpHook,
             Genre = GameGenre.ArcadeRacing,
-            IsSessionRunning = pkt.InGame,
-            IsSessionPaused = !pkt.InGame,
+            IsSessionRunning = true,
+            IsSessionPaused = false,
             IsDataValid = true,
             StatusMessage = status,
-            YawDegrees = _headingDeg,
-            PitchDegrees = pitchDeg,
-            RollDegrees = rollDeg,
-            YawRateDegPerSec = yawRate,
+            YawDegrees = SanitizeFinite(_headingDeg, 0f),
+            PitchDegrees = SanitizeFinite(pitchDeg, 0f),
+            RollDegrees = SanitizeFinite(rollDeg, 0f),
+            YawRateDegPerSec = SanitizeFinite(yawRate, 0f),
             PitchRateDegPerSec = 0f,
             RollRateDegPerSec = 0f,
-            LocalSurgeMs2 = surgeMs2,
-            LocalSwayMs2 = swayMs2,
-            LocalHeaveMs2 = heaveMs2,
-            LocalVelocityForwardMps = speedMps,
-            LocalVelocityLateralMps = isSkidding ? MathF.Sign(lateralTurn) * skid * speedMps * 0.25f : 0f,
-            PositionNorth = _posN,
-            PositionEast = _posE,
+            LocalSurgeMs2 = SanitizeFinite(surgeMs2, 0f),
+            LocalSwayMs2 = SanitizeFinite(swayMs2, 0f),
+            LocalHeaveMs2 = SanitizeFinite(heaveMs2, 0f),
+            LocalVelocityForwardMps = SanitizeFinite(speedMps, 0f),
+            LocalVelocityLateralMps = isSkidding ? SanitizeFinite(MathF.Sign(lateralTurn) * skid * speedMps * 0.25f, 0f) : 0f,
+            PositionNorth = double.IsFinite(_posN) ? _posN : 0.0,
+            PositionEast = double.IsFinite(_posE) ? _posE : 0.0,
             PositionUp = 0,
-            SpeedKmh = speedKmh,
+            SpeedKmh = SanitizeFinite(speedKmh, 0f),
             Throttle = pkt.Throttle,
             Brake = pkt.Brake,
             BoostActive = pkt.Boost,
@@ -242,7 +378,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             OffRoadIntensity = System.Math.Max(pkt.OffRoad, pkt.FfbMotor * 0.7f),
             CrashImpact = pkt.Crash,
             BoostLevel = skid,
-            EngineRpm = System.Math.Clamp(rpm, 900f, maxRpm),
+            EngineRpm = System.Math.Clamp(SanitizeFinite(rpm, 900f), 900f, maxRpm),
             EngineMaxRpm = maxRpm,
             Gear = string.IsNullOrWhiteSpace(pkt.Gear) ? "1" : pkt.Gear,
             VehicleName = vehName,
@@ -274,9 +410,22 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                     {
                         line = reader.ReadLine();
                     }
+                    catch (IOException ioEx) when (ioEx.InnerException is SocketException sockEx &&
+                                                   sockEx.SocketErrorCode == SocketError.TimedOut)
+                    {
+                        // Detect graceful remote close on idle socket so we recover cleanly to flat/paused
+                        bool closed = client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0;
+                        if (closed)
+                            break;
+                        continue;
+                    }
                     catch (IOException)
                     {
-                        continue;
+                        break;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        break;
                     }
 
                     if (line == null)
@@ -288,15 +437,33 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 lock (_sync)
                 {
                     _clientConnected = false;
+                    _activeRom = string.Empty;
+                    _detectedInputs = string.Empty;
+                    _packetTimestamps.Clear();
                 }
             }
             catch
             {
+                lock (_sync)
+                {
+                    _clientConnected = false;
+                    _packetTimestamps.Clear();
+                }
+
                 if (!ct.IsCancellationRequested)
                     Thread.Sleep(200);
             }
         }
     }
+
+    private void PrunePacketTimestampsLocked(DateTime referenceUtc)
+    {
+        while (_packetTimestamps.Count > 0 && (referenceUtc - _packetTimestamps.Peek()).TotalSeconds > 1.0)
+            _packetTimestamps.Dequeue();
+    }
+
+    private static float SanitizeFinite(float value, float fallback) =>
+        float.IsFinite(value) ? value : fallback;
 
     private static (string Name, string VehicleId, float MaxKmh, float MaxRpm) ResolveRomVehicle(string? rom)
     {
@@ -316,10 +483,19 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             string.IsNullOrWhiteSpace(rom) ? "mame_generic" : $"mame_{r}", 270f, 8500f);
     }
 
-    private static float GetFloat(JsonElement root, string prop, float fallback) =>
-        root.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number
-            ? (float)el.GetDouble()
-            : fallback;
+    private static float GetFloat(JsonElement root, string prop, float fallback)
+    {
+        if (root.TryGetProperty(prop, out var el) &&
+            el.ValueKind == JsonValueKind.Number &&
+            el.TryGetDouble(out double d) &&
+            double.IsFinite(d))
+        {
+            float f = (float)d;
+            if (float.IsFinite(f))
+                return f;
+        }
+        return SanitizeFinite(fallback, 0f);
+    }
 
     private static bool GetBool(JsonElement root, string prop, bool fallback)
     {
@@ -328,7 +504,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         {
             JsonValueKind.True => true,
             JsonValueKind.False => false,
-            JsonValueKind.Number => el.GetDouble() != 0,
+            JsonValueKind.Number => el.TryGetDouble(out double d) && double.IsFinite(d) && d != 0.0,
             _ => fallback
         };
     }
@@ -341,6 +517,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private sealed class MamePacket
     {
         public string Rom { get; init; } = string.Empty;
+        public string Inputs { get; init; } = string.Empty;
         public bool InGame { get; init; }
         public float SpeedKmh { get; init; } = -1f;
         public float SpeedNorm { get; init; }

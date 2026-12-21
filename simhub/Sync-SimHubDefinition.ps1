@@ -1,7 +1,8 @@
 param(
     [string]$SimHubDirectory = "C:\Program Files (x86)\SimHub",
     [string]$DefinitionPath = (Join-Path $PSScriptRoot "StarWarsSquadrons.simdef"),
-    [switch]$InstallToSimHub = $true
+    [switch]$InstallToSimHub = $true,
+    [switch]$SkipShakeItProfile = $false
 )
 
 $ErrorActionPreference = 'Stop'
@@ -89,6 +90,41 @@ if ($InstallToSimHub) {
 
     Write-Output "InstalledSimDef=$installedDefPath"
     Write-Output "InstalledShLink=$shlinkPath"
+
+    if (-not $SkipShakeItProfile) {
+        $srcProfilePath = Join-Path (Split-Path -Parent $DefinitionPath) "MotionForge.siprofile"
+        if (Test-Path -LiteralPath $srcProfilePath) {
+            $discoveryProfilePath = Join-Path $defInstallDir "MotionForge.siprofile"
+            Copy-Item -LiteralPath $srcProfilePath -Destination $discoveryProfilePath -Force
+            Write-Output "InstalledShakeItDiscoveryCopy=$discoveryProfilePath"
+
+            $profilesDir = Join-Path $SimHubDirectory "PluginsData\Common\ShakeItBassShakersProfiles"
+            if (-not (Test-Path -LiteralPath $SimHubDirectory)) {
+                $profilesDir = Join-Path $env:LOCALAPPDATA "SimHub\PluginsData\Common\ShakeItBassShakersProfiles"
+            }
+
+            try {
+                New-Item -ItemType Directory -Force -Path $profilesDir | Out-Null
+                $destProfilePath = Join-Path $profilesDir "MotionForge.siprofile"
+                $srcHash = (Get-FileHash -LiteralPath $srcProfilePath -Algorithm SHA256).Hash
+                if (Test-Path -LiteralPath $destProfilePath) {
+                    $destHash = (Get-FileHash -LiteralPath $destProfilePath -Algorithm SHA256).Hash
+                    if ($destHash -ne $srcHash) {
+                        $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+                        $backupPath = Join-Path $profilesDir ("MotionForge.backup.{0}.siprofile" -f $stamp)
+                        Copy-Item -LiteralPath $destProfilePath -Destination $backupPath -Force
+                        Write-Output "BackedUpShakeItProfile=$backupPath"
+                        Copy-Item -LiteralPath $srcProfilePath -Destination $destProfilePath -Force
+                    }
+                } else {
+                    Copy-Item -LiteralPath $srcProfilePath -Destination $destProfilePath -Force
+                }
+                Write-Output "InstalledShakeItProfile=$destProfilePath"
+            } catch {
+                Write-Warning "Could not install ShakeIt profile into '$profilesDir': $($_.Exception.Message)"
+            }
+        }
+    }
 }
 
 Write-Output ("GameSignature={0}" -f $manifest.GameSignature)

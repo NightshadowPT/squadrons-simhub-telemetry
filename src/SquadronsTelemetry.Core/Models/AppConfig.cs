@@ -70,6 +70,19 @@ public enum FlightRumbleGateMode
     AlwaysWhenEngaged = 2     // Always active whenever UDP output is engaged
 }
 
+public enum ButtKickerLayoutMode
+{
+    SingleUnderSeat = 0, // Single transducer under seat: symmetric FL=FR=RL=RR routing + transient ducking + soft-knee headroom limiter
+    MultiCorner = 1      // Multi-transducer 4-corner setup: directional FL/FR/RL/RR routing
+}
+
+public enum TelemetryOutputGateMode
+{
+    AlwaysWhenStarted = 0,     // Streams whenever telemetry output is engaged
+    OnlyWhenGameFocused = 1,   // Smoothly pauses to flat when game loses focus; soft-starts back on focus return
+    GameFocusedAndPlaying = 2  // Requires focus + active play (pauses smoothly on menu/pause/idle standby/PauseSync)
+}
+
 public sealed class MotionTuningSettings : System.ComponentModel.INotifyPropertyChanged
 {
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
@@ -94,7 +107,12 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
     private float _softStartSeconds = 1.2f;
     private float _positionSpikeThresholdMeters = 35.0f;
 
-    // Cockpit haptics / ButtKicker / ShakeIt toggles and gains (non-motion effects)
+    // Cockpit haptics / ButtKicker / ShakeIt toggles, layout, and gains (non-motion effects)
+    private ButtKickerLayoutMode _buttKickerLayout = ButtKickerLayoutMode.SingleUnderSeat;
+    private TelemetryOutputGateMode _outputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+    private float _idleStandbySeconds = 15.0f;
+    private string _customGameWindowOverride = string.Empty;
+
     private bool _enableEngineRpmVibration = true;
     private bool _enableBoostGearKick = true;
     private bool _enableWeaponAbsHaptics = true;
@@ -188,6 +206,26 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
     /// </summary>
     public float PositionSpikeThresholdMeters { get => _positionSpikeThresholdMeters; set => SetField(ref _positionSpikeThresholdMeters, value); }
 
+    /// <summary>
+    /// ButtKicker transducer layout (default SingleUnderSeat routes 100% energy symmetrically with transient ducking &amp; soft-knee headroom limiter).
+    /// </summary>
+    public ButtKickerLayoutMode ButtKickerLayout { get => _buttKickerLayout; set => SetField(ref _buttKickerLayout, value); }
+
+    /// <summary>
+    /// 3-Mode Telemetry Output Gate controlling when Motion, ButtKicker, and Stick FFB actively stream.
+    /// </summary>
+    public TelemetryOutputGateMode OutputGateMode { get => _outputGateMode; set => SetField(ref _outputGateMode, value); }
+
+    /// <summary>
+    /// Seconds of zero-throttle / zero-input inactivity in ControllerPhysics before GameFocusedAndPlaying smoothly parks flat.
+    /// </summary>
+    public float IdleStandbySeconds { get => _idleStandbySeconds; set => SetField(ref _idleStandbySeconds, value); }
+
+    /// <summary>
+    /// Optional custom process name or window title substring override for foreground game focus matching.
+    /// </summary>
+    public string CustomGameWindowOverride { get => _customGameWindowOverride; set => SetField(ref _customGameWindowOverride, value ?? string.Empty); }
+
     public bool EnableEngineRpmVibration { get => _enableEngineRpmVibration; set => SetField(ref _enableEngineRpmVibration, value); }
     public bool EnableBoostGearKick { get => _enableBoostGearKick; set => SetField(ref _enableBoostGearKick, value); }
     public bool EnableWeaponAbsHaptics { get => _enableWeaponAbsHaptics; set => SetField(ref _enableWeaponAbsHaptics, value); }
@@ -214,6 +252,106 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
     public FlightRumbleGateMode FlightRumbleGate { get => _flightRumbleGate; set => SetField(ref _flightRumbleGate, value); }
     public float FlightRumbleButtKickerStrength { get => _flightRumbleButtKickerStrength; set => SetField(ref _flightRumbleButtKickerStrength, value); }
     public float FlightRumbleMotionStrength { get => _flightRumbleMotionStrength; set => SetField(ref _flightRumbleMotionStrength, value); }
+
+    public MotionTuningSettings Clone() => new()
+    {
+        _masterGain = _masterGain,
+        _pitchGain = _pitchGain,
+        _rollGain = _rollGain,
+        _yawGain = _yawGain,
+        _surgeGain = _surgeGain,
+        _swayGain = _swayGain,
+        _heaveGain = _heaveGain,
+        _smoothingHz = _smoothingHz,
+        _angleWashoutHz = _angleWashoutHz,
+        _useSpaceRollFolding = _useSpaceRollFolding,
+        _maxPitchAngleDeg = _maxPitchAngleDeg,
+        _maxRollAngleDeg = _maxRollAngleDeg,
+        _maxAngularRateDegPerSec = _maxAngularRateDegPerSec,
+        _maxAngleSlewDegPerSec = _maxAngleSlewDegPerSec,
+        _maxGForceClamp = _maxGForceClamp,
+        _maxAccelSlewGPerSec = _maxAccelSlewGPerSec,
+        _softStartSeconds = _softStartSeconds,
+        _positionSpikeThresholdMeters = _positionSpikeThresholdMeters,
+        _buttKickerLayout = _buttKickerLayout,
+        _outputGateMode = _outputGateMode,
+        _idleStandbySeconds = _idleStandbySeconds,
+        _customGameWindowOverride = _customGameWindowOverride,
+        _enableEngineRpmVibration = _enableEngineRpmVibration,
+        _enableBoostGearKick = _enableBoostGearKick,
+        _enableWeaponAbsHaptics = _enableWeaponAbsHaptics,
+        _enableSuspensionHaptics = _enableSuspensionHaptics,
+        _enableSpeedRoadRumble = _enableSpeedRoadRumble,
+        _hapticsStrength = _hapticsStrength,
+        _engineRpmIntensity = _engineRpmIntensity,
+        _weaponShakerIntensity = _weaponShakerIntensity,
+        _missileShakerIntensity = _missileShakerIntensity,
+        _boostShakerIntensity = _boostShakerIntensity,
+        _boostSustainShakerIntensity = _boostSustainShakerIntensity,
+        _driftBuffetShakerIntensity = _driftBuffetShakerIntensity,
+        _offRoadAndCrashShakerIntensity = _offRoadAndCrashShakerIntensity,
+        _roadRumbleStrength = _roadRumbleStrength,
+        _skidMotionStrength = _skidMotionStrength,
+        _engineRpmMotionStrength = _engineRpmMotionStrength,
+        _weaponRecoilMotionStrength = _weaponRecoilMotionStrength,
+        _missileLaunchStrength = _missileLaunchStrength,
+        _boostMotionStrength = _boostMotionStrength,
+        _boostSustainMotionStrength = _boostSustainMotionStrength,
+        _enableFlightAmbientRumble = _enableFlightAmbientRumble,
+        _flightRumbleGate = _flightRumbleGate,
+        _flightRumbleButtKickerStrength = _flightRumbleButtKickerStrength,
+        _flightRumbleMotionStrength = _flightRumbleMotionStrength
+    };
+
+    public void CopyFrom(MotionTuningSettings source)
+    {
+        MasterGain = source.MasterGain;
+        PitchGain = source.PitchGain;
+        RollGain = source.RollGain;
+        YawGain = source.YawGain;
+        SurgeGain = source.SurgeGain;
+        SwayGain = source.SwayGain;
+        HeaveGain = source.HeaveGain;
+        SmoothingHz = source.SmoothingHz;
+        AngleWashoutHz = source.AngleWashoutHz;
+        UseSpaceRollFolding = source.UseSpaceRollFolding;
+        MaxPitchAngleDeg = source.MaxPitchAngleDeg;
+        MaxRollAngleDeg = source.MaxRollAngleDeg;
+        MaxAngularRateDegPerSec = source.MaxAngularRateDegPerSec;
+        MaxAngleSlewDegPerSec = source.MaxAngleSlewDegPerSec;
+        MaxGForceClamp = source.MaxGForceClamp;
+        MaxAccelSlewGPerSec = source.MaxAccelSlewGPerSec;
+        SoftStartSeconds = source.SoftStartSeconds;
+        PositionSpikeThresholdMeters = source.PositionSpikeThresholdMeters;
+        ButtKickerLayout = source.ButtKickerLayout;
+        OutputGateMode = source.OutputGateMode;
+        IdleStandbySeconds = source.IdleStandbySeconds;
+        CustomGameWindowOverride = source.CustomGameWindowOverride;
+        EnableEngineRpmVibration = source.EnableEngineRpmVibration;
+        EnableBoostGearKick = source.EnableBoostGearKick;
+        EnableWeaponAbsHaptics = source.EnableWeaponAbsHaptics;
+        EnableSuspensionHaptics = source.EnableSuspensionHaptics;
+        EnableSpeedRoadRumble = source.EnableSpeedRoadRumble;
+        HapticsStrength = source.HapticsStrength;
+        EngineRpmIntensity = source.EngineRpmIntensity;
+        WeaponShakerIntensity = source.WeaponShakerIntensity;
+        MissileShakerIntensity = source.MissileShakerIntensity;
+        BoostShakerIntensity = source.BoostShakerIntensity;
+        BoostSustainShakerIntensity = source.BoostSustainShakerIntensity;
+        DriftBuffetShakerIntensity = source.DriftBuffetShakerIntensity;
+        OffRoadAndCrashShakerIntensity = source.OffRoadAndCrashShakerIntensity;
+        RoadRumbleStrength = source.RoadRumbleStrength;
+        SkidMotionStrength = source.SkidMotionStrength;
+        EngineRpmMotionStrength = source.EngineRpmMotionStrength;
+        WeaponRecoilMotionStrength = source.WeaponRecoilMotionStrength;
+        MissileLaunchStrength = source.MissileLaunchStrength;
+        BoostMotionStrength = source.BoostMotionStrength;
+        BoostSustainMotionStrength = source.BoostSustainMotionStrength;
+        EnableFlightAmbientRumble = source.EnableFlightAmbientRumble;
+        FlightRumbleGate = source.FlightRumbleGate;
+        FlightRumbleButtKickerStrength = source.FlightRumbleButtKickerStrength;
+        FlightRumbleMotionStrength = source.FlightRumbleMotionStrength;
+    }
 
     private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? propertyName = null)
     {
@@ -671,6 +809,36 @@ public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChan
     public float DynamicGLoadGain { get => _dynamicGLoadGain; set => SetField(ref _dynamicGLoadGain, value); }
     public bool InvertPitchForce { get => _invertPitchForce; set => SetField(ref _invertPitchForce, value); }
 
+    public StickFfbSettings Clone() => new()
+    {
+        _enabled = _enabled,
+        _preferredDeviceName = _preferredDeviceName,
+        _masterGain = _masterGain,
+        _gunRecoilGain = _gunRecoilGain,
+        _missileKickGain = _missileKickGain,
+        _boostRumbleGain = _boostRumbleGain,
+        _boostSustainGain = _boostSustainGain,
+        _engineAndBuffetGain = _engineAndBuffetGain,
+        _buffetGain = _buffetGain,
+        _dynamicGLoadGain = _dynamicGLoadGain,
+        _invertPitchForce = _invertPitchForce
+    };
+
+    public void CopyFrom(StickFfbSettings source)
+    {
+        Enabled = source.Enabled;
+        PreferredDeviceName = source.PreferredDeviceName;
+        MasterGain = source.MasterGain;
+        GunRecoilGain = source.GunRecoilGain;
+        MissileKickGain = source.MissileKickGain;
+        BoostRumbleGain = source.BoostRumbleGain;
+        BoostSustainGain = source.BoostSustainGain;
+        EngineAndBuffetGain = source.EngineAndBuffetGain;
+        BuffetGain = source.BuffetGain;
+        DynamicGLoadGain = source.DynamicGLoadGain;
+        InvertPitchForce = source.InvertPitchForce;
+    }
+
     private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
     {
         if (EqualityComparer<T>.Default.Equals(field, value))
@@ -731,6 +899,40 @@ public sealed class ImpactDetectionSettings : System.ComponentModel.INotifyPrope
     public bool UsesAudio => Enabled && Mode is ImpactDetectionMode.HybridConfirmed or ImpactDetectionMode.HybridEither or ImpactDetectionMode.AudioOnly;
     public bool UsesScreen => Enabled && Mode is ImpactDetectionMode.HybridConfirmed or ImpactDetectionMode.HybridEither or ImpactDetectionMode.ScreenOnly;
 
+    public ImpactDetectionSettings Clone() => new()
+    {
+        _enabled = _enabled,
+        _mode = _mode,
+        _requireGameFocus = _requireGameFocus,
+        _suppressDuringSelfFire = _suppressDuringSelfFire,
+        _audioSensitivity = _audioSensitivity,
+        _screenFlashSensitivity = _screenFlashSensitivity,
+        _shieldDropThresholdPct = _shieldDropThresholdPct,
+        _motionHitStrength = _motionHitStrength,
+        _buttKickerHitStrength = _buttKickerHitStrength,
+        _stickFfbHitStrength = _stickFfbHitStrength,
+        PerGameShieldRegions = new Dictionary<string, NormalizedScreenRect>(PerGameShieldRegions, StringComparer.OrdinalIgnoreCase)
+    };
+
+    public void CopyFrom(ImpactDetectionSettings source)
+    {
+        Enabled = source.Enabled;
+        Mode = source.Mode;
+        RequireGameFocus = source.RequireGameFocus;
+        SuppressDuringSelfFire = source.SuppressDuringSelfFire;
+        AudioSensitivity = source.AudioSensitivity;
+        ScreenFlashSensitivity = source.ScreenFlashSensitivity;
+        ShieldDropThresholdPct = source.ShieldDropThresholdPct;
+        MotionHitStrength = source.MotionHitStrength;
+        ButtKickerHitStrength = source.ButtKickerHitStrength;
+        StickFfbHitStrength = source.StickFfbHitStrength;
+        if (source.PerGameShieldRegions != null)
+        {
+            foreach (var kvp in source.PerGameShieldRegions)
+                PerGameShieldRegions[kvp.Key] = kvp.Value;
+        }
+    }
+
     private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
     {
         if (EqualityComparer<T>.Default.Equals(field, value))
@@ -740,6 +942,30 @@ public sealed class ImpactDetectionSettings : System.ComponentModel.INotifyPrope
     }
 }
 
+/// <summary>
+/// Auto-saved per-game tuning snapshot preserving Motion Rig, ButtKicker, Output Gate,
+/// Stick FFB (MOZA AB9), and Hybrid Impact Detection settings independently per game Id.
+/// </summary>
+public sealed class PerGameTuningProfile
+{
+    public string GameId { get; set; } = string.Empty;
+    public string ProfileName { get; set; } = string.Empty;
+    public DateTime SavedAtUtc { get; set; } = DateTime.UtcNow;
+    public MotionTuningSettings Tuning { get; set; } = new();
+    public StickFfbSettings StickFfb { get; set; } = new();
+    public ImpactDetectionSettings Impact { get; set; } = new();
+
+    public PerGameTuningProfile Clone() => new()
+    {
+        GameId = GameId,
+        ProfileName = ProfileName,
+        SavedAtUtc = SavedAtUtc,
+        Tuning = (Tuning ?? new MotionTuningSettings()).Clone(),
+        StickFfb = (StickFfb ?? new StickFfbSettings()).Clone(),
+        Impact = (Impact ?? new ImpactDetectionSettings()).Clone()
+    };
+}
+
 public sealed class HookSettings
 {
     public int MameTcpPort { get; set; } = 20790;
@@ -747,28 +973,49 @@ public sealed class HookSettings
     public string MameInstallPath { get; set; } = @"C:\MAME";
 }
 
-public sealed class SimHubOutputSettings
+public sealed class SimHubOutputSettings : System.ComponentModel.INotifyPropertyChanged
 {
-    public string Host { get; set; } = "127.0.0.1";
-    public int Port { get; set; } = 20780;
-    public int TargetHz { get; set; } = 100;
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    private string _host = "127.0.0.1";
+    private int _port = 20780;
+    private int _targetHz = 100;
+    private bool _outputEnabled = false;
+    private uint _gameSignature = 0;
+    private uint _telemetrySignature = 0;
+    private ushort _layoutMajorVersion = 1;
+    private ushort _layoutMinorVersion = 0;
+    private string _simHubInstallPath = @"C:\Program Files (x86)\SimHub";
+    private string _definitionFilePath = string.Empty;
+
+    public string Host { get => _host; set => SetField(ref _host, value ?? "127.0.0.1"); }
+    public int Port { get => _port; set => SetField(ref _port, value); }
+    public int TargetHz { get => _targetHz; set => SetField(ref _targetHz, value); }
 
     /// <summary>
     /// Defaults to false (Safe Standby) on first launch so the motion rig never moves unexpectedly on startup.
     /// </summary>
-    public bool OutputEnabled { get; set; } = false;
+    public bool OutputEnabled { get => _outputEnabled; set => SetField(ref _outputEnabled, value); }
 
     /// <summary>
     /// Loaded automatically from StarWarsSquadrons.simdef after running Sync with SimHub,
     /// or entered manually from SimHub's External Sim Editor.
     /// </summary>
-    public uint GameSignature { get; set; } = 0;
-    public uint TelemetrySignature { get; set; } = 0;
-    public ushort LayoutMajorVersion { get; set; } = 1;
-    public ushort LayoutMinorVersion { get; set; } = 0;
+    public uint GameSignature { get => _gameSignature; set => SetField(ref _gameSignature, value); }
+    public uint TelemetrySignature { get => _telemetrySignature; set => SetField(ref _telemetrySignature, value); }
+    public ushort LayoutMajorVersion { get => _layoutMajorVersion; set => SetField(ref _layoutMajorVersion, value); }
+    public ushort LayoutMinorVersion { get => _layoutMinorVersion; set => SetField(ref _layoutMinorVersion, value); }
 
-    public string SimHubInstallPath { get; set; } = @"C:\Program Files (x86)\SimHub";
-    public string DefinitionFilePath { get; set; } = string.Empty;
+    public string SimHubInstallPath { get => _simHubInstallPath; set => SetField(ref _simHubInstallPath, value ?? string.Empty); }
+    public string DefinitionFilePath { get => _definitionFilePath; set => SetField(ref _definitionFilePath, value ?? string.Empty); }
+
+    private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return;
+        field = value;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+    }
 }
 
 public sealed class AppConfig
@@ -782,6 +1029,11 @@ public sealed class AppConfig
     public bool AutoSwitchRunningGame { get; set; } = true;
     public TelemetrySourceMode ActiveSource { get; set; } = TelemetrySourceMode.ControllerPhysics;
     public Dictionary<string, TelemetrySourceMode> PerGameConnectionModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Per-game auto-saved tuning snapshots (Motion + ButtKicker + Stick FFB + Impact Detection) keyed by game Id.
+    /// </summary>
+    public Dictionary<string, PerGameTuningProfile> PerGameTuningProfiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Per-ship (per-vehicle) autosaved joystick / HOTAS configurations keyed by "{gameId}::{shipPresetName}".
@@ -809,6 +1061,130 @@ public sealed class AppConfig
 
     public static string BuildShipProfileKey(string gameId, string shipPresetName) =>
         $"{(gameId ?? string.Empty).Trim()}::{(shipPresetName ?? string.Empty).Trim()}";
+
+    public void SaveActiveGameTuningProfile(string gameId, string? profileName = null)
+    {
+        if (string.IsNullOrWhiteSpace(gameId))
+            return;
+
+        string normalizedId = gameId.Trim();
+        PerGameTuningProfiles[normalizedId] = new PerGameTuningProfile
+        {
+            GameId = normalizedId,
+            ProfileName = string.IsNullOrWhiteSpace(profileName) ? normalizedId : profileName.Trim(),
+            SavedAtUtc = DateTime.UtcNow,
+            Tuning = Tuning.Clone(),
+            StickFfb = StickFfb.Clone(),
+            Impact = Impact.Clone()
+        };
+    }
+
+    /// <summary>
+    /// Switches active Motion, ButtKicker, Stick FFB, and Impact Detection settings between games:
+    /// saves <paramref name="outgoingGameId"/> first (if requested), then restores <paramref name="targetGameId"/>
+    /// if a saved profile exists. Returns true if an existing per-game tuning profile was restored.
+    /// </summary>
+    public bool SwitchGameTuningProfile(string outgoingGameId, string targetGameId, bool saveOutgoing = true)
+    {
+        if (string.IsNullOrWhiteSpace(targetGameId))
+            return false;
+
+        if (saveOutgoing && !string.IsNullOrWhiteSpace(outgoingGameId))
+            SaveActiveGameTuningProfile(outgoingGameId);
+
+        string targetId = targetGameId.Trim();
+        if (PerGameTuningProfiles.TryGetValue(targetId, out var saved))
+        {
+            if (saved.Tuning != null)
+                Tuning.CopyFrom(saved.Tuning);
+            if (saved.StickFfb != null)
+                StickFfb.CopyFrom(saved.StickFfb);
+            if (saved.Impact != null)
+                Impact.CopyFrom(saved.Impact);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Serializes a game's tuning profile (or current live settings if matching ActiveGameId / unspecified)
+    /// to indented JSON for sharing or backup.
+    /// </summary>
+    public string ExportProfileJson(string? gameId = null)
+    {
+        string targetId = string.IsNullOrWhiteSpace(gameId) ? ActiveGameId : gameId.Trim();
+        PerGameTuningProfile snapshot;
+        if (!targetId.Equals(ActiveGameId, StringComparison.OrdinalIgnoreCase) &&
+            PerGameTuningProfiles.TryGetValue(targetId, out var saved))
+        {
+            snapshot = saved.Clone();
+        }
+        else
+        {
+            snapshot = new PerGameTuningProfile
+            {
+                GameId = targetId,
+                ProfileName = targetId,
+                SavedAtUtc = DateTime.UtcNow,
+                Tuning = Tuning.Clone(),
+                StickFfb = StickFfb.Clone(),
+                Impact = Impact.Clone()
+            };
+        }
+
+        return JsonSerializer.Serialize(snapshot, JsonOptions);
+    }
+
+    /// <summary>
+    /// Imports a JSON-serialized <see cref="PerGameTuningProfile"/>, stores it in <see cref="PerGameTuningProfiles"/>,
+    /// and optionally applies it immediately to the active live settings (firing INPC updates for UI bindings).
+    /// Returns null safely if the JSON is empty or invalid.
+    /// </summary>
+    public PerGameTuningProfile? ImportProfileJson(
+        string json,
+        string? targetGameIdOverride = null,
+        bool applyImmediately = true)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+
+        try
+        {
+            var imported = JsonSerializer.Deserialize<PerGameTuningProfile>(json, JsonOptions);
+            if (imported == null)
+                return null;
+
+            imported.Tuning ??= new MotionTuningSettings();
+            imported.StickFfb ??= new StickFfbSettings();
+            imported.Impact ??= new ImpactDetectionSettings();
+            imported.Impact.PerGameShieldRegions = new Dictionary<string, NormalizedScreenRect>(
+                imported.Impact.PerGameShieldRegions ?? new(), StringComparer.OrdinalIgnoreCase);
+
+            string targetId = !string.IsNullOrWhiteSpace(targetGameIdOverride)
+                ? targetGameIdOverride.Trim()
+                : (!string.IsNullOrWhiteSpace(imported.GameId) ? imported.GameId.Trim() : ActiveGameId);
+
+            imported.GameId = targetId;
+            if (string.IsNullOrWhiteSpace(imported.ProfileName))
+                imported.ProfileName = targetId;
+
+            PerGameTuningProfiles[targetId] = imported.Clone();
+
+            if (applyImmediately)
+            {
+                Tuning.CopyFrom(imported.Tuning);
+                StickFfb.CopyFrom(imported.StickFfb);
+                Impact.CopyFrom(imported.Impact);
+            }
+
+            return imported;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     public void SaveActiveShipHotasProfile(string gameId)
     {
@@ -875,6 +1251,16 @@ public sealed class AppConfig
                 // Ensure case-insensitive dictionaries after JSON deserialization
                 cfg.PerGameConnectionModes = new Dictionary<string, TelemetrySourceMode>(
                     cfg.PerGameConnectionModes ?? new(), StringComparer.OrdinalIgnoreCase);
+                cfg.PerGameTuningProfiles = new Dictionary<string, PerGameTuningProfile>(
+                    cfg.PerGameTuningProfiles ?? new(), StringComparer.OrdinalIgnoreCase);
+                foreach (var profile in cfg.PerGameTuningProfiles.Values)
+                {
+                    profile.Tuning ??= new MotionTuningSettings();
+                    profile.StickFfb ??= new StickFfbSettings();
+                    profile.Impact ??= new ImpactDetectionSettings();
+                    profile.Impact.PerGameShieldRegions = new Dictionary<string, NormalizedScreenRect>(
+                        profile.Impact.PerGameShieldRegions ?? new(), StringComparer.OrdinalIgnoreCase);
+                }
                 cfg.PerShipHotasProfiles = new Dictionary<string, HotasBindingSettings>(
                     cfg.PerShipHotasProfiles ?? new(), StringComparer.OrdinalIgnoreCase);
                 cfg.PerGameLastShipPreset = new Dictionary<string, string>(

@@ -104,6 +104,8 @@ public sealed record TelemetryFrame
     public bool DiscontinuityTriggered { get; init; }
     public bool SafetyLimiterEngaged { get; init; }
     public bool IsEmergencyParked { get; init; }
+    public string OutputGateStatus { get; init; } = "Active";
+    public bool IsOutputGatedPaused { get; init; }
     public float SurgeG => LocalSurgeMs2 / 9.80665f;
     public float SwayG => LocalSwayMs2 / 9.80665f;
     public float HeaveG => LocalHeaveMs2 / 9.80665f;
@@ -157,4 +159,72 @@ public sealed record FlightControlInput
     public string PressedButtonsText { get; init; } = "None";
     public string ActiveDeviceName { get; init; } = "None";
     public bool HasActiveDevice { get; init; }
+}
+
+/// <summary>
+/// Single frame snapshot stored in TelemetryEngine's 10-second (1,000-frame) diagnostic trace ring buffer.
+/// Captures raw inputs, output gate status, processed Motion/ButtKicker/StickFFB outputs, ActiveEffects,
+/// and exact serialized SimHubPacket fields for offline troubleshooting and JSON/CSV export.
+/// </summary>
+public sealed record DiagnosticTraceEntry
+{
+    public DateTime TimestampUtc { get; init; }
+    public string OutputGateStatus { get; init; } = string.Empty;
+    public bool IsOutputGatedPaused { get; init; }
+    public TelemetrySourceMode SourceMode { get; init; }
+    public GameGenre Genre { get; init; }
+
+    // Raw inputs
+    public float RawThrottle { get; init; }
+    public float RawPitchDeg { get; init; }
+    public float RawRollDeg { get; init; }
+    public float RawYawRateDegPerSec { get; init; }
+    public bool RawBoostActive { get; init; }
+    public bool RawDriftActive { get; init; }
+    public bool RawWeaponsFiring { get; init; }
+    public bool RawMissileFired { get; init; }
+    public float RawEngineRpm { get; init; }
+
+    // Processed Motion Rig outputs
+    public float PitchDeg { get; init; }
+    public float RollDeg { get; init; }
+    public float YawDeg { get; init; }
+    public float SurgeG { get; init; }
+    public float SwayG { get; init; }
+    public float HeaveG { get; init; }
+    public bool SafetyLimiterEngaged { get; init; }
+
+    // Processed ButtKicker outputs
+    public float SuspVelFL { get; init; }
+    public float SuspVelFR { get; init; }
+    public float SuspVelRL { get; init; }
+    public float SuspVelRR { get; init; }
+    public bool AbsPulse { get; init; }
+    public float EngineRpm { get; init; }
+
+    // Processed Stick FFB outputs
+    public float StickFfbForceX { get; init; }
+    public float StickFfbForceY { get; init; }
+    public float StickFfbWeaponVibMag { get; init; }
+    public float StickFfbWeaponVibFreqHz { get; init; }
+    public float StickFfbEngineVibMag { get; init; }
+    public float StickFfbEngineVibFreqHz { get; init; }
+    public bool StickFfbActive { get; init; }
+    public string StickFfbCueSummary { get; init; } = "IDLE";
+    public string StickFfbActiveEffects { get; init; } = "None";
+
+    // Active effects bitmask string
+    public string ActiveEffects { get; init; } = "None";
+
+    // Serialized SimHubTelemetryPacket fields
+    public float PacketEngineRpm { get; init; }
+    public float PacketGroundSpeedKmh { get; init; }
+    public float PacketSuspVelFL { get; init; }
+    public float PacketSuspVelFR { get; init; }
+    public float PacketSuspVelRL { get; init; }
+    public float PacketSuspVelRR { get; init; }
+    public byte PacketAbsActive { get; init; }
+    public string PacketGear { get; init; } = "1";
+    public byte PacketIsSessionRunning { get; init; }
+    public byte PacketIsSessionPaused { get; init; }
 }

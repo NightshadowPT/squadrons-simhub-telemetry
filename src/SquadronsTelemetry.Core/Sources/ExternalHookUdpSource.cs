@@ -16,6 +16,8 @@ namespace SquadronsTelemetry.Core.Sources;
 /// </summary>
 public sealed class ExternalHookUdpSource : ITelemetrySource
 {
+    private const double TimeoutSeconds = 2.0;
+
     private readonly Func<HookSettings> _getHookSettings;
     private readonly Func<GameProfile> _getGameProfile;
     private readonly object _sync = new();
@@ -30,6 +32,9 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
     private float _prevVx, _prevVy, _prevVz;
     private float _prevPitch, _prevRoll, _prevYaw;
     private DateTime _prevPacketUtc;
+    private string _lastGameName = string.Empty;
+    private string _lastVehicleName = string.Empty;
+    private readonly Queue<DateTime> _packetTimestamps = new();
 
     public ExternalHookUdpSource(
         Func<HookSettings> getHookSettings,
@@ -41,14 +46,86 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
 
     public TelemetrySourceMode Mode => TelemetrySourceMode.ExternalHookUdp;
     public string DisplayName => "External Game Hook UDP (AC7 / AC8 / WC Saga / Custom)";
-    public bool IsHookConnected => (DateTime.UtcNow - _lastPacketUtc).TotalSeconds < 2.0;
+
+    public bool IsHookConnected
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _lastPacketUtc != DateTime.MinValue &&
+                       (DateTime.UtcNow - _lastPacketUtc).TotalSeconds < TimeoutSeconds;
+            }
+        }
+    }
+
+    public string LastGameName
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _lastGameName;
+            }
+        }
+    }
+
+    public string LastVehicleName
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _lastVehicleName;
+            }
+        }
+    }
+
+    public double LastPacketAgeSeconds
+    {
+        get
+        {
+            lock (_sync)
+            {
+                if (_lastPacketUtc == DateTime.MinValue)
+                    return double.PositiveInfinity;
+                return System.Math.Max(0.0, (DateTime.UtcNow - _lastPacketUtc).TotalSeconds);
+            }
+        }
+    }
+
+    public double PacketRateHz
+    {
+        get
+        {
+            lock (_sync)
+            {
+                if (_lastPacketUtc == DateTime.MinValue)
+                    return 0.0;
+
+                DateTime now = DateTime.UtcNow;
+                if ((now - _lastPacketUtc).TotalSeconds >= TimeoutSeconds)
+                {
+                    _packetTimestamps.Clear();
+                    return 0.0;
+                }
+
+                PrunePacketTimestampsLocked(now);
+                return _packetTimestamps.Count;
+            }
+        }
+    }
 
     public void Start()
     {
         Stop();
         int port = System.Math.Clamp(_getHookSettings().ExternalUdpPort, 1024, 65535);
         _cts = new CancellationTokenSource();
-        _hasPreviousVel = false;
+        lock (_sync)
+        {
+            _hasPreviousVel = false;
+            _packetTimestamps.Clear();
+        }
 
         try
         {
@@ -77,13 +154,76 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
         _udp?.Dispose();
         _udp = null;
         _rxThread = null;
+
+        lock (_sync)
+        {
+            _hasPreviousVel = false;
+            _lastPacketUtc = DateTime.MinValue;
+            _packetTimestamps.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Rotates a world-space vector (+East = vx, +Up = vy, +North = vz) into the aircraft's local body frame
+    /// (+Surge forward, +Sway right, +Heave up) using SimHub's Euler convention:
+    /// Yaw +clockwise from North (0° = North, 90° = East), Pitch +nose down, Roll +bank right.
+    /// </summary>
+    public static (float Surge, float Sway, float Heave) RotateWorldToLocal(
+        float worldEast, float worldUp, float worldNorth,
+        float pitchDeg, float rollDeg, float yawDeg)
+    {
+        worldEast = SanitizeFinite(worldEast, 0f);
+        worldUp = SanitizeFinite(worldUp, 0f);
+        worldNorth = SanitizeFinite(worldNorth, 0f);
+        pitchDeg = SanitizeFinite(pitchDeg, 0f);
+        rollDeg = SanitizeFinite(rollDeg, 0f);
+        yawDeg = SanitizeFinite(yawDeg, 0f);
+
+        float yawRad = yawDeg * AngleMath.DegToRad;
+        float pitchRad = pitchDeg * AngleMath.DegToRad;
+        float rollRad = rollDeg * AngleMath.DegToRad;
+
+        float sy = MathF.Sin(yawRad), cy = MathF.Cos(yawRad);
+        float sp = MathF.Sin(pitchRad), cp = MathF.Cos(pitchRad);
+        float sr = MathF.Sin(rollRad), cr = MathF.Cos(rollRad);
+
+        // Intrinsic Yaw -> Pitch (+nose down) -> Roll (+bank right) body basis in World (East, Up, North):
+        // Forward (+Surge)
+        float fx = cp * sy;
+        float fy = -sp;
+        float fz = cp * cy;
+
+        // Right (+Sway)
+        float rx = cr * cy - sr * sp * sy;
+        float ry = -sr * cp;
+        float rz = -cr * sy - sr * sp * cy;
+
+        // Up (+Heave)
+        float ux = sr * cy + cr * sp * sy;
+        float uy = cr * cp;
+        float uz = -sr * sy + cr * sp * cy;
+
+        float surge = worldEast * fx + worldUp * fy + worldNorth * fz;
+        float sway = worldEast * rx + worldUp * ry + worldNorth * rz;
+        float heave = worldEast * ux + worldUp * uy + worldNorth * uz;
+
+        return (
+            SanitizeFinite(surge, 0f),
+            SanitizeFinite(sway, 0f),
+            SanitizeFinite(heave, 0f)
+        );
     }
 
     /// <summary>
     /// Parses a JSON UDP packet from UE4SS (AC7/AC8), FS2Open (WC Saga), or any custom hook.
     /// Public for unit testing.
     /// </summary>
-    public bool IngestJsonPacket(string json)
+    public bool IngestJsonPacket(string json) => IngestJsonPacket(json, DateTime.UtcNow);
+
+    /// <summary>
+    /// Parses a JSON UDP packet with an explicit UTC timestamp for deterministic testing.
+    /// </summary>
+    public bool IngestJsonPacket(string json, DateTime timestampUtc)
     {
         if (string.IsNullOrWhiteSpace(json))
             return false;
@@ -92,62 +232,122 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            var profile = _getGameProfile();
-            DateTime now = DateTime.UtcNow;
+            if (root.ValueKind != JsonValueKind.Object)
+                return false;
 
-            float dt = _hasPreviousVel
-                ? (float)System.Math.Clamp((now - _prevPacketUtc).TotalSeconds, 0.005, 0.2)
+            var profile = _getGameProfile();
+
+            bool hasPrev;
+            float prevVx, prevVy, prevVz;
+            float prevPitch, prevRoll, prevYaw;
+            DateTime prevPacketUtc;
+            lock (_sync)
+            {
+                hasPrev = _hasPreviousVel;
+                prevVx = _prevVx;
+                prevVy = _prevVy;
+                prevVz = _prevVz;
+                prevPitch = _prevPitch;
+                prevRoll = _prevRoll;
+                prevYaw = _prevYaw;
+                prevPacketUtc = _prevPacketUtc;
+            }
+
+            if (hasPrev)
+            {
+                double rawGap = (timestampUtc - prevPacketUtc).TotalSeconds;
+                if (rawGap > TimeoutSeconds || rawGap < 0.0)
+                    hasPrev = false;
+            }
+
+            float dt = hasPrev
+                ? (float)System.Math.Clamp((timestampUtc - prevPacketUtc).TotalSeconds, 0.005, 0.2)
                 : 0.016f;
 
-            float pitch = GetFloat(root, "pitch", 0f);
-            float roll = GetFloat(root, "roll", 0f);
-            float yaw = AngleMath.Wrap360(GetFloat(root, "yaw", 0f));
+            float pitch = SanitizeFinite(GetFloat(root, "pitch", 0f), 0f);
+            float roll = SanitizeFinite(GetFloat(root, "roll", 0f), 0f);
+            float yaw = SanitizeFinite(AngleMath.Wrap360(GetFloat(root, "yaw", 0f)), 0f);
 
-            float vx = GetFloat(root, "vx", 0f);
-            float vy = GetFloat(root, "vy", 0f);
-            float vz = GetFloat(root, "vz", 0f);
+            float vx = SanitizeFinite(GetFloat(root, "vx", 0f), 0f);
+            float vy = SanitizeFinite(GetFloat(root, "vy", 0f), 0f);
+            float vz = SanitizeFinite(GetFloat(root, "vz", 0f), 0f);
 
-            float speedKmh = GetFloat(root, "speed_kmh", MathF.Sqrt(vx * vx + vy * vy + vz * vz) * 3.6f);
-
-            float surgeMs2 = root.TryGetProperty("surge_g", out var sg)
-                ? (float)sg.GetDouble() * 9.80665f
-                : (root.TryGetProperty("ax", out var ax) ? (float)ax.GetDouble() : (_hasPreviousVel ? (vz - _prevVz) / dt : 0f));
-
-            float swayMs2 = root.TryGetProperty("sway_g", out var wg)
-                ? (float)wg.GetDouble() * 9.80665f
-                : (root.TryGetProperty("ay", out var ay) ? (float)ay.GetDouble() : (_hasPreviousVel ? (vx - _prevVx) / dt : 0f));
-
-            float heaveMs2 = root.TryGetProperty("heave_g", out var hg)
-                ? (float)hg.GetDouble() * 9.80665f
-                : (root.TryGetProperty("az", out var az) ? (float)az.GetDouble() : (_hasPreviousVel ? (vy - _prevVy) / dt : 0f));
-
-            float pitchRate = root.TryGetProperty("pitch_rate", out var pr)
-                ? (float)pr.GetDouble()
-                : (_hasPreviousVel ? AngleMath.ShortestAngleDeltaDeg(pitch, _prevPitch) / dt : 0f);
-
-            float rollRate = root.TryGetProperty("roll_rate", out var rr)
-                ? (float)rr.GetDouble()
-                : (_hasPreviousVel ? AngleMath.ShortestAngleDeltaDeg(roll, _prevRoll) / dt : 0f);
-
-            float yawRate = root.TryGetProperty("yaw_rate", out var yr)
-                ? (float)yr.GetDouble()
-                : (_hasPreviousVel ? AngleMath.ShortestAngleDeltaDeg(yaw, _prevYaw) / dt : 0f);
+            float velMagMps = SanitizeFinite(MathF.Sqrt(vx * vx + vy * vy + vz * vz), 0f);
+            float speedKmh = MathF.Max(0f, SanitizeFinite(GetFloat(root, "speed_kmh", velMagMps * 3.6f), 0f));
 
             bool inGame = GetBool(root, "in_game", true);
             bool paused = GetBool(root, "paused", false);
-            bool boost = GetBool(root, "boost", false);
-            bool drift = GetBool(root, "drift", false);
-            bool weapons = GetBool(root, "weapons", false);
-            float throttle = System.Math.Clamp(GetFloat(root, "throttle", System.Math.Clamp(speedKmh / 600f, 0f, 1f)), 0f, 1f);
-            float skid = System.Math.Clamp(GetFloat(root, "skid", 0f), 0f, 1f);
-            float offroad = System.Math.Clamp(GetFloat(root, "offroad", 0f), 0f, 1f);
+            bool activeFlight = inGame && !paused;
+
+            // Rotate world-space acceleration (dvx/dt, dvy/dt, dvz/dt) into the aircraft's local body frame
+            // whenever explicit body-frame acceleration channels (surge_g/ax, sway_g/ay, heave_g/az) are omitted.
+            float derivedSurge = 0f, derivedSway = 0f, derivedHeave = 0f;
+            if (activeFlight && hasPrev)
+            {
+                float axWorld = SanitizeFinite((vx - prevVx) / dt, 0f);
+                float ayWorld = SanitizeFinite((vy - prevVy) / dt, 0f);
+                float azWorld = SanitizeFinite((vz - prevVz) / dt, 0f);
+                (derivedSurge, derivedSway, derivedHeave) = RotateWorldToLocal(axWorld, ayWorld, azWorld, pitch, roll, yaw);
+            }
+
+            float surgeMs2 = TryGetFiniteFloat(root, "surge_g", out float sg)
+                ? SanitizeFinite(sg * 9.80665f, 0f)
+                : (TryGetFiniteFloat(root, "ax", out float ax) ? ax : derivedSurge);
+
+            float swayMs2 = TryGetFiniteFloat(root, "sway_g", out float wg)
+                ? SanitizeFinite(wg * 9.80665f, 0f)
+                : (TryGetFiniteFloat(root, "ay", out float ay) ? ay : derivedSway);
+
+            float heaveMs2 = TryGetFiniteFloat(root, "heave_g", out float hg)
+                ? SanitizeFinite(hg * 9.80665f, 0f)
+                : (TryGetFiniteFloat(root, "az", out float az) ? az : derivedHeave);
+
+            float pitchRate = TryGetFiniteFloat(root, "pitch_rate", out float pr)
+                ? pr
+                : (activeFlight && hasPrev ? SanitizeFinite(AngleMath.ShortestAngleDeltaDeg(pitch, prevPitch) / dt, 0f) : 0f);
+
+            float rollRate = TryGetFiniteFloat(root, "roll_rate", out float rr)
+                ? rr
+                : (activeFlight && hasPrev ? SanitizeFinite(AngleMath.ShortestAngleDeltaDeg(roll, prevRoll) / dt, 0f) : 0f);
+
+            float yawRate = TryGetFiniteFloat(root, "yaw_rate", out float yr)
+                ? yr
+                : (activeFlight && hasPrev ? SanitizeFinite(AngleMath.ShortestAngleDeltaDeg(yaw, prevYaw) / dt, 0f) : 0f);
+
+            if (!activeFlight)
+            {
+                surgeMs2 = 0f;
+                swayMs2 = 0f;
+                heaveMs2 = 0f;
+                pitchRate = 0f;
+                rollRate = 0f;
+                yawRate = 0f;
+            }
+
+            bool boost = activeFlight && GetBool(root, "boost", false);
+            bool drift = activeFlight && GetBool(root, "drift", false);
+            bool weapons = activeFlight && GetBool(root, "weapons", false);
+            float throttle = activeFlight
+                ? System.Math.Clamp(GetFloat(root, "throttle", System.Math.Clamp(speedKmh / 600f, 0f, 1f)), 0f, 1f)
+                : 0f;
+            float skid = activeFlight ? System.Math.Clamp(GetFloat(root, "skid", 0f), 0f, 1f) : 0f;
+            float offroad = activeFlight ? System.Math.Clamp(GetFloat(root, "offroad", 0f), 0f, 1f) : 0f;
             float maxRpm = profile.Genre == GameGenre.CombatJet ? 12000f : 10000f;
-            float rpm = GetFloat(root, "rpm", 1600f + throttle * (maxRpm - 3600f) + (boost ? 2000f : 0f));
+            float rpm = activeFlight
+                ? System.Math.Clamp(GetFloat(root, "rpm", 1600f + throttle * (maxRpm - 3600f) + (boost ? 2000f : 0f)), 0f, maxRpm)
+                : 0f;
 
             string gameLabel = GetStr(root, "game", profile.DisplayName);
             string vehicleName = GetStr(root, "vehicle", profile.Vehicles.FirstOrDefault()?.Name ?? profile.DisplayName);
             string vehicleId = GetStr(root, "vehicle_id", profile.Vehicles.FirstOrDefault()?.VehicleId ?? profile.Id);
             string gear = GetStr(root, "gear", boost ? "2" : "1");
+
+            double posNorth = SanitizeFinite(GetDouble(root, "z", 0.0), 0.0);
+            double posEast = SanitizeFinite(GetDouble(root, "x", 0.0), 0.0);
+            double posUp = SanitizeFinite(GetDouble(root, "y", 0.0), 0.0);
+            float boostLevel = activeFlight
+                ? System.Math.Clamp(GetFloat(root, "boost_level", boost ? 1f : 0.5f), 0f, 1f)
+                : 0f;
 
             var frame = new TelemetryFrame
             {
@@ -156,29 +356,31 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
                 IsSessionRunning = inGame,
                 IsSessionPaused = paused || !inGame,
                 IsDataValid = true,
-                StatusMessage = $"External Hook Live: {gameLabel} ({vehicleName})",
-                YawDegrees = yaw,
-                PitchDegrees = pitch,
-                RollDegrees = roll,
+                StatusMessage = activeFlight
+                    ? $"External Hook Live: {gameLabel} ({vehicleName})"
+                    : $"External Hook Paused / Menu: {gameLabel}",
+                YawDegrees = activeFlight ? yaw : 0f,
+                PitchDegrees = activeFlight ? pitch : 0f,
+                RollDegrees = activeFlight ? roll : 0f,
                 YawRateDegPerSec = yawRate,
                 PitchRateDegPerSec = pitchRate,
                 RollRateDegPerSec = rollRate,
                 LocalSurgeMs2 = surgeMs2,
                 LocalSwayMs2 = swayMs2,
                 LocalHeaveMs2 = heaveMs2,
-                LocalVelocityForwardMps = speedKmh / 3.6f,
-                PositionNorth = GetFloat(root, "z", 0f),
-                PositionEast = GetFloat(root, "x", 0f),
-                PositionUp = GetFloat(root, "y", 0f),
-                SpeedKmh = speedKmh,
+                LocalVelocityForwardMps = activeFlight ? SanitizeFinite(speedKmh / 3.6f, 0f) : 0f,
+                PositionNorth = posNorth,
+                PositionEast = posEast,
+                PositionUp = posUp,
+                SpeedKmh = activeFlight ? speedKmh : 0f,
                 Throttle = throttle,
                 BoostActive = boost,
                 DriftActive = drift || skid > 0.15f,
                 SkidIntensity = skid,
                 OffRoadIntensity = offroad,
                 WeaponsFiring = weapons,
-                BoostLevel = GetFloat(root, "boost_level", boost ? 1f : 0.5f),
-                EngineRpm = System.Math.Clamp(rpm, 0f, maxRpm),
+                BoostLevel = boostLevel,
+                EngineRpm = rpm,
                 EngineMaxRpm = maxRpm,
                 Gear = gear,
                 VehicleName = vehicleName,
@@ -188,15 +390,27 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
             lock (_sync)
             {
                 _latest = frame;
-                _lastPacketUtc = now;
-                _prevVx = vx;
-                _prevVy = vy;
-                _prevVz = vz;
-                _prevPitch = pitch;
-                _prevRoll = roll;
-                _prevYaw = yaw;
-                _prevPacketUtc = now;
-                _hasPreviousVel = true;
+                _lastPacketUtc = timestampUtc;
+                _lastGameName = gameLabel;
+                _lastVehicleName = vehicleName;
+                _packetTimestamps.Enqueue(timestampUtc);
+                PrunePacketTimestampsLocked(timestampUtc);
+
+                if (activeFlight)
+                {
+                    _prevVx = vx;
+                    _prevVy = vy;
+                    _prevVz = vz;
+                    _prevPitch = pitch;
+                    _prevRoll = roll;
+                    _prevYaw = yaw;
+                    _prevPacketUtc = timestampUtc;
+                    _hasPreviousVel = true;
+                }
+                else
+                {
+                    _hasPreviousVel = false;
+                }
             }
             return true;
         }
@@ -210,8 +424,14 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
     {
         lock (_sync)
         {
-            if ((DateTime.UtcNow - _lastPacketUtc).TotalSeconds < 2.0)
+            if (_lastPacketUtc != DateTime.MinValue &&
+                (DateTime.UtcNow - _lastPacketUtc).TotalSeconds < TimeoutSeconds)
+            {
                 return _latest;
+            }
+
+            _hasPreviousVel = false;
+            _packetTimestamps.Clear();
         }
 
         int port = _getHookSettings().ExternalUdpPort;
@@ -252,10 +472,50 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
         }
     }
 
+    private void PrunePacketTimestampsLocked(DateTime referenceUtc)
+    {
+        while (_packetTimestamps.Count > 0 && (referenceUtc - _packetTimestamps.Peek()).TotalSeconds > 1.0)
+            _packetTimestamps.Dequeue();
+    }
+
+    private static float SanitizeFinite(float value, float fallback) =>
+        float.IsFinite(value) ? value : fallback;
+
+    private static double SanitizeFinite(double value, double fallback) =>
+        double.IsFinite(value) ? value : fallback;
+
+    private static bool TryGetFiniteFloat(JsonElement root, string prop, out float value)
+    {
+        if (root.TryGetProperty(prop, out var el) &&
+            el.ValueKind == JsonValueKind.Number &&
+            el.TryGetDouble(out double d) &&
+            double.IsFinite(d))
+        {
+            float f = (float)d;
+            if (float.IsFinite(f))
+            {
+                value = f;
+                return true;
+            }
+        }
+        value = 0f;
+        return false;
+    }
+
     private static float GetFloat(JsonElement root, string prop, float fallback) =>
-        root.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number
-            ? (float)el.GetDouble()
-            : fallback;
+        TryGetFiniteFloat(root, prop, out float v) ? v : SanitizeFinite(fallback, 0f);
+
+    private static double GetDouble(JsonElement root, string prop, double fallback)
+    {
+        if (root.TryGetProperty(prop, out var el) &&
+            el.ValueKind == JsonValueKind.Number &&
+            el.TryGetDouble(out double d) &&
+            double.IsFinite(d))
+        {
+            return d;
+        }
+        return SanitizeFinite(fallback, 0.0);
+    }
 
     private static bool GetBool(JsonElement root, string prop, bool fallback)
     {
@@ -264,7 +524,7 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
         {
             JsonValueKind.True => true,
             JsonValueKind.False => false,
-            JsonValueKind.Number => el.GetDouble() != 0,
+            JsonValueKind.Number => el.TryGetDouble(out double d) && double.IsFinite(d) && d != 0.0,
             _ => fallback
         };
     }

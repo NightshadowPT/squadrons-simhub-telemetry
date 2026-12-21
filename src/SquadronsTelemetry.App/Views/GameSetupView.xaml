@@ -1,0 +1,882 @@
+<UserControl x:Class="SquadronsTelemetry.App.Views.GameSetupView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
+        <StackPanel>
+            <!-- Active Game Connection Method Selector (ONLY shows valid options for THIS game + Support Tier Badges) -->
+            <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <TextBlock Text="{Binding SelectedGameProfile.DisplayName}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <Border Background="#0E2A3A" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SelectedGameProfile.GenreDisplayName}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                            </Border>
+                            <!-- Active Hook Support Tier Badge -->
+                            <Border BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="#14532D"/>
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBrush}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedConnectionOption.TierBadge}" Value="MOD HOOK (SETUP REQUIRED)">
+                                                <Setter Property="Background" Value="#78350F"/>
+                                                <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SelectedConnectionOption.TierBadge}" Value="EXPERIMENTAL">
+                                                <Setter Property="Background" Value="#7C2D12"/>
+                                                <Setter Property="BorderBrush" Value="{StaticResource AccentOrangeBrush}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding SelectedConnectionOption.TierBadge}" FontFamily="{StaticResource MonoFont}" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF"/>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding SelectedConnectionOption.Description}" Foreground="{StaticResource TextMutedBrush}" FontSize="12" TextWrapping="Wrap"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0">
+                        <TextBlock Text="TELEMETRY HOOK METHOD FOR THIS GAME" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,4"/>
+                        <ComboBox Width="385"
+                                  ItemsSource="{Binding GameConnectionOptions}"
+                                  SelectedItem="{Binding SelectedConnectionOption}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel LastChildFill="True">
+                                        <Border DockPanel.Dock="Right" CornerRadius="3" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#14532D"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding TierBadge}" Value="MOD HOOK (SETUP REQUIRED)">
+                                                            <Setter Property="Background" Value="#78350F"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding TierBadge}" Value="EXPERIMENTAL">
+                                                            <Setter Property="Background" Value="#7C2D12"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding TierBadge}" FontFamily="{StaticResource MonoFont}" FontSize="8" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                        </Border>
+                                        <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- PANEL A: MAME LUA PLUGIN (Visible ONLY for MAME Arcade Racing + MameTcpHook) -->
+            <Border Style="{StaticResource HudCard}" Visibility="{Binding ShowMameHookPanel, Converter={StaticResource BoolToVis}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="420"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="MAME LUA PLUGIN — OUTRUN, DAYTONA, SEGA RALLY &amp; ARCADE RACERS" Style="{StaticResource SectionHeader}"/>
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource MutedLabel}" Margin="0,0,0,12"
+                                   Text="Works with stock MAME (no patched binary needed). Streams real OutRun 68000 RAM speed/skid/off-road state, steering, Low/High gear, and cabinet FFB motors at 60 Hz over local TCP."/>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="120"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="MAME Installation Folder (contains mame.exe)" Style="{StaticResource MutedLabel}"/>
+                                <TextBox Text="{Binding Config.Hooks.MameInstallPath}" Margin="0,3,0,0"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="TCP Bridge Port" Style="{StaticResource MutedLabel}"/>
+                                <TextBox Text="{Binding Config.Hooks.MameTcpPort}" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Live MAME TCP Bridge Diagnostics -->
+                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock Text="LIVE MAME TCP DIAGNOSTICS" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                    <Border DockPanel.Dock="Right" CornerRadius="4" Padding="6,1" HorizontalAlignment="Right">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="#78350F"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMameHookConnected}" Value="True">
+                                                        <Setter Property="Background" Value="#14532D"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="WAITING"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMameHookConnected}" Value="True">
+                                                            <Setter Property="Text" Value="CONNECTED"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                </DockPanel>
+                                <TextBlock Text="{Binding MameHookStatusText}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <UniformGrid Columns="3">
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="ACTIVE ROM" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding MameActiveRomName}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentAmberBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="PACKET RATE" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding MamePacketRateText}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentGreenBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="DETECTED INPUTS" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding MameDetectedInputsSummary}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <Button Style="{StaticResource PrimaryButton}" Content="1-Click Install MAME Plugin" Command="{Binding InstallMamePluginCommand}" Padding="16,8" Margin="0,0,10,0"/>
+                            <Button Content="Open Hooks Folder" Command="{Binding OpenHooksFolderCommand}" Margin="0,0,10,0"/>
+                            <Button Content="Save Settings" Command="{Binding SaveConfigCommand}"/>
+                        </StackPanel>
+
+                        <TextBlock Text="{Binding MameInstallMessage}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"/>
+                    </StackPanel>
+
+                    <Border Grid.Column="2" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                        <StackPanel>
+                            <TextBlock Text="QUICK START FOR OUTRUN &amp; MAME" Style="{StaticResource SectionHeader}"/>
+                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="20">
+                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="1."/>
+                                <Run Text=" Set your MAME folder and click '1-Click Install MAME Plugin' (automatically enables simhub_bridge in plugin.ini)."/>
+                                <LineBreak/><LineBreak/>
+                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="2."/>
+                                <Run Text=" Launch MAME normally or with:"/>
+                                <LineBreak/>
+                                <Run FontFamily="Consolas" Foreground="{StaticResource AccentCyanBrush}" Text="   mame.exe -plugin simhub_bridge outrun"/>
+                                <LineBreak/><LineBreak/>
+                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="3."/>
+                                <Run Text=" Supported automatically: OutRun (68000 RAM speed/skid/crash), Turbo OutRun, Daytona USA, Sega Rally, Power Drift, Super Hang-On, Pole Position, Ridge Racer, Cruis'n &amp; Chase HQ."/>
+                                <LineBreak/><LineBreak/>
+                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Tip:"/>
+                                <Run Text=" Adjust Car Skid Motion and Speed ButtKicker Road Rumble on Tab 3 (Motion, FFB &amp; ButtKicker)."/>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- PANEL B: ACE COMBAT 7 / 8 UE4SS HOOK (Visible ONLY for AC7 or AC8 + ExternalHookUdp) -->
+            <Border Style="{StaticResource HudCard}" Visibility="{Binding ShowAceCombatHookPanel, Converter={StaticResource BoolToVis}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="420"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="{Binding AceCombatHookHeader}" Style="{StaticResource SectionHeader}"/>
+                        <TextBlock Text="{Binding AceCombatHookSteps}" TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="21" Margin="0,0,0,12"/>
+
+                        <DockPanel Margin="0,0,0,12">
+                            <TextBlock Text="External Hook UDP Port:" Style="{StaticResource MutedLabel}" Width="155"/>
+                            <TextBox Text="{Binding Config.Hooks.ExternalUdpPort}" Width="100" HorizontalAlignment="Left"/>
+                        </DockPanel>
+
+                        <!-- Live External UDP Hook Diagnostics -->
+                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock Text="LIVE UNREAL HOOK DIAGNOSTICS" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                    <Border DockPanel.Dock="Right" CornerRadius="4" Padding="6,1" HorizontalAlignment="Right">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="#78350F"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsExternalHookConnected}" Value="True">
+                                                        <Setter Property="Background" Value="#14532D"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="LISTENING"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsExternalHookConnected}" Value="True">
+                                                            <Setter Property="Text" Value="CONNECTED"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                </DockPanel>
+                                <TextBlock Text="{Binding ExternalHookStatusText}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <UniformGrid Columns="3">
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="GAME" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding ExternalHookLastGameName}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="AIRCRAFT / VEHICLE" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding ExternalHookLastVehicleName}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="PACKET RATE" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding ExternalHookPacketRateText}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentGreenBrush}"/>
+                                    </StackPanel>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource PrimaryButton}" Content="Open Hooks Folder" Command="{Binding OpenHooksFolderCommand}" Padding="16,8" Margin="0,0,10,0"/>
+                            <Button Content="Save Port Settings" Command="{Binding SaveConfigCommand}"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <Border Grid.Column="2" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                        <StackPanel>
+                            <TextBlock Text="ONLINE MULTIPLAYER / NO-MOD OPTION" Style="{StaticResource SectionHeader}"/>
+                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="20"
+                                       Text="Prefer zero modding or flying online multiplayer? Switch the 'Telemetry Hook Method' dropdown above to 'HOTAS / Gamepad Jet Physics' (VERIFIED BUILT-IN) — it immediately switches to supersonic jet dynamics, afterburner thrust, and high-G stall buffet driven straight from your HOTAS or gamepad."/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- PANEL C: WING COMMANDER SAGA FS2OPEN HOOK (Visible ONLY for Wing Commander + ExternalHookUdp) -->
+            <Border Style="{StaticResource HudCard}" Visibility="{Binding ShowWingCommanderSagaPanel, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <TextBlock Text="WING COMMANDER SAGA (FREESPACE 2 OPEN) DIRECT HOOK" Style="{StaticResource SectionHeader}"/>
+                    <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="21" Margin="0,0,0,12"
+                               Text="1. Click 'Open Hooks Folder' below and open hooks\wingcommander\.&#x0a;2. Copy wc_telemetry-sct.tbm into &lt;Wing Commander Saga&gt;\data\tables\ (requires LuaSocket).&#x0a;3. Launch Wing Commander Saga — live 6DOF pitch, roll, yaw, velocity, and afterburner stream automatically over UDP 20791!"/>
+
+                    <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="LIVE WING COMMANDER SAGA HOOK DIAGNOSTICS" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                <Border DockPanel.Dock="Right" CornerRadius="4" Padding="6,1" HorizontalAlignment="Right">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#78350F"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsExternalHookConnected}" Value="True">
+                                                    <Setter Property="Background" Value="#14532D"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="LISTENING"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsExternalHookConnected}" Value="True">
+                                                        <Setter Property="Text" Value="CONNECTED"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                            </DockPanel>
+                            <TextBlock Text="{Binding ExternalHookStatusText}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <UniformGrid Columns="3">
+                                <StackPanel Margin="0,0,8,0">
+                                    <TextBlock Text="GAME" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                    <TextBlock Text="{Binding ExternalHookLastGameName}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,0">
+                                    <TextBlock Text="SHIP" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                    <TextBlock Text="{Binding ExternalHookLastVehicleName}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Text="PACKET RATE" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                    <TextBlock Text="{Binding ExternalHookPacketRateText}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentGreenBrush}"/>
+                                </StackPanel>
+                            </UniformGrid>
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel Orientation="Horizontal">
+                        <Button Style="{StaticResource PrimaryButton}" Content="Open Hooks Folder" Command="{Binding OpenHooksFolderCommand}" Padding="16,8" Margin="0,0,10,0"/>
+                        <TextBlock Text="Playing classic DOSBox Wing Commander 1–4 / Privateer / Prophecy? Switch the dropdown above to 'DOSBox / GOG HOTAS Physics'."
+                                   Style="{StaticResource MutedLabel}" Margin="8,0,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- PANEL D: DIRECT MEMORY READER & HANDS-FREE AUTO-DETECTOR (Visible ONLY when MemoryReader selected) -->
+            <Grid Visibility="{Binding ShowMemoryReaderPanel, Converter={StaticResource BoolToVis}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="420"/>
+                    <ColumnDefinition Width="14"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Style="{StaticResource HudCard}">
+                    <StackPanel>
+                        <TextBlock Text="DIRECT PROCESS MEMORY READER" Style="{StaticResource SectionHeader}"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource AccentAmberBrush}" FontSize="11" Margin="0,0,0,10"
+                                   Text="Single-player / offline only (Easy Anti-Cheat blocks external reads in Squadrons online). Rebel Galaxy Outlaw (Ogre3D) has no anti-cheat — use Hands-Free Auto-Detect [F9] directly in space!"/>
+
+                        <TextBlock Text="Target Process Name (auto-matches all known game EXEs)" Style="{StaticResource MutedLabel}"/>
+                        <TextBox Text="{Binding Config.MemoryProfile.ProcessName}" Margin="0,3,0,8"/>
+
+                        <TextBlock Text="Matrix Engine Layout (Auto detects Ogre3D &amp; Frostbite)" Style="{StaticResource MutedLabel}"/>
+                        <ComboBox ItemsSource="{Binding MatrixLayouts}" SelectedItem="{Binding Config.MemoryProfile.MatrixLayout}" Margin="0,3,0,8"/>
+
+                        <TextBlock Text="Locked Matrix Address (auto-filled by F9 Auto-Detect)" Style="{StaticResource MutedLabel}"/>
+                        <DockPanel Margin="0,3,0,8">
+                            <Button Content="Clear" Command="{Binding ClearDirectAddressCommand}" DockPanel.Dock="Right" Margin="6,0,0,0"/>
+                            <TextBox Text="{Binding Config.MemoryProfile.DirectMatrixAddressHex}"/>
+                        </DockPanel>
+
+                        <TextBlock Text="Optional Static Pointer Chain (Base / Offsets)" Style="{StaticResource MutedLabel}"/>
+                        <Grid Margin="0,3,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="115"/>
+                                <ColumnDefinition Width="6"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" Text="{Binding Config.MemoryProfile.BaseOffsetHex}"/>
+                            <TextBox Grid.Column="2" Text="{Binding Config.MemoryProfile.PointerOffsetsHex}"/>
+                        </Grid>
+
+                        <CheckBox Content="Play audio chime on Auto-Detect start &amp; lock" IsChecked="{Binding Config.MemoryProfile.PlayAutoDetectChime}"/>
+                        <CheckBox Content="Swap Frostbite X/Z Axes (Squadrons only)" IsChecked="{Binding Config.MemoryProfile.SwapFrostbiteXZAxes}"/>
+                        <UniformGrid Columns="3">
+                            <CheckBox Content="Invert Pitch" IsChecked="{Binding Config.MemoryProfile.InvertPitch}"/>
+                            <CheckBox Content="Invert Roll" IsChecked="{Binding Config.MemoryProfile.InvertRoll}"/>
+                            <CheckBox Content="Invert Yaw" IsChecked="{Binding Config.MemoryProfile.InvertYaw}"/>
+                        </UniformGrid>
+
+                        <Border Background="#0B1018" CornerRadius="5" Padding="8" Margin="0,8,0,10">
+                            <StackPanel>
+                                <TextBlock Text="LIVE ATTACHMENT" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock Text="{Binding MemoryAttachedInfo}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource PrimaryButton}" Content="Force Re-Resolve" Command="{Binding ForceReResolveCommand}" Margin="0,0,8,0"/>
+                            <Button Content="Save Profile" Command="{Binding SaveConfigCommand}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="2" Style="{StaticResource HudCard}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="240"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Text="HANDS-FREE SHIP AUTO-DETECTOR (ZERO ALT-TABBING)" Style="{StaticResource SectionHeader}"/>
+
+                        <!-- Hands-Free Instructions Box -->
+                        <Border Grid.Row="1" Background="#0C121C" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" LineHeight="18">
+                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Zero Alt-Tab Workflow:"/>
+                                <Run Text=" 1) Launch your game into open space flight. 2) Press "/>
+                                <Run FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Text="F9"/>
+                                <Run Text=" directly inside the game (or click the button below and switch back to the game — it waits automatically until focused!). 3) When you hear the start beep, pitch up/down &amp; roll left/right normally for ~6 seconds. The app correlates your HOTAS / Wheel / Mouse movements against all live 4×4 transforms (Ogre3D &amp; Frostbite), auto-locks your ship, and plays a two-tone confirmation chime!"/>
+                            </TextBlock>
+                        </Border>
+
+                        <StackPanel Grid.Row="2" Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <Button Style="{StaticResource PrimaryButton}"
+                                        Content="{Binding AutoDetectButtonText}"
+                                        Command="{Binding AutoDetectShipCommand}"
+                                        Padding="16,9"
+                                        FontSize="12"
+                                        Margin="0,0,10,0"/>
+                                <Button Content="Lock Selected Candidate" Command="{Binding LockCandidateCommand}" Margin="0,0,8,0"/>
+                                <Button Content="Manual Sweep" Command="{Binding ScanMemoryCommand}" Margin="0,0,6,0" FontSize="11"/>
+                                <Button Content="Manual Filter" Command="{Binding FilterMemoryCommand}" FontSize="11"/>
+                            </StackPanel>
+                            <ProgressBar Value="{Binding ScanProgress, Mode=OneWay}" Maximum="100" Margin="0,0,0,6"/>
+                            <TextBlock Text="{Binding ScannerStatus}" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" TextWrapping="Wrap"/>
+                        </StackPanel>
+
+                        <ListBox Grid.Row="3"
+                                 Background="#0A0F18"
+                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                 BorderBrush="{StaticResource BorderBrushSubtle}"
+                                 FontFamily="{StaticResource MonoFont}"
+                                 FontSize="11"
+                                 ItemsSource="{Binding ScannerCandidates}"
+                                 SelectedItem="{Binding SelectedCandidate}"
+                                 DisplayMemberPath="Summary"/>
+
+                        <TextBlock Grid.Row="4" Text="Tip: If a mission reload or station undock moves your ship address, simply tap F9 in space to re-lock automatically!" Style="{StaticResource MutedLabel}" Margin="0,8,0,0"/>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- PANEL E: CONTROLLER / HOTAS / WHEEL PHYSICS (Visible ONLY when ControllerPhysics selected) -->
+            <Grid Visibility="{Binding ShowControllerPhysicsPanel, Converter={StaticResource BoolToVis}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="14"/>
+                    <ColumnDefinition Width="380"/>
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Style="{StaticResource HudCard}">
+                    <StackPanel>
+                        <TextBlock Text="VEHICLE PRESET &amp; CONTROLLER AXIS MAPPING" Style="{StaticResource SectionHeader}"/>
+
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock Text="{Binding VehiclePresetLabel}" Style="{StaticResource MutedLabel}" Width="270"/>
+                            <ComboBox ItemsSource="{Binding VehiclePresetNames}" SelectedItem="{Binding SelectedVehiclePresetName}"/>
+                        </DockPanel>
+
+                        <Border Background="#0A1815" BorderBrush="#15803D" BorderThickness="1" CornerRadius="5" Padding="8,4" Margin="0,0,0,8">
+                            <DockPanel>
+                                <TextBlock Text="PER-SHIP AUTO-SAVE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="{Binding PerShipAutosaveStatus}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#A7F3D0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Low-Latency Direct Stick Cueing + Ship Thruster Inertia Controls -->
+                        <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10"
+                                Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <CheckBox Content="Direct Stick Cueing (Recommended — holds tilt cleanly, zero 90°/180° flip)"
+                                          IsChecked="{Binding Config.Hotas.UseDirectStickCueing}"
+                                          FontWeight="SemiBold"/>
+                                <UniformGrid Columns="2" Margin="0,4,0,0">
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="{Binding Config.Hotas.StickResponsiveness, StringFormat='Stick Responsiveness: {0:P0}'}"
+                                                   Style="{StaticResource MutedLabel}"/>
+                                        <Slider Minimum="0.2" Maximum="1.0" Value="{Binding Config.Hotas.StickResponsiveness}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="8,0,0,0">
+                                        <TextBlock Text="{Binding Config.Hotas.ShipInertia, StringFormat='Ship Flight Inertia: {0:P0} (RGO ~55%)'}"
+                                                   Style="{StaticResource MutedLabel}"/>
+                                        <Slider Minimum="0.0" Maximum="1.0" Value="{Binding Config.Hotas.ShipInertia}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <UniformGrid Columns="2" Margin="0,0,0,8">
+                            <StackPanel Margin="0,0,10,8">
+                                <TextBlock Text="WinMM Joystick / Wheel Device Index (0..15)" Style="{StaticResource MutedLabel}"/>
+                                <TextBox Text="{Binding Config.Hotas.JoystickIndex}" Margin="0,3,0,0"/>
+                            </StackPanel>
+                            <StackPanel Margin="10,0,0,8">
+                                <TextBlock Text="{Binding Config.Hotas.Deadzone, StringFormat='Stick / Wheel Deadzone: {0:P0}'}" Style="{StaticResource MutedLabel}"/>
+                                <Slider Minimum="0.0" Maximum="0.25" Value="{Binding Config.Hotas.Deadzone}" Margin="0,6,0,0"/>
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,10,8" Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Pitch Axis Slot" Style="{StaticResource MutedLabel}"/>
+                                <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.PitchAxis}" Margin="0,3,0,2"/>
+                                <CheckBox Content="Invert Pitch" IsChecked="{Binding Config.Hotas.InvertPitchAxis}"/>
+                            </StackPanel>
+
+                            <StackPanel Margin="10,0,0,8">
+                                <TextBlock Text="{Binding RollOrSteerAxisLabel}" Style="{StaticResource MutedLabel}"/>
+                                <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.RollAxis}" Margin="0,3,0,2"/>
+                                <CheckBox Content="{Binding RollOrSteerInvertLabel}" IsChecked="{Binding Config.Hotas.InvertRollAxis}"/>
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,10,8" Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Yaw / Rudder Axis Slot" Style="{StaticResource MutedLabel}"/>
+                                <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.YawAxis}" Margin="0,3,0,2"/>
+                                <CheckBox Content="Invert Yaw" IsChecked="{Binding Config.Hotas.InvertYawAxis}"/>
+                            </StackPanel>
+
+                            <StackPanel Margin="10,0,0,8">
+                                <TextBlock Text="{Binding ThrottleOrGasAxisLabel}" Style="{StaticResource MutedLabel}"/>
+                                <Grid Margin="0,3,0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox Grid.Column="0" ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.ThrottleAxis}"/>
+                                    <Button Grid.Column="1"
+                                            Content="{Binding ThrottleBindButtonText}"
+                                            Command="{Binding StartBindThrottleCommand}"
+                                            FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="SemiBold"
+                                            Padding="8,4" Margin="4,0,0,0"
+                                            ToolTip="Click, then move your separate USB throttle lever (e.g., VKB STECS) to bind it automatically!">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsListeningThrottle}" Value="True">
+                                                        <Setter Property="Background" Value="#B45309"/>
+                                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Grid.Column="2" Content="×" Command="{Binding ClearBindThrottleCommand}"
+                                            Width="22" Padding="0" Margin="3,0,0,0" FontSize="11"
+                                            ToolTip="Reset throttle axis back to primary joystick"/>
+                                </Grid>
+                                <CheckBox Content="{Binding ThrottleOrGasInvertLabel}" IsChecked="{Binding Config.Hotas.InvertThrottleAxis}"/>
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,10,8" Visibility="{Binding ShowBrakeAxis, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding BrakeOrAirbrakeLabel}" Style="{StaticResource MutedLabel}"/>
+                                <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.BrakeAxis}" Margin="0,3,0,2"/>
+                                <CheckBox Content="Invert Brake" IsChecked="{Binding Config.Hotas.InvertBrakeAxis}"/>
+                            </StackPanel>
+                        </UniformGrid>
+
+                        <!-- 1-Click Listen-to-Bind Action Buttons (HOTAS / MOZA AB9 Button OR Keyboard Key) -->
+                        <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right"
+                                        Content="Cancel"
+                                        Command="{Binding CancelBindListenCommand}"
+                                        Visibility="{Binding IsListeningForBind, Converter={StaticResource BoolToVis}}"
+                                        Padding="8,2" FontSize="10" Margin="8,0,0,0"/>
+                                <TextBlock Text="{Binding BindListenHintText}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsListeningForBind}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DockPanel>
+                        </Border>
+
+                        <UniformGrid Columns="4" Margin="0,0,0,10">
+                            <StackPanel Margin="0,0,6,0">
+                                <TextBlock Text="{Binding Btn1Label}" Style="{StaticResource MutedLabel}"/>
+                                <Grid Margin="0,3,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0"
+                                            Content="{Binding Btn1BindingDisplay}"
+                                            Command="{Binding StartBindBtnCommand}"
+                                            CommandParameter="1"
+                                            FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold"
+                                            Padding="6,6"
+                                            ToolTip="Click, then press any HOTAS / MOZA AB9 button or keyboard key to bind Primary Fire">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsListeningBtn1}" Value="True">
+                                                        <Setter Property="Background" Value="#B45309"/>
+                                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="1"
+                                            Width="24" Padding="0" Margin="3,0,0,0" FontSize="12" ToolTip="Clear / Unbind"/>
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Margin="3,0">
+                                <TextBlock Text="{Binding Btn2Label}" Style="{StaticResource MutedLabel}"/>
+                                <Grid Margin="0,3,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0"
+                                            Content="{Binding Btn2BindingDisplay}"
+                                            Command="{Binding StartBindBtnCommand}"
+                                            CommandParameter="2"
+                                            FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold"
+                                            Padding="6,6"
+                                            ToolTip="Click, then press any HOTAS / MOZA AB9 button or keyboard key to bind Boost / Afterburner">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsListeningBtn2}" Value="True">
+                                                        <Setter Property="Background" Value="#B45309"/>
+                                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="2"
+                                            Width="24" Padding="0" Margin="3,0,0,0" FontSize="12" ToolTip="Clear / Unbind"/>
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Margin="3,0">
+                                <TextBlock Text="{Binding Btn3Label}" Style="{StaticResource MutedLabel}"/>
+                                <Grid Margin="0,3,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0"
+                                            Content="{Binding Btn3BindingDisplay}"
+                                            Command="{Binding StartBindBtnCommand}"
+                                            CommandParameter="3"
+                                            FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold"
+                                            Padding="6,6"
+                                            ToolTip="Click, then press any HOTAS / MOZA AB9 button or keyboard key to bind Drift">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsListeningBtn3}" Value="True">
+                                                        <Setter Property="Background" Value="#B45309"/>
+                                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="3"
+                                            Width="24" Padding="0" Margin="3,0,0,0" FontSize="12" ToolTip="Clear / Unbind"/>
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Margin="6,0,0,0">
+                                <TextBlock Text="{Binding Btn4Label}" Style="{StaticResource MutedLabel}"/>
+                                <Grid Margin="0,3,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0"
+                                            Content="{Binding Btn4BindingDisplay}"
+                                            Command="{Binding StartBindBtnCommand}"
+                                            CommandParameter="4"
+                                            FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold"
+                                            Padding="6,6"
+                                            ToolTip="Click, then press any HOTAS / MOZA AB9 button or keyboard key to bind Missiles / Fire 2">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsListeningBtn4}" Value="True">
+                                                        <Setter Property="Background" Value="#B45309"/>
+                                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="4"
+                                            Width="24" Padding="0" Margin="3,0,0,0" FontSize="12" ToolTip="Clear / Unbind"/>
+                                </Grid>
+                            </StackPanel>
+                        </UniformGrid>
+
+                        <CheckBox Content="Allow XInput Gamepad Fallback (RT=Gas/Boost, LT=Brake/Drift, Left Stick=Pitch/Steer)" IsChecked="{Binding Config.Hotas.UseXInputGamepad}"/>
+                        <CheckBox Content="Allow Keyboard Action Keys &amp; Fallback Alongside HOTAS (uses your bound keys or Space/Shift/C/F)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Button Style="{StaticResource PrimaryButton}" Content="Save Now" Command="{Binding SaveConfigCommand}" Margin="0,0,8,0"/>
+                            <Button Content="Reset This Ship's Feel" Command="{Binding ResetCurrentShipHotasCommand}" Margin="0,0,8,0"/>
+                            <Button Content="Reset Vehicle Attitude" Command="{Binding ResetFlightAttitudeCommand}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Detected Devices + Live Raw Bars + Visual Button Lights -->
+                <StackPanel Grid.Column="2">
+                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="DETECTED CONTROLLERS" Style="{StaticResource SectionHeader}" Margin="0"/>
+                                <Button Content="Refresh" Command="{Binding RefreshDevicesCommand}" Padding="8,2" FontSize="11" HorizontalAlignment="Right"/>
+                            </DockPanel>
+                            <ListBox Height="100" Background="#0A0F18" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderBrushSubtle}"
+                                     FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                     ItemsSource="{Binding DetectedDevices}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource HudCard}">
+                        <StackPanel>
+                            <TextBlock Text="LIVE RAW CONTROLLER INPUT &amp; BUTTON TEST" Style="{StaticResource SectionHeader}"/>
+                            <TextBlock Text="{Binding RawInputDeviceName, StringFormat='Active: {0}'}" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" Margin="0,0,0,8"/>
+
+                            <StackPanel Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Pitch Input" Style="{StaticResource MutedLabel}"/>
+                                <ProgressBar Value="{Binding RawInputPitchBar, Mode=OneWay}" Maximum="100" Margin="0,2,0,7"/>
+                            </StackPanel>
+
+                            <TextBlock Text="{Binding RollOrSteerAxisLabel}" Style="{StaticResource MutedLabel}"/>
+                            <ProgressBar Value="{Binding RawInputRollBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" Margin="0,2,0,7"/>
+
+                            <StackPanel Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Yaw / Rudder Input" Style="{StaticResource MutedLabel}"/>
+                                <ProgressBar Value="{Binding RawInputYawBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Margin="0,2,0,7"/>
+                            </StackPanel>
+
+                            <TextBlock Text="{Binding ThrottleOrGasAxisLabel}" Style="{StaticResource MutedLabel}"/>
+                            <ProgressBar Value="{Binding RawInputThrottlePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,2,0,7"/>
+
+                            <StackPanel Visibility="{Binding ShowBrakeAxis, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding BrakeOrAirbrakeLabel}" Style="{StaticResource MutedLabel}"/>
+                                <ProgressBar Value="{Binding RawInputBrakePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,2,0,8"/>
+                            </StackPanel>
+
+                            <!-- Live Glowing Action Button Indicators -->
+                            <TextBlock Text="LIVE ACTION CONFIRMATION (PRESS FIRE / BOOST / DRIFT / AUX)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,6"/>
+                            <UniformGrid Columns="2" Margin="0,0,0,8">
+                                <Border CornerRadius="5" Padding="8,5" Margin="0,0,4,4" BorderThickness="1">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RawPrimaryFireHeld}" Value="True">
+                                                    <Setter Property="Background" Value="#7F1D1D"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentRedBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding Btn1Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#64748B"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RawPrimaryFireHeld}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+
+                                <Border CornerRadius="5" Padding="8,5" Margin="4,0,0,4" BorderThickness="1">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RawBoostHeld}" Value="True">
+                                                    <Setter Property="Background" Value="#9A3412"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentOrangeBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding Btn2Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#64748B"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RawBoostHeld}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+
+                                <Border CornerRadius="5" Padding="8,5" Margin="0,4,4,0" BorderThickness="1">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RawDriftHeld}" Value="True">
+                                                    <Setter Property="Background" Value="#155E75"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding Btn3Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#64748B"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RawDriftHeld}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+
+                                <Border CornerRadius="5" Padding="8,5" Margin="4,4,0,0" BorderThickness="1">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RawAuxFireHeld}" Value="True">
+                                                    <Setter Property="Background" Value="#92400E"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding Btn4Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#64748B"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RawAuxFireHeld}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                            </UniformGrid>
+
+                            <!-- Live Raw Button Number Detector -->
+                            <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="8,5">
+                                <DockPanel>
+                                    <TextBlock Text="DETECTED BUTTONS: " FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding RawPressedButtonsText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

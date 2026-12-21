@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Core.Protocol;
 
@@ -43,14 +44,23 @@ public sealed record SimHubSyncResult(
     string InstalledGameName,
     bool SimHubWasRunning);
 
+public sealed record ShakeItProfileInstallResult(
+    bool Success,
+    string Message,
+    string? InstalledProfilePath,
+    string? DiscoveryCopyPath,
+    string? BackupPath,
+    bool AlreadyUpToDate);
+
 /// <summary>
 /// Integrates with a local SimHub 9.11.5+ installation to compute exact GameSignature & TelemetrySignature
-/// using SimHub.Plugins.dll, install the .simdef and .shlink registration files automatically,
-/// and inspect/verify whether SimHub is properly configured for the current version of this bridge.
+/// using SimHub.Plugins.dll, install the .simdef, .shlink registration, and ShakeIt Bass Shakers profile
+/// files automatically, and inspect/verify whether SimHub is properly configured for the current version of this bridge.
 /// </summary>
 public static class SimHubInstallerService
 {
     public const string ExpectedUniqueId = "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01b52";
+    public const string ShakeItProfileFileName = "MotionForge.siprofile";
 
     public static string FindDefaultSimDefPath()
     {
@@ -86,6 +96,291 @@ public static class SimHubInstallerService
 
     public static string GetInstalledShLinkPath(string? uniqueId = null) =>
         Path.Combine(GetSimHubExternalSimsRoot(), "Registrations", $"{(string.IsNullOrWhiteSpace(uniqueId) ? ExpectedUniqueId : uniqueId)}.shlink");
+
+    public static string FindBundledShakeItProfilePath()
+    {
+        string baseDir = AppContext.BaseDirectory;
+        string[] candidates =
+        [
+            Path.Combine(baseDir, "simhub", ShakeItProfileFileName),
+            Path.Combine(baseDir, ShakeItProfileFileName),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "simhub", ShakeItProfileFileName)),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "simhub", ShakeItProfileFileName)),
+            Path.Combine(Directory.GetCurrentDirectory(), "simhub", ShakeItProfileFileName)
+        ];
+
+        return candidates.FirstOrDefault(File.Exists) ?? candidates[0];
+    }
+
+    public static string GetInstalledShakeItDiscoveryPath() =>
+        Path.Combine(GetSimHubExternalSimsRoot(), "Definitions", "StarWarsSquadrons", ShakeItProfileFileName);
+
+    public static string GetSimHubShakeItProfilesDir(string? simHubInstallPath = null)
+    {
+        string effectiveInstallDir = string.IsNullOrWhiteSpace(simHubInstallPath)
+            ? @"C:\Program Files (x86)\SimHub"
+            : simHubInstallPath.Trim();
+
+        string primaryDir = Path.Combine(effectiveInstallDir, "PluginsData", "Common", "ShakeItBassShakersProfiles");
+        if (Directory.Exists(primaryDir) || Directory.Exists(effectiveInstallDir))
+            return primaryDir;
+
+        string localFallbackRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "SimHub");
+        string localFallbackDir = Path.Combine(localFallbackRoot, "PluginsData", "Common", "ShakeItBassShakersProfiles");
+        if (Directory.Exists(localFallbackDir) || Directory.Exists(localFallbackRoot))
+            return localFallbackDir;
+
+        return primaryDir;
+    }
+
+    private static string GetLocalAppDataShakeItProfilesDir() =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "SimHub",
+            "PluginsData",
+            "Common",
+            "ShakeItBassShakersProfiles");
+
+    /// <summary>
+    /// Installs the bundled single under-seat ButtKicker ShakeIt profile (<c>MotionForge.siprofile</c>) into
+    /// SimHub's ShakeIt Bass Shakers profiles directory (backing up any existing customized copy first as
+    /// <c>MotionForge.backup.&lt;timestamp&gt;.siprofile</c>) and also places an easy-to-find copy inside
+    /// <c>%LOCALAPPDATA%\SimHub\ExternalSims\Definitions\StarWarsSquadrons\MotionForge.siprofile</c>.
+    /// </summary>
+    public static ShakeItProfileInstallResult InstallShakeItProfile(string? simHubInstallPath = null)
+    {
+        string bundledPath = FindBundledShakeItProfilePath();
+        if (!File.Exists(bundledPath))
+        {
+            return new ShakeItProfileInstallResult(
+                Success: false,
+                Message: $"Bundled ShakeIt profile not found at '{bundledPath}'.",
+                InstalledProfilePath: null,
+                DiscoveryCopyPath: null,
+                BackupPath: null,
+                AlreadyUpToDate: false);
+        }
+
+        byte[] bundledBytes;
+        try
+        {
+            bundledBytes = File.ReadAllBytes(bundledPath);
+            using var _ = JsonDocument.Parse(bundledBytes);
+        }
+        catch (Exception ex)
+        {
+            return new ShakeItProfileInstallResult(
+                Success: false,
+                Message: $"Bundled ShakeIt profile '{bundledPath}' is not valid JSON: {ex.Message}",
+                InstalledProfilePath: null,
+                DiscoveryCopyPath: null,
+                BackupPath: null,
+                AlreadyUpToDate: false);
+        }
+
+        string primaryDir = GetSimHubShakeItProfilesDir(simHubInstallPath);
+        string fallbackDir = GetLocalAppDataShakeItProfilesDir();
+        string? installedPath = null;
+        string? backupPath = null;
+        bool alreadyUpToDate = false;
+        bool usedLocalFallback = false;
+
+        try
+        {
+            installedPath = CopyProfileWithBackup(bundledPath, bundledBytes, primaryDir, out backupPath, out alreadyUpToDate);
+        }
+        catch (UnauthorizedAccessException) when (!string.Equals(primaryDir, fallbackDir, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                installedPath = CopyProfileWithBackup(bundledPath, bundledBytes, fallbackDir, out backupPath, out alreadyUpToDate);
+                usedLocalFallback = true;
+            }
+            catch (Exception fallbackEx)
+            {
+                return new ShakeItProfileInstallResult(
+                    Success: false,
+                    Message: $"Access denied writing to '{primaryDir}', and fallback '{fallbackDir}' failed: {fallbackEx.Message}",
+                    InstalledProfilePath: null,
+                    DiscoveryCopyPath: null,
+                    BackupPath: null,
+                    AlreadyUpToDate: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            return new ShakeItProfileInstallResult(
+                Success: false,
+                Message: $"Failed to install ShakeIt profile into '{primaryDir}': {ex.Message}",
+                InstalledProfilePath: null,
+                DiscoveryCopyPath: null,
+                BackupPath: null,
+                AlreadyUpToDate: false);
+        }
+
+        string? discoveryCopyPath = null;
+        try
+        {
+            string discoveryTarget = GetInstalledShakeItDiscoveryPath();
+            string? discoveryDir = Path.GetDirectoryName(discoveryTarget);
+            if (!string.IsNullOrEmpty(discoveryDir))
+                Directory.CreateDirectory(discoveryDir);
+
+            if (!File.Exists(discoveryTarget) || !File.ReadAllBytes(discoveryTarget).AsSpan().SequenceEqual(bundledBytes))
+                File.Copy(bundledPath, discoveryTarget, overwrite: true);
+
+            discoveryCopyPath = discoveryTarget;
+        }
+        catch
+        {
+            // Non-fatal: primary ShakeIt profile install already succeeded
+        }
+
+        string fallbackNote = usedLocalFallback
+            ? " (used LocalAppData fallback because SimHub install folder required elevation)"
+            : string.Empty;
+
+        string message;
+        if (alreadyUpToDate)
+        {
+            message = $"ShakeIt ButtKicker profile already up to date at '{installedPath}'{fallbackNote}.";
+        }
+        else if (!string.IsNullOrEmpty(backupPath))
+        {
+            message = $"Installed ShakeIt ButtKicker profile to '{installedPath}'{fallbackNote} (previous customized copy backed up to '{Path.GetFileName(backupPath)}').";
+        }
+        else
+        {
+            message = $"Installed ShakeIt ButtKicker profile to '{installedPath}'{fallbackNote}.";
+        }
+
+        return new ShakeItProfileInstallResult(
+            Success: true,
+            Message: message,
+            InstalledProfilePath: installedPath,
+            DiscoveryCopyPath: discoveryCopyPath,
+            BackupPath: backupPath,
+            AlreadyUpToDate: alreadyUpToDate);
+    }
+
+    /// <summary>
+    /// Opens the SimHub ShakeIt Bass Shakers profiles folder in Windows Explorer (highlighting
+    /// <c>MotionForge.siprofile</c> when present) so the user can import or inspect it in one click.
+    /// </summary>
+    public static bool OpenShakeItProfileFolder(string? simHubInstallPath = null)
+    {
+        try
+        {
+            string? existingProfile = FindInstalledShakeItProfilePath(simHubInstallPath);
+            if (!string.IsNullOrEmpty(existingProfile) && File.Exists(existingProfile))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{existingProfile}\"",
+                    UseShellExecute = true
+                });
+                return true;
+            }
+
+            string profilesDir = GetSimHubShakeItProfilesDir(simHubInstallPath);
+            if (!Directory.Exists(profilesDir))
+            {
+                string discoveryDir = Path.GetDirectoryName(GetInstalledShakeItDiscoveryPath()) ?? string.Empty;
+                if (Directory.Exists(discoveryDir))
+                {
+                    profilesDir = discoveryDir;
+                }
+                else
+                {
+                    string bundledDir = Path.GetDirectoryName(FindBundledShakeItProfilePath()) ?? string.Empty;
+                    if (Directory.Exists(bundledDir))
+                        profilesDir = bundledDir;
+                }
+            }
+
+            if (!Directory.Exists(profilesDir))
+                return false;
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = profilesDir,
+                UseShellExecute = true
+            });
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string? FindInstalledShakeItProfilePath(string? simHubInstallPath)
+    {
+        string primaryPath = Path.Combine(GetSimHubShakeItProfilesDir(simHubInstallPath), ShakeItProfileFileName);
+        if (File.Exists(primaryPath))
+            return primaryPath;
+
+        string fallbackPath = Path.Combine(GetLocalAppDataShakeItProfilesDir(), ShakeItProfileFileName);
+        if (File.Exists(fallbackPath))
+            return fallbackPath;
+
+        return null;
+    }
+
+    private static string CopyProfileWithBackup(
+        string sourcePath,
+        byte[] sourceBytes,
+        string targetDir,
+        out string? backupPath,
+        out bool alreadyUpToDate)
+    {
+        backupPath = null;
+        alreadyUpToDate = false;
+
+        Directory.CreateDirectory(targetDir);
+        string targetPath = Path.Combine(targetDir, ShakeItProfileFileName);
+
+        if (File.Exists(targetPath))
+        {
+            byte[] existingBytes = File.ReadAllBytes(targetPath);
+            if (existingBytes.AsSpan().SequenceEqual(sourceBytes))
+            {
+                alreadyUpToDate = true;
+                return targetPath;
+            }
+
+            string timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            string candidateBackup = Path.Combine(targetDir, $"MotionForge.backup.{timestamp}.siprofile");
+            int suffix = 1;
+            while (File.Exists(candidateBackup))
+            {
+                candidateBackup = Path.Combine(targetDir, $"MotionForge.backup.{timestamp}_{suffix}.siprofile");
+                suffix++;
+            }
+
+            File.Copy(targetPath, candidateBackup, overwrite: false);
+            backupPath = candidateBackup;
+        }
+
+        File.Copy(sourcePath, targetPath, overwrite: true);
+        return targetPath;
+    }
+
+    private static bool IsValidJsonFile(string filePath)
+    {
+        try
+        {
+            using var _ = JsonDocument.Parse(File.ReadAllBytes(filePath));
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public static bool IsSimHubProcessRunning()
     {
@@ -216,6 +511,8 @@ public static class SimHubInstallerService
             hasIcon ? HealthCheckStatus.Pass : HealthCheckStatus.Warning,
             hasIcon ? "Installed (icon.jpg)" : "Missing icon.jpg — click '1-Click Sync & Install to SimHub' to install."));
 
+        checks.Add(InspectShakeItProfileCheck(simHubDir));
+
         bool simHubRunning = IsSimHubProcessRunning();
         bool needsRestart = false;
         if (simHubRunning && lastSyncUtc.HasValue)
@@ -279,7 +576,7 @@ public static class SimHubInstallerService
             ? $"Verified: '{expectedName}' is installed and synced with SimHub."
             : (needsRestart && !hasFailures
                 ? "Definition updated on disk — fully close SimHub (including system tray) and reopen it to see the new name."
-                : "Click '1-Click Sync & Install to SimHub' to install/update your SimHub definition automatically.");
+                : "Click '1-Click Sync & Install to SimHub' to install/update your SimHub definition and ShakeIt profile automatically.");
 
         return new SimHubHealthReport(
             IsFullyConfigured: fullyReady,
@@ -290,6 +587,64 @@ public static class SimHubInstallerService
             ExpectedSimHubName: expectedName,
             InstalledSimHubName: installedName,
             Checks: checks);
+    }
+
+    private static SimHubHealthCheckItem InspectShakeItProfileCheck(string simHubDir)
+    {
+        const string title = "ShakeIt ButtKicker Profile (MotionForge.siprofile)";
+        string bundledProfilePath = FindBundledShakeItProfilePath();
+        bool hasBundled = File.Exists(bundledProfilePath);
+        string? installedProfilePath = FindInstalledShakeItProfilePath(simHubDir);
+
+        if (!hasBundled && string.IsNullOrEmpty(installedProfilePath))
+        {
+            return new SimHubHealthCheckItem(
+                title,
+                HealthCheckStatus.Fail,
+                $"Bundled {ShakeItProfileFileName} is missing ({bundledProfilePath}) and not installed in SimHub.");
+        }
+
+        if (string.IsNullOrEmpty(installedProfilePath))
+        {
+            string targetPath = Path.Combine(GetSimHubShakeItProfilesDir(simHubDir), ShakeItProfileFileName);
+            return new SimHubHealthCheckItem(
+                title,
+                HealthCheckStatus.Warning,
+                $"Not installed in SimHub ShakeIt profiles yet ({targetPath}). Click '1-Click Sync & Install to SimHub' to install.");
+        }
+
+        if (!IsValidJsonFile(installedProfilePath))
+        {
+            return new SimHubHealthCheckItem(
+                title,
+                HealthCheckStatus.Fail,
+                $"Installed {ShakeItProfileFileName} is corrupted (invalid JSON) at '{installedProfilePath}'. Click '1-Click Sync & Install to SimHub' to repair.");
+        }
+
+        if (hasBundled)
+        {
+            try
+            {
+                byte[] bundledBytes = File.ReadAllBytes(bundledProfilePath);
+                byte[] installedBytes = File.ReadAllBytes(installedProfilePath);
+                if (!bundledBytes.AsSpan().SequenceEqual(installedBytes))
+                {
+                    return new SimHubHealthCheckItem(
+                        title,
+                        HealthCheckStatus.Warning,
+                        $"Customized or older profile found at '{installedProfilePath}'. Click '1-Click Sync & Install to SimHub' to update (existing copy will be backed up first).");
+                }
+            }
+            catch
+            {
+                // If byte comparison fails transiently, treat valid installed JSON as Pass below
+            }
+        }
+
+        return new SimHubHealthCheckItem(
+            title,
+            HealthCheckStatus.Pass,
+            $"Installed & up to date ({installedProfilePath}). Load in SimHub → ShakeIt Bass Shakers → Profiles Manager.");
     }
 
     public static async Task<SimHubSyncResult> SyncAndInstallAsync(SimHubOutputSettings settings)
@@ -313,7 +668,7 @@ public static class SimHubInstallerService
         var psi = new ProcessStartInfo
         {
             FileName = "powershell.exe",
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -SimHubDirectory \"{simHubDir}\" -DefinitionPath \"{defPath}\" -InstallToSimHub",
+            Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -SimHubDirectory \"{simHubDir}\" -DefinitionPath \"{defPath}\" -InstallToSimHub -SkipShakeItProfile",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -361,13 +716,22 @@ public static class SimHubInstallerService
                 }
             }
 
+            ShakeItProfileInstallResult shakeItResult = InstallShakeItProfile(simHubDir);
+            string shakeItNote = shakeItResult.Success
+                ? (!string.IsNullOrEmpty(shakeItResult.BackupPath)
+                    ? $" ShakeIt profile installed ({ShakeItProfileFileName}; previous copy backed up to {Path.GetFileName(shakeItResult.BackupPath)})."
+                    : (shakeItResult.AlreadyUpToDate
+                        ? $" ShakeIt ButtKicker profile ({ShakeItProfileFileName}) verified up to date."
+                        : $" ShakeIt ButtKicker profile ({ShakeItProfileFileName}) installed."))
+                : $" ShakeIt profile note: {shakeItResult.Message}";
+
             string restartNote = simHubRunning
                 ? " IMPORTANT: SimHub is currently running — fully close SimHub (right-click system tray → Exit) and reopen it so it loads the new name!"
                 : $" Start SimHub and select '{info.Name}'.";
 
             return new SimHubSyncResult(
                 true,
-                $"Verified & installed '{info.Name}' ({info.DetectionProcessCount} games, GameSig=0x{info.GameSignature:X8}, TelemetrySig=0x{info.TelemetrySignature:X8}, {packetLen}B).{restartNote}",
+                $"Verified & installed '{info.Name}' ({info.DetectionProcessCount} games, GameSig=0x{info.GameSignature:X8}, TelemetrySig=0x{info.TelemetrySignature:X8}, {packetLen}B).{shakeItNote}{restartNote}",
                 info.GameSignature,
                 info.TelemetrySignature,
                 packetLen,

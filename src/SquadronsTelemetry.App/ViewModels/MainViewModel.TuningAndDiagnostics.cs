@@ -1,0 +1,460 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using Microsoft.Win32;
+using SquadronsTelemetry.Core;
+using SquadronsTelemetry.Core.Impact;
+using SquadronsTelemetry.Core.Models;
+
+namespace SquadronsTelemetry.App.ViewModels;
+
+public sealed partial class MainViewModel
+{
+    public ObservableCollection<string> DetectedFfbDevices { get; } = new();
+
+    public string TuningAutosaveStatus
+    {
+        get => _tuningAutosaveStatus;
+        private set { _tuningAutosaveStatus = value; OnPropertyChanged(); }
+    }
+
+    // ── ButtKicker Hardware Layout Options ───────────────────────────────────
+    public IReadOnlyList<EnumDisplayOption<ButtKickerLayoutMode>> ButtKickerLayoutOptions { get; } =
+    [
+        new(ButtKickerLayoutMode.SingleUnderSeat, "Single Under-Seat ButtKicker (Default)", "Symmetric mono mix with transient-priority soft-ducking & anti-clipping headroom limiter."),
+        new(ButtKickerLayoutMode.MultiCorner, "Multi-Shaker Front/Rear / 4-Corner", "Directional FL/FR/RL/RR routing for dual or 4-corner bass shakers.")
+    ];
+
+    public bool IsSingleUnderSeatLayout => Config.Tuning.ButtKickerLayout == ButtKickerLayoutMode.SingleUnderSeat;
+
+    public string ButtKickerLayoutHintText => IsSingleUnderSeatLayout
+        ? "Mono symmetric routing (FL=FR=RL=RR) with smooth 40% transient-priority ducking & soft-knee headroom limiter for clean punch on one under-seat ButtKicker."
+        : "Directional 4-corner routing (wing cannons FL/FR, thrusters RL/RR, asymmetric cornering tire scrub).";
+
+    // ── Inline Per-Effect Test Bursts & Diagnostic Trace ─────────────────────
+    public bool IsInlineTestActive => _engine.IsInlineTestActive;
+
+    public string ActiveTestBurstText => _engine.ActiveTestBurst switch
+    {
+        InlineTestBurstKind.EngineSweep => "Engine Sweep",
+        InlineTestBurstKind.GunBurst => "Gun Burst",
+        InlineTestBurstKind.MissileLaunch => "Missile Launch",
+        InlineTestBurstKind.AfterburnerBurst => "Afterburner",
+        InlineTestBurstKind.DriftSkidBurst => "Drift / Skid",
+        InlineTestBurstKind.HitImpact => "Hit Impact",
+        _ => "Idle"
+    };
+
+    public string DiagnosticTraceBufferText => $"{_engine.DiagnosticTraceCount} / {TelemetryEngine.DiagnosticTraceCapacity} frames";
+
+    // ── Stick FFB & Hybrid Impact Properties ─────────────────────────────────
+    public bool IsStickFfbConnected => _stickFfbService.IsConnected;
+    public string StickFfbStatusText => _stickFfbService.StatusText;
+    public string StickFfbCueSummary => string.IsNullOrWhiteSpace(_liveFfbCommand.ActiveCueSummary) ? "IDLE" : _liveFfbCommand.ActiveCueSummary;
+    public double StickFfbIntensityPct => System.Math.Clamp(_liveFfbCommand.VisualIntensity * 100.0, 0.0, 100.0);
+
+    public Array ImpactDetectionModes { get; } = Enum.GetValues(typeof(ImpactDetectionMode));
+    public bool IsHitImpactActive => _liveFrame.HitImpactIntensity > 0.08f || _liveImpactState.HitEnvelope01 > 0.08f;
+    public double ImpactAudioPct => _liveImpactState.AudioTransientPct;
+    public double ImpactScreenFlashPct => _liveImpactState.ScreenFlashPct;
+    public double ImpactShieldFillPct => _liveImpactState.HasShieldBar ? _liveImpactState.ShieldFillPct : 0.0;
+    public bool IsImpactSelfFireSuppressed => _liveImpactState.IsSelfFireSuppressed;
+    public string ImpactAudioStatusText => _audioImpactMonitor.StatusText;
+    public string ImpactScreenStatusText => _screenImpactCapture.StatusText;
+    public string ImpactLastHitReason => string.IsNullOrWhiteSpace(_liveImpactState.LastHitReason)
+        ? "Monitoring — no impacts yet"
+        : _liveImpactState.LastHitReason;
+    public string ImpactShieldRegionSummary => GetActiveGameShieldRegion() is { IsValid: true } r
+        ? $"Locked ({r.Left * 100f:F0}%, {r.Top * 100f:F0}% — {r.Width * 100f:F0}%×{r.Height * 100f:F0}%)  |  Fill: {(_liveImpactState.HasShieldBar ? $"{_liveImpactState.ShieldFillPct:F0}%" : "Waiting...")}"
+        : "Not Set (Using Automatic 4-Edge Damage Flash)";
+
+    // ── Debounced 500 ms Per-Game Tuning Auto-Save Handlers ──────────────────
+    private void OnTuningPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MotionTuningSettings.OutputGateMode) or nameof(MotionTuningSettings.CustomGameWindowOverride) or null)
+        {
+            UpdateForegroundFocusCache(force: true);
+            OnPropertyChanged(nameof(IsIdleStandbyEnabled));
+            OnPropertyChanged(nameof(OutputGateLiveReadout));
+            OnPropertyChanged(nameof(OutputGateStateLevel));
+            OnPropertyChanged(nameof(OutputGatePillState));
+            OnPropertyChanged(nameof(OutputGatePillText));
+        }
+
+        if (e.PropertyName is nameof(MotionTuningSettings.ButtKickerLayout) or null)
+        {
+            OnPropertyChanged(nameof(IsSingleUnderSeatLayout));
+            OnPropertyChanged(nameof(ButtKickerLayoutHintText));
+        }
+
+        if (_suppressTuningAutosave)
+            return;
+
+        ScheduleDebouncedAutosave();
+    }
+
+    private void OnStickFfbPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!Config.StickFfb.Enabled)
+            _stickFfbService.StopAll();
+
+        if (_suppressTuningAutosave)
+            return;
+
+        ScheduleDebouncedAutosave();
+    }
+
+    private void OnImpactPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
+
+        if (_suppressTuningAutosave)
+            return;
+
+        ScheduleDebouncedAutosave();
+    }
+
+    // ── Inline Per-Effect Test Burst Triggers ────────────────────────────────
+    private void TriggerTestEngineSweep()
+    {
+        PrepareForInlineTest();
+        _engine.TriggerTestEngineSweep();
+        NotifyInlineTestBanner("Engine Sweep (2.0s)");
+    }
+
+    private void TriggerTestGunBurst()
+    {
+        PrepareForInlineTest();
+        _engine.TriggerTestGunBurst();
+        NotifyInlineTestBanner("Gun Burst (1.5s)");
+    }
+
+    private void TriggerTestMissileLaunch()
+    {
+        PrepareForInlineTest();
+        _engine.TriggerTestMissileLaunch();
+        NotifyInlineTestBanner("Missile Launch (1.4s)");
+    }
+
+    private void TriggerTestAfterburnerBurst()
+    {
+        PrepareForInlineTest();
+        _engine.TriggerTestAfterburnerBurst();
+        NotifyInlineTestBanner("Afterburner Burst (1.8s)");
+    }
+
+    private void TriggerTestDriftSkidBurst()
+    {
+        PrepareForInlineTest();
+        _engine.TriggerTestDriftSkidBurst();
+        NotifyInlineTestBanner("Drift / Skid Buffet (1.6s)");
+    }
+
+    private void TestHitImpact()
+    {
+        if (!Config.Impact.Enabled)
+            Config.Impact.Enabled = true;
+        PrepareForInlineTest();
+        _engine.TriggerTestHitImpact();
+        NotifyInlineTestBanner("Hit Impact (1.2s)");
+    }
+
+    private void CancelInlineTestBurst()
+    {
+        _engine.CancelTestBurst();
+        OnPropertyChanged(nameof(IsInlineTestActive));
+        OnPropertyChanged(nameof(ActiveTestBurstText));
+        SaveBanner = "Inline effect test stopped.";
+    }
+
+    private void PrepareForInlineTest()
+    {
+        if (_engine.IsEmergencyParked)
+        {
+            _engine.ClearEmergencyPark();
+            OnPropertyChanged(nameof(IsEmergencyParked));
+            OnPropertyChanged(nameof(EmergencyParkButtonText));
+            OnPropertyChanged(nameof(SafetyStatusText));
+        }
+    }
+
+    private void NotifyInlineTestBanner(string label)
+    {
+        OnPropertyChanged(nameof(IsInlineTestActive));
+        OnPropertyChanged(nameof(ActiveTestBurstText));
+        SaveBanner = OutputEnabled
+            ? $"Testing {label} across Motion Rig, Stick FFB & ButtKicker..."
+            : $"Testing {label} (Click START MOTION in top bar to preview on Motion Rig & ButtKicker)";
+    }
+
+    // ── Profile Export (.json), Import (.json) & 10s Diagnostic Trace ────────
+    private void ExportProfileToJsonFile()
+    {
+        try
+        {
+            string safeGameId = string.IsNullOrWhiteSpace(_selectedGameProfile.Id) ? "profile" : _selectedGameProfile.Id;
+            var dlg = new SaveFileDialog
+            {
+                Title = $"Export Tuning Profile — {_selectedGameProfile.DisplayName}",
+                Filter = "Motion Forge Profile (*.json)|*.json|All files (*.*)|*.*",
+                DefaultExt = ".json",
+                FileName = $"MotionForge-{safeGameId}.json"
+            };
+
+            if (dlg.ShowDialog() != true)
+                return;
+
+            Config.SaveActiveGameTuningProfile(_selectedGameProfile.Id, _selectedGameProfile.DisplayName);
+            string json = Config.ExportProfileJson(_selectedGameProfile.Id);
+            File.WriteAllText(dlg.FileName, json);
+            SaveBanner = $"Exported profile to {Path.GetFileName(dlg.FileName)}";
+        }
+        catch (Exception ex)
+        {
+            SaveBanner = $"Profile export failed: {ex.Message}";
+        }
+    }
+
+    private void ImportProfileFromJsonFile()
+    {
+        try
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = $"Import Tuning Profile into {_selectedGameProfile.DisplayName}",
+                Filter = "Motion Forge Profile (*.json)|*.json|All files (*.*)|*.*",
+                DefaultExt = ".json"
+            };
+
+            if (dlg.ShowDialog() != true)
+                return;
+
+            string json = File.ReadAllText(dlg.FileName);
+            PerGameTuningProfile? imported;
+            _suppressTuningAutosave = true;
+            try
+            {
+                imported = Config.ImportProfileJson(json, _selectedGameProfile.Id, applyImmediately: true);
+            }
+            finally
+            {
+                _suppressTuningAutosave = false;
+            }
+
+            if (imported == null)
+            {
+                SaveBanner = "Profile import failed: invalid or unreadable Motion Forge JSON file.";
+                return;
+            }
+
+            _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
+            UpdateForegroundFocusCache(force: true);
+            FlushAutosaveNow();
+
+            OnPropertyChanged(nameof(Config));
+            OnPropertyChanged(nameof(ImpactShieldRegionSummary));
+            OnPropertyChanged(nameof(IsIdleStandbyEnabled));
+            OnPropertyChanged(nameof(IsSingleUnderSeatLayout));
+            OnPropertyChanged(nameof(ButtKickerLayoutHintText));
+            OnPropertyChanged(nameof(OutputGateLiveReadout));
+            SaveBanner = $"Imported tuning profile '{Path.GetFileName(dlg.FileName)}' into {_selectedGameProfile.DisplayName}";
+        }
+        catch (Exception ex)
+        {
+            SaveBanner = $"Profile import failed: {ex.Message}";
+        }
+    }
+
+    private void ExportDiagnosticTrace()
+    {
+        try
+        {
+            string tracesDir = Path.Combine(Path.GetDirectoryName(_configPath)!, "Traces");
+            Directory.CreateDirectory(tracesDir);
+            int sampleCount = _engine.DiagnosticTraceCount;
+            string jsonPath = _engine.ExportDiagnosticTrace(tracesDir);
+
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{jsonPath}\"")
+                {
+                    UseShellExecute = true
+                });
+            }
+            catch
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(tracesDir) { UseShellExecute = true });
+                }
+                catch
+                {
+                    // Non-Windows or restricted shell fallback
+                }
+            }
+
+            SaveBanner = $"Exported 10s diagnostic trace ({sampleCount} frames) → {Path.GetFileName(jsonPath)} + .csv";
+        }
+        catch (Exception ex)
+        {
+            SaveBanner = $"Diagnostic trace export failed: {ex.Message}";
+        }
+    }
+
+    private void RestoreSafeDefaults()
+    {
+        _suppressTuningAutosave = true;
+        try
+        {
+            var safe = new MotionTuningSettings();
+            Config.Tuning.MasterGain = safe.MasterGain;
+            Config.Tuning.PitchGain = safe.PitchGain;
+            Config.Tuning.RollGain = safe.RollGain;
+            Config.Tuning.YawGain = safe.YawGain;
+            Config.Tuning.SurgeGain = safe.SurgeGain;
+            Config.Tuning.SwayGain = safe.SwayGain;
+            Config.Tuning.HeaveGain = safe.HeaveGain;
+            Config.Tuning.SmoothingHz = safe.SmoothingHz;
+            Config.Tuning.AngleWashoutHz = safe.AngleWashoutHz;
+            Config.Tuning.UseSpaceRollFolding = _selectedGameProfile.UseSpaceRollFolding;
+            Config.Tuning.MaxPitchAngleDeg = _selectedGameProfile.DefaultMaxPitchDeg;
+            Config.Tuning.MaxRollAngleDeg = _selectedGameProfile.DefaultMaxRollDeg;
+            Config.Tuning.MaxAngularRateDegPerSec = safe.MaxAngularRateDegPerSec;
+            Config.Tuning.MaxAngleSlewDegPerSec = safe.MaxAngleSlewDegPerSec;
+            Config.Tuning.MaxGForceClamp = _selectedGameProfile.DefaultMaxGClamp;
+            Config.Tuning.MaxAccelSlewGPerSec = safe.MaxAccelSlewGPerSec;
+            Config.Tuning.SoftStartSeconds = safe.SoftStartSeconds;
+            Config.Tuning.PositionSpikeThresholdMeters = safe.PositionSpikeThresholdMeters;
+            Config.Tuning.HapticsStrength = safe.HapticsStrength;
+            Config.Tuning.ButtKickerLayout = safe.ButtKickerLayout;
+            Config.Tuning.EngineRpmIntensity = safe.EngineRpmIntensity;
+            Config.Tuning.WeaponShakerIntensity = safe.WeaponShakerIntensity;
+            Config.Tuning.MissileShakerIntensity = safe.MissileShakerIntensity;
+            Config.Tuning.BoostShakerIntensity = safe.BoostShakerIntensity;
+            Config.Tuning.BoostSustainShakerIntensity = safe.BoostSustainShakerIntensity;
+            Config.Tuning.DriftBuffetShakerIntensity = safe.DriftBuffetShakerIntensity;
+            Config.Tuning.OffRoadAndCrashShakerIntensity = safe.OffRoadAndCrashShakerIntensity;
+            Config.Tuning.EnableSpeedRoadRumble = safe.EnableSpeedRoadRumble;
+            Config.Tuning.RoadRumbleStrength = safe.RoadRumbleStrength;
+            Config.Tuning.SkidMotionStrength = safe.SkidMotionStrength;
+            Config.Tuning.EnableFlightAmbientRumble = safe.EnableFlightAmbientRumble;
+            Config.Tuning.FlightRumbleGate = safe.FlightRumbleGate;
+            Config.Tuning.FlightRumbleButtKickerStrength = safe.FlightRumbleButtKickerStrength;
+            Config.Tuning.FlightRumbleMotionStrength = safe.FlightRumbleMotionStrength;
+            Config.Tuning.EngineRpmMotionStrength = safe.EngineRpmMotionStrength;
+            Config.Tuning.WeaponRecoilMotionStrength = safe.WeaponRecoilMotionStrength;
+            Config.Tuning.MissileLaunchStrength = safe.MissileLaunchStrength;
+            Config.Tuning.BoostMotionStrength = safe.BoostMotionStrength;
+            Config.Tuning.BoostSustainMotionStrength = safe.BoostSustainMotionStrength;
+            Config.Hotas.ShipInertia = new HotasBindingSettings().ShipInertia;
+
+            var safeFfb = new StickFfbSettings();
+            Config.StickFfb.MasterGain = safeFfb.MasterGain;
+            Config.StickFfb.GunRecoilGain = safeFfb.GunRecoilGain;
+            Config.StickFfb.MissileKickGain = safeFfb.MissileKickGain;
+            Config.StickFfb.BoostRumbleGain = safeFfb.BoostRumbleGain;
+            Config.StickFfb.BoostSustainGain = safeFfb.BoostSustainGain;
+            Config.StickFfb.EngineAndBuffetGain = safeFfb.EngineAndBuffetGain;
+            Config.StickFfb.BuffetGain = safeFfb.BuffetGain;
+            Config.StickFfb.DynamicGLoadGain = safeFfb.DynamicGLoadGain;
+
+            var safeImpact = new ImpactDetectionSettings();
+            Config.Impact.MotionHitStrength = safeImpact.MotionHitStrength;
+            Config.Impact.ButtKickerHitStrength = safeImpact.ButtKickerHitStrength;
+            Config.Impact.StickFfbHitStrength = safeImpact.StickFfbHitStrength;
+        }
+        finally
+        {
+            _suppressTuningAutosave = false;
+        }
+
+        OnPropertyChanged(nameof(IsSingleUnderSeatLayout));
+        OnPropertyChanged(nameof(ButtKickerLayoutHintText));
+        OnPropertyChanged(nameof(Config));
+        SaveConfig();
+        SaveBanner = $"Conservative safe defaults restored for {_selectedGameProfile.DisplayName}";
+    }
+
+    private NormalizedScreenRect? GetActiveGameShieldRegion()
+    {
+        return Config.Impact.PerGameShieldRegions.TryGetValue(_selectedGameProfile.Id, out var rect) && rect.IsValid
+            ? rect
+            : null;
+    }
+
+    private void PickShieldRegion()
+    {
+        var mainWin = Application.Current?.MainWindow;
+        var prevState = mainWin?.WindowState ?? WindowState.Normal;
+        try
+        {
+            if (mainWin != null)
+                mainWin.WindowState = WindowState.Minimized;
+
+            var picker = new RegionPickerWindow();
+            bool? ok = picker.ShowDialog();
+            if (ok == true && picker.SelectedRegion is { IsValid: true } rect)
+            {
+                Config.Impact.PerGameShieldRegions[_selectedGameProfile.Id] = rect;
+                _engine.ImpactDetector.Screen.ResetShieldTracker();
+                FlushAutosaveNow();
+                OnPropertyChanged(nameof(ImpactShieldRegionSummary));
+                SaveBanner = $"Saved Shield / Hull Bar region for {_selectedGameProfile.DisplayName}";
+            }
+        }
+        finally
+        {
+            if (mainWin != null)
+            {
+                mainWin.WindowState = prevState == WindowState.Minimized ? WindowState.Normal : prevState;
+                mainWin.Activate();
+            }
+        }
+    }
+
+    private void ClearShieldRegion()
+    {
+        Config.Impact.PerGameShieldRegions.Remove(_selectedGameProfile.Id);
+        _engine.ImpactDetector.Screen.ResetShieldTracker();
+        FlushAutosaveNow();
+        OnPropertyChanged(nameof(ImpactShieldRegionSummary));
+        SaveBanner = $"Cleared Shield Bar region for {_selectedGameProfile.DisplayName} (using 4-Edge Damage Flash)";
+    }
+
+    private void RefreshFfbDevices()
+    {
+        string current = string.IsNullOrWhiteSpace(Config.StickFfb.PreferredDeviceName)
+            ? StickFfbSettings.AutoDetectDeviceLabel
+            : Config.StickFfb.PreferredDeviceName;
+
+        DetectedFfbDevices.Clear();
+        foreach (string dev in _stickFfbService.EnumerateFfbDevices())
+            DetectedFfbDevices.Add(dev);
+
+        if (!DetectedFfbDevices.Contains(current, StringComparer.OrdinalIgnoreCase))
+            DetectedFfbDevices.Add(current);
+
+        OnPropertyChanged(nameof(IsStickFfbConnected));
+        OnPropertyChanged(nameof(StickFfbStatusText));
+    }
+
+    private void TestStickGunFfb()
+    {
+        if (!Config.StickFfb.Enabled)
+            Config.StickFfb.Enabled = true;
+        PrepareForInlineTest();
+        _engine.TriggerTestStickGunBurst();
+        SaveBanner = "Testing MOZA AB9 / Stick FFB — Machine Gun Recoil Burst!";
+    }
+
+    private void TestStickMissileFfb()
+    {
+        if (!Config.StickFfb.Enabled)
+            Config.StickFfb.Enabled = true;
+        PrepareForInlineTest();
+        _engine.TriggerTestStickMissileKick();
+        SaveBanner = "Testing MOZA AB9 / Stick FFB — Missile Ejection & Rocket Whoosh!";
+    }
+}
