@@ -1,26 +1,24 @@
 -- ============================================================================
--- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v2.2.0)
--- Works on stock MAME (0.240 - 0.290+) with zero patches or extra DLLs.
--- Streams 60 Hz JSON telemetry over loopback TCP 127.0.0.1:20790 to Motion Forge.
+-- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.0.0)
+-- Works on stock MAME (0.240 - 0.290+, Windows & Linux) with zero patches or DLLs.
+-- Streams 60 Hz v3 multi-genre JSON telemetry over loopback TCP 127.0.0.1:20790.
 --
--- Verified against MAME src/mame/sega/segaorun.cpp for OutRun / Turbo OutRun:
---   - Input ports: :ADC.0 (steering 0x20..0xE0), :ADC.1 (gas), :ADC.2 (brake),
---                  :ADC.3 (Deluxe hydraulic bankmotor_pos_r), :SERVICE bit 0x10 (Gear Shift PORT_TOGGLE)
---   - Native cabinet outputs: Vibration_motor (Mini/Upright PWM rumble for off-road/skid/crash),
---                             Bank_Motor_Direction (0=stop, 1=left, 2=right),
---                             Bank_Motor_Speed (0..7), Brake_lamp, Start_lamp
--- + universal input/FFB telemetry for Daytona USA, Sega Rally, Power Drift,
---   Super Hang-On, Pole Position, Ridge Racer, Cruis'n USA, Chase HQ, etc.
+-- Modular Architecture:
+--   - Thin core router + ctx helper API + universal fallback (this file)
+--   - Per-cabinet verified adapters in games/*.lua loaded via pcall(loadfile, ...)
+--   - Longest-prefix ROM matching across Racing, Motorcycle, Combat Jet & Space cabs
+--   - Uses ONLY verified MAME ioport tags, bitmasks, PORT_REVERSE flags & outputs
+--     (ZERO unverified CPU RAM reads)
 --
 -- Usage:
---   Enable "simhub_bridge 1" in plugin.ini (auto-configured by Motion Forge installer),
---   or launch directly: mame.exe -plugin simhub_bridge outrun
+--   Enable "simhub_bridge 1" in plugin.ini (auto-configured by Motion Forge),
+--   or launch directly: mame -plugin simhub_bridge outrun
 -- ============================================================================
 
 local exports = {
     name = "simhub_bridge",
-    version = "2.2.0",
-    description = "Streams MAME arcade racing telemetry to Motion Forge",
+    version = "3.0.0",
+    description = "Streams MAME multi-genre arcade telemetry to Motion Forge",
     license = "MIT",
     author = "Motion Forge",
     subscriptions = {}
@@ -28,99 +26,481 @@ local exports = {
 
 local simhub_bridge = exports
 
+local ADAPTER_MODULES = {
+    "outrun",
+    "chasehq",
+    "afterburner",
+    "galaxyforce",
+    "spaceharrier",
+    "superhangon",
+    "powerdrift",
+    "starwars",
+    "model2_racers"
+}
+
+local UNIVERSAL_VIBRATION_OUTPUTS = {
+    "Vibration_motor",
+    "vibration_motor",
+    "Wheel_vibration",
+    "Wheel_Vibration",
+    "MA_Steering_Wheel_motor",
+    "MB_Steering_Wheel_motor",
+    "upright_wheel_motor",
+    "P1_Gun_Recoil",
+    "motor",
+    "genout2",
+    "genout7"
+}
+
+local function resolve_plugin_dir()
+    local ok, info = pcall(function() return debug.getinfo(1, "S") end)
+    if ok and info and type(info.source) == "string" then
+        local src = info.source
+        if string.sub(src, 1, 1) == "@" then
+            src = string.sub(src, 2)
+        end
+        local dir = src:match("^(.*)[/\\][^/\\]+$")
+        if dir and dir ~= "" then
+            return dir
+        end
+    end
+    return "plugins/simhub_bridge"
+end
+
+local function sanitize_json_str(s)
+    if type(s) ~= "string" then return "" end
+    return (s:gsub('[\\"\r\n%z\001-\031]', ""))
+end
+
+local function finite(v, fallback)
+    if type(v) ~= "number" or v ~= v or math.abs(v) == math.huge then
+        return fallback or 0.0
+    end
+    return v
+end
+
+local function clamp(v, lo, hi)
+    v = finite(v, lo or 0.0)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+local function bool_json(v)
+    return v and "true" or "false"
+end
+
+local function starts_with(str, prefix)
+    if type(str) ~= "string" or type(prefix) ~= "string" then return false end
+    local plen = #prefix
+    return plen > 0 and string.sub(str, 1, plen) == prefix
+end
+
+-- ============================================================================
+-- Built-in Universal Fallback Adapter (any unlisted MAME ROM)
+-- ============================================================================
+local universal_adapter = {
+    id = "universal",
+    name = "Universal MAME Arcade",
+    genre = "racing",
+    rom_prefixes = {}
+}
+
+function universal_adapter.discover(ctx)
+    local st = {
+        f_steer = nil,
+        f_stick_y = nil,
+        f_left = nil,
+        f_right = nil,
+        f_up = nil,
+        f_down = nil,
+        f_gas = nil,
+        f_brake = nil,
+        f_gear = nil,
+        f_turbo = nil,
+        f_fire = nil,
+        f_missile = nil,
+        gear_is_toggle = false,
+        prev_gear_btn = false,
+        gear_num = 1,
+        speed_norm = 0.0,
+        smooth_x = 0.0,
+        smooth_y = 0.0,
+        vib_env = 0.0,
+        crash_env = 0.0,
+        genre = "racing",
+        inputs = "none"
+    }
+
+    local ok, ioport = pcall(function() return manager.machine.ioport end)
+    if ok and ioport and ioport.ports then
+        pcall(function()
+            for _, port in pairs(ioport.ports) do
+                if port and port.fields then
+                    for _, field in pairs(port.fields) do
+                        local ok_m, tc, name = pcall(function()
+                            return tostring(field.type_class or ""), tostring(field.name or "")
+                        end)
+                        if ok_m then
+                            local tl = string.lower(tc .. " " .. name)
+                            local is_p2 = string.find(tl, "p2 ", 1, true) ~= nil
+                                or string.find(tl, "player 2", 1, true) ~= nil
+                            if not is_p2 then
+                                if not st.f_steer and (
+                                    string.find(tl, "paddle", 1, true)
+                                    or string.find(tl, "dial", 1, true)
+                                    or string.find(tl, "wheel", 1, true)
+                                    or string.find(tl, "steer", 1, true)
+                                    or string.find(tl, "stick x", 1, true)
+                                    or string.find(tl, "ad stick x", 1, true)
+                                    or string.find(tl, "lightgun x", 1, true)
+                                ) then
+                                    st.f_steer = field
+                                elseif not st.f_stick_y and (
+                                    string.find(tl, "stick y", 1, true)
+                                    or string.find(tl, "ad stick y", 1, true)
+                                    or string.find(tl, "lightgun y", 1, true)
+                                ) then
+                                    st.f_stick_y = field
+                                elseif not st.f_gas and (
+                                    string.find(tl, "pedal", 1, true)
+                                    or string.find(tl, "accel", 1, true)
+                                    or string.find(tl, "gas", 1, true)
+                                    or string.find(tl, "throttle", 1, true)
+                                ) and not string.find(tl, "2", 1, true)
+                                  and not string.find(tl, "3", 1, true)
+                                  and not string.find(tl, "brake", 1, true) then
+                                    st.f_gas = field
+                                elseif not st.f_brake and (
+                                    string.find(tl, "brake", 1, true)
+                                    or string.find(tl, "pedal 2", 1, true)
+                                ) then
+                                    st.f_brake = field
+                                elseif not st.f_gear and (
+                                    string.find(tl, "shift", 1, true)
+                                    or string.find(tl, "gear", 1, true)
+                                ) then
+                                    st.f_gear = field
+                                    local ok_tog, tog = pcall(function() return field.is_toggle end)
+                                    if ok_tog and tog == true then
+                                        st.gear_is_toggle = true
+                                    end
+                                elseif not st.f_turbo and (
+                                    string.find(tl, "turbo", 1, true)
+                                    or string.find(tl, "boost", 1, true)
+                                    or string.find(tl, "nitro", 1, true)
+                                    or string.find(tl, "afterburner", 1, true)
+                                    or string.find(tl, "supercharger", 1, true)
+                                ) then
+                                    st.f_turbo = field
+                                elseif not st.f_fire and (
+                                    string.find(tl, "fire", 1, true)
+                                    or string.find(tl, "vulcan", 1, true)
+                                    or string.find(tl, "shoot", 1, true)
+                                    or string.find(tl, "trigger", 1, true)
+                                    or string.find(tl, "p1 button 1", 1, true)
+                                ) then
+                                    st.f_fire = field
+                                elseif not st.f_missile and (
+                                    string.find(tl, "missile", 1, true)
+                                    or string.find(tl, "p1 button 2", 1, true)
+                                ) then
+                                    st.f_missile = field
+                                elseif not st.f_left and string.find(tl, "p1 left", 1, true) then
+                                    st.f_left = field
+                                elseif not st.f_right and string.find(tl, "p1 right", 1, true) then
+                                    st.f_right = field
+                                elseif not st.f_up and string.find(tl, "p1 up", 1, true) then
+                                    st.f_up = field
+                                elseif not st.f_down and string.find(tl, "p1 down", 1, true) then
+                                    st.f_down = field
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+
+    if st.f_stick_y and not st.f_gas and not st.f_brake then
+        st.genre = "flight"
+    else
+        st.genre = "racing"
+    end
+
+    local bound = {}
+    if st.f_steer then
+        table.insert(bound, "steer")
+    elseif st.f_left or st.f_right then
+        table.insert(bound, "steer(btn)")
+    end
+    if st.f_stick_y then table.insert(bound, "stick_y") end
+    if st.f_gas then table.insert(bound, "gas") end
+    if st.f_brake then table.insert(bound, "brake") end
+    if st.f_gear then table.insert(bound, st.gear_is_toggle and "gear(tog)" or "gear") end
+    if st.f_turbo then table.insert(bound, "turbo") end
+    if st.f_fire then table.insert(bound, "fire") end
+    if st.f_missile then table.insert(bound, "missile") end
+    st.inputs = (#bound > 0) and table.concat(bound, "+") or "none"
+
+    return st
+end
+
+function universal_adapter.sample(ctx, st)
+    local x_raw = 0.0
+    if st.f_steer then
+        x_raw = ctx.read_analog(st.f_steer, true, 0, 255, nil)
+    else
+        local l = ctx.read_button(st.f_left) and -1.0 or 0.0
+        local r = ctx.read_button(st.f_right) and 1.0 or 0.0
+        x_raw = l + r
+    end
+    st.smooth_x = st.smooth_x + (x_raw - st.smooth_x) * 0.35
+
+    local y_raw = 0.0
+    if st.f_stick_y then
+        y_raw = ctx.read_analog(st.f_stick_y, true, 0, 255, nil)
+    elseif st.genre == "flight" then
+        local u = ctx.read_button(st.f_up) and -1.0 or 0.0
+        local d = ctx.read_button(st.f_down) and 1.0 or 0.0
+        y_raw = u + d
+    end
+    st.smooth_y = st.smooth_y + (y_raw - st.smooth_y) * 0.35
+
+    local gas = 0.0
+    if st.f_gas then
+        if ctx.is_analog(st.f_gas) then
+            gas = ctx.read_analog(st.f_gas, false, 0, 255, nil)
+        else
+            gas = ctx.read_button(st.f_gas) and 1.0 or 0.0
+        end
+    elseif st.genre == "flight" then
+        gas = 0.70
+    end
+
+    local brake = 0.0
+    if st.f_brake then
+        if ctx.is_analog(st.f_brake) then
+            brake = ctx.read_analog(st.f_brake, false, 0, 255, nil)
+        else
+            brake = ctx.read_button(st.f_brake) and 1.0 or 0.0
+        end
+    end
+
+    local turbo = ctx.read_button(st.f_turbo)
+    local weapons = ctx.read_button(st.f_fire)
+    local missile = ctx.read_button(st.f_missile)
+
+    local gear_pressed = ctx.read_button(st.f_gear)
+    if st.f_gear then
+        if st.gear_is_toggle then
+            st.gear_num = gear_pressed and 2 or 1
+        else
+            if gear_pressed and not st.prev_gear_btn then
+                st.gear_num = (st.gear_num == 1) and 2 or 1
+            end
+        end
+    else
+        st.gear_num = (st.speed_norm > 0.52) and 2 or 1
+    end
+    st.prev_gear_btn = gear_pressed
+
+    -- Scan common MAME vibration / FFB outputs
+    local vib_peak = 0.0
+    for _, name in ipairs(UNIVERSAL_VIBRATION_OUTPUTS) do
+        local v = ctx.output(name)
+        if v ~= 0 then
+            local n = math.abs(v)
+            if n > 1.0 then
+                n = math.min(1.0, n / 255.0)
+            end
+            if n > vib_peak then vib_peak = n end
+        end
+    end
+    if vib_peak > st.vib_env then
+        st.vib_env = st.vib_env + (vib_peak - st.vib_env) * 0.55
+    else
+        st.vib_env = st.vib_env * 0.90
+        if st.vib_env < 0.01 then st.vib_env = 0.0 end
+    end
+
+    -- Speed kinematics
+    local dt = ctx.dt
+    local max_spd = turbo and 1.15 or 1.0
+    local accel = gas * 0.36 + (turbo and 0.20 or 0.0)
+    local decel = brake * 0.78 + 0.09 * st.speed_norm
+    st.speed_norm = ctx.clamp(st.speed_norm + (accel - decel) * dt, 0.0, max_spd)
+
+    local corner_load = math.abs(st.smooth_x) * st.speed_norm
+    local skid = (corner_load > 0.58) and ctx.clamp((corner_load - 0.58) * 2.4, 0.0, 1.0) or 0.0
+    local offroad = (st.vib_env > 0.12 and st.speed_norm > 0.08) and st.vib_env or 0.0
+
+    local crash_imp = (st.vib_env > 0.85 and st.speed_norm < 0.20) and 0.55 or 0.0
+    st.crash_env = math.max(crash_imp, st.crash_env * 0.88)
+    if st.crash_env < 0.02 then st.crash_env = 0.0 end
+
+    return {
+        genre = st.genre,
+        inputs = st.inputs,
+        in_game = true,
+        speed_kmh = -1.0,
+        speed_norm = st.speed_norm,
+        rpm_norm = -1.0,
+        steer = st.smooth_x,
+        throttle = gas,
+        brake = brake,
+        road_curve = 0.0,
+        gear = tostring(st.gear_num),
+        skid = skid,
+        offroad = offroad,
+        crash = st.crash_env,
+        ffb = st.vib_env,
+        boost = turbo,
+        turbo = turbo,
+        siren = false,
+        pitch = -st.smooth_y,
+        roll = st.smooth_x,
+        yaw = st.smooth_x * 0.35,
+        lean = st.smooth_x,
+        motor_x = 0.0,
+        motor_y = 0.0,
+        motor_z = 0.0,
+        weapons = weapons,
+        missile = missile,
+        hit = 0.0
+    }
+end
+
+-- ============================================================================
+-- Adapter Loader (fault-isolated via pcall(loadfile, ...))
+-- ============================================================================
+local function load_adapters(plugin_dir)
+    local adapters = {}
+    local sep = plugin_dir:find("\\", 1, true) and "\\" or "/"
+
+    for _, mod_name in ipairs(ADAPTER_MODULES) do
+        local path = plugin_dir .. sep .. "games" .. sep .. mod_name .. ".lua"
+        local ok_load, chunk = pcall(loadfile, path)
+        if not ok_load or type(chunk) ~= "function" then
+            local fallback_path = "plugins/simhub_bridge/games/" .. mod_name .. ".lua"
+            ok_load, chunk = pcall(loadfile, fallback_path)
+        end
+
+        if ok_load and type(chunk) == "function" then
+            local ok_exec, adapter = pcall(chunk)
+            if ok_exec
+                and type(adapter) == "table"
+                and type(adapter.discover) == "function"
+                and type(adapter.sample) == "function"
+                and type(adapter.rom_prefixes) == "table"
+            then
+                if type(adapter.id) ~= "string" or adapter.id == "" then
+                    adapter.id = mod_name
+                end
+                table.insert(adapters, adapter)
+            end
+        end
+    end
+
+    return adapters
+end
+
+local function select_adapter(adapters, rom_lower)
+    local best = nil
+    local best_len = 0
+    for _, adapter in ipairs(adapters) do
+        for _, prefix in ipairs(adapter.rom_prefixes) do
+            local p = string.lower(tostring(prefix or ""))
+            local plen = #p
+            if plen > best_len and string.sub(rom_lower, 1, plen) == p then
+                best_len = plen
+                best = adapter
+            end
+        end
+    end
+    return best or universal_adapter
+end
+
+-- ============================================================================
+-- Plugin Entry Point
+-- ============================================================================
 function simhub_bridge.startplugin()
     local TARGET_HOST = "127.0.0.1"
     local TARGET_PORT = 20790
+
+    local plugin_dir = resolve_plugin_dir()
+    local loaded_adapters = load_adapters(plugin_dir)
 
     local sock = nil
     local connected = false
     local next_connect_frame = 0
     local frame_count = 0
 
-    -- Per-ROM telemetry state
     local rom_name = ""
-    local is_outrun = false
-    local speed_norm = 0.0
-    local crash_env = 0.0
-    local gear_num = 1
-    local prev_gear_btn = false
-    local gear_is_toggle = false
-    local smooth_steer = 0.0
-    local smooth_ffb = 0.0
-    local smooth_bank_pos = 0.0
-    local vib_pwm_env = 0.0
+    local rom_lower = ""
+    local active_adapter = universal_adapter
+    local adapter_state = {}
     local inputs_summary = "none"
 
-    -- Discovered MAME input port fields
-    local f_steer = nil
-    local f_left = nil
-    local f_right = nil
-    local f_gas = nil
-    local f_brake = nil
-    local f_gear = nil
-    local f_bank_pos = nil -- OutRun Deluxe :ADC.3 (bankmotor_pos_r)
-
-    -- Native MAME vibration / shaker cabinet motor outputs ONLY
-    -- (Note: Bank_Motor_Direction / Bank_Motor_Speed are read separately for lateral curve/banking,
-    --  NOT as off-road vibration!)
-    local VIBRATION_OUTPUT_NAMES = {
-        "Vibration_motor",
-        "vibration_motor",
-        "Wheel_vibration",
-        "Wheel_Vibration",
-        "MA_Steering_Wheel_motor",
-        "MB_Steering_Wheel_motor",
-        "upright_wheel_motor",
-        "motor",
-        "genout2"
+    -- Shared ctx helper API passed to every adapter's discover(ctx) & sample(ctx, state)
+    local ctx = {
+        rom = "",
+        dt = 1.0 / 60.0,
+        frame = 0,
+        clamp = clamp,
+        finite = finite,
+        starts_with = starts_with
     }
 
-    local function sanitize_json_str(s)
-        if type(s) ~= "string" then return "" end
-        return s:gsub('[\\"\r\n]', "")
-    end
-
-    local function finite(v, fallback)
-        if type(v) ~= "number" or v ~= v or math.abs(v) == math.huge then
-            return fallback or 0.0
-        end
-        return v
-    end
-
-    local function close_sock()
-        if sock then
-            pcall(function() sock:close() end)
-        end
-        sock = nil
-        connected = false
-    end
-
-    local function ensure_connected()
-        if connected and sock then return true end
-        if frame_count < next_connect_frame then return false end
-
-        -- Retry every ~3 seconds if bridge app isn't open yet (avoids stalling MAME)
-        next_connect_frame = frame_count + 180
-        local ok, f = pcall(emu.file, "w")
-        if not ok or not f then return false end
-
-        local ok_open, err = pcall(function()
-            return f:open("socket." .. TARGET_HOST .. ":" .. tostring(TARGET_PORT))
+    function ctx.port(tag)
+        if type(tag) ~= "string" or tag == "" then return nil end
+        local ok, p = pcall(function()
+            local ioport = manager.machine.ioport
+            if not ioport or not ioport.ports then return nil end
+            local ports = ioport.ports
+            local found = ports[tag]
+            if found then return found end
+            if string.sub(tag, 1, 1) == ":" then
+                return ports[string.sub(tag, 2)]
+            else
+                return ports[":" .. tag]
+            end
         end)
-        if ok_open and not err then
-            sock = f
-            connected = true
-            pcall(function()
-                manager.machine:popmessage("Motion Forge connected (" .. rom_name .. " | " .. inputs_summary .. ")")
-            end)
-            return true
-        end
-        return false
+        return ok and p or nil
     end
 
-    local function is_analog_field(field)
+    function ctx.field_first(tag)
+        local port = ctx.port(tag)
+        if not port then return nil end
+        local ok, f = pcall(function()
+            if not port.fields then return nil end
+            for _, field in pairs(port.fields) do
+                return field
+            end
+            return nil
+        end)
+        return ok and f or nil
+    end
+
+    function ctx.field_by_mask(tag, mask)
+        local port = ctx.port(tag)
+        if not port or type(mask) ~= "number" then return nil end
+        local ok, f = pcall(function()
+            if not port.fields then return nil end
+            for _, field in pairs(port.fields) do
+                if field.mask == mask then
+                    return field
+                end
+            end
+            return nil
+        end)
+        return ok and f or nil
+    end
+
+    function ctx.is_analog(field)
         if not field then return false end
-        local ok, is_analog = pcall(function()
+        local ok, result = pcall(function()
             if field.is_analog ~= nil then
                 return field.is_analog == true
             end
@@ -128,104 +508,27 @@ function simhub_bridge.startplugin()
             local minv = field.minvalue or 0
             return type(maxv) == "number" and (maxv - minv) > 1
         end)
-        return ok and is_analog == true
+        return ok and result == true
     end
 
-    local function first_field_in_port(port)
-        if not port or not port.fields then return nil end
-        for _, field in pairs(port.fields) do
-            return field
+    function ctx.read_port_raw(tag)
+        local port = ctx.port(tag)
+        if not port then return nil end
+        local ok, v = pcall(function()
+            if port.read then
+                return math.floor(port:read())
+            end
+            return nil
+        end)
+        if ok and type(v) == "number" then
+            return v
         end
         return nil
     end
 
-    local function discover_inputs()
-        f_steer, f_left, f_right, f_gas, f_brake, f_gear, f_bank_pos = nil, nil, nil, nil, nil, nil, nil
-        gear_is_toggle = false
-        inputs_summary = "none"
-
-        local ok, ioport = pcall(function() return manager.machine.ioport end)
-        if not ok or not ioport or not ioport.ports then return end
-
-        -- 1. Verified segaorun.cpp exact port-tag bindings for OutRun / Turbo OutRun
-        if is_outrun then
-            pcall(function()
-                local ports = ioport.ports
-                local p_steer = ports[":ADC.0"] or ports["ADC.0"]
-                local p_gas   = ports[":ADC.1"] or ports["ADC.1"]
-                local p_brake = ports[":ADC.2"] or ports["ADC.2"]
-                local p_bank  = ports[":ADC.3"] or ports["ADC.3"]
-                local p_svc   = ports[":SERVICE"] or ports["SERVICE"]
-
-                if p_steer then f_steer = first_field_in_port(p_steer) end
-                if p_gas   then f_gas   = first_field_in_port(p_gas) end
-                if p_brake then f_brake = first_field_in_port(p_brake) end
-                if p_bank  then f_bank_pos = first_field_in_port(p_bank) end
-
-                if p_svc and p_svc.fields then
-                    for _, field in pairs(p_svc.fields) do
-                        local ok_m, mask, name = pcall(function()
-                            return field.mask, tostring(field.name or "")
-                        end)
-                        if ok_m and (mask == 0x10 or string.find(string.lower(name), "gear")) then
-                            f_gear = field
-                            gear_is_toggle = true -- segaorun.cpp: PORT_BIT(0x10, IP_ACTIVE_HIGH, IPT_BUTTON3) PORT_TOGGLE
-                            break
-                        end
-                    end
-                end
-            end)
-        end
-
-        -- 2. Universal fallback discovery for all MAME arcade racers (and any unbound OutRun ports)
-        pcall(function()
-            for _, port in pairs(ioport.ports) do
-                if port and port.fields then
-                    for _, field in pairs(port.fields) do
-                        local ok_meta, tc, name = pcall(function()
-                            return tostring(field.type_class or ""), tostring(field.name or "")
-                        end)
-                        if ok_meta then
-                            local tl = string.lower(tc .. " " .. name)
-                            if not f_steer and (string.find(tl, "paddle") or string.find(tl, "dial") or string.find(tl, "wheel") or string.find(tl, "steer") or string.find(tl, "stick x")) then
-                                f_steer = field
-                            elseif not f_gas and (string.find(tl, "pedal") or string.find(tl, "accel") or string.find(tl, "gas")) and not string.find(tl, "2") and not string.find(tl, "brake") then
-                                f_gas = field
-                            elseif not f_brake and (string.find(tl, "brake") or string.find(tl, "pedal 2")) then
-                                f_brake = field
-                            elseif not f_gear and (string.find(tl, "shift") or string.find(tl, "gear")) then
-                                f_gear = field
-                                local ok_tog, tog = pcall(function() return field.is_toggle end)
-                                if ok_tog and tog == true then
-                                    gear_is_toggle = true
-                                end
-                            elseif not f_left and string.find(tl, "p1 left") then
-                                f_left = field
-                            elseif not f_right and string.find(tl, "p1 right") then
-                                f_right = field
-                            end
-                        end
-                    end
-                end
-            end
-        end)
-
-        local bound = {}
-        if f_steer then
-            table.insert(bound, "steer")
-        elseif f_left or f_right then
-            table.insert(bound, "steer(btn)")
-        end
-        if f_gas then table.insert(bound, "gas") end
-        if f_brake then table.insert(bound, "brake") end
-        if f_gear then table.insert(bound, gear_is_toggle and "gear(tog)" or "gear") end
-        if f_bank_pos then table.insert(bound, "bank_pos") end
-        inputs_summary = (#bound > 0) and table.concat(bound, "+") or "none"
-    end
-
     -- Hardened analog ioport reader across MAME 0.240 - 0.290+:
-    -- Prefers field.port:read() with masked bit-shift extraction rather than relying on field.live_state.
-    local function read_analog_norm(field, centered, default_min, default_max)
+    -- Prefers field.port:read() with masked bit-shift extraction + explicit PORT_REVERSE support.
+    function ctx.read_analog(field, centered, default_min, default_max, reversed)
         if not field then return 0.0 end
 
         local val = nil
@@ -271,8 +574,16 @@ function simhub_bridge.startplugin()
         end
 
         local norm = (raw - minv) / (maxv - minv)
-        norm = finite(norm, 0.0)
-        if norm < 0.0 then norm = 0.0 elseif norm > 1.0 then norm = 1.0 end
+        norm = clamp(norm, 0.0, 1.0)
+
+        local is_rev = reversed
+        if is_rev == nil then
+            local ok_r, r = pcall(function() return field.reverse or field.is_reversed end)
+            is_rev = (ok_r and r == true)
+        end
+        if is_rev == true then
+            norm = 1.0 - norm
+        end
 
         if centered then
             return (norm * 2.0) - 1.0
@@ -280,7 +591,7 @@ function simhub_bridge.startplugin()
         return norm
     end
 
-    local function read_button(field)
+    function ctx.read_button(field)
         if not field then return false end
         local ok, pressed = pcall(function()
             if not field.port or not field.port.read then return false end
@@ -297,200 +608,153 @@ function simhub_bridge.startplugin()
         return ok and pressed == true
     end
 
-    -- Reads verified MAME hardware outputs (segaorun.cpp & universal arcade racers)
-    -- Returns: vib_peak (0..1), bank_curve (-1..1), bank_dir (0/1/2), bank_spd (0..7), brake_lamp (0/1)
-    local function read_native_outputs()
-        local vib_peak = 0.0
-        local bank_curve = 0.0
-        local bank_dir = 0
-        local bank_spd = 0
-        local brake_lamp = 0
-
-        local ok, out = pcall(function() return manager.machine.output end)
-        if not ok or not out then
-            return 0.0, 0.0, 0, 0, 0
+    -- Direct bit read for verified IP_ACTIVE_LOW (active_low=true) or IP_ACTIVE_HIGH (active_low=false) ports
+    function ctx.read_port_bit(tag, mask, active_low)
+        if type(mask) ~= "number" or mask <= 0 then return false end
+        local raw = ctx.read_port_raw(tag)
+        if raw == nil then return false end
+        local bit_set = ((raw & math.floor(mask)) ~= 0)
+        if active_low then
+            return not bit_set
         end
+        return bit_set
+    end
 
-        for _, name in ipairs(VIBRATION_OUTPUT_NAMES) do
-            local ok2, v = pcall(function() return out:get_value(name) end)
-            if ok2 and type(v) == "number" and v ~= 0 then
-                local n = math.abs(v)
-                if n > 1.0 then n = math.min(1.0, n / 255.0) end
-                if n > vib_peak then vib_peak = n end
-            end
+    function ctx.output(name)
+        if type(name) ~= "string" or name == "" then return 0 end
+        local ok, v = pcall(function()
+            local out = manager.machine.output
+            if not out or not out.get_value then return 0 end
+            local val = out:get_value(name)
+            return type(val) == "number" and val or 0
+        end)
+        return (ok and type(v) == "number") and finite(v, 0) or 0
+    end
+
+    local function close_sock()
+        if sock then
+            pcall(function() sock:close() end)
         end
+        sock = nil
+        connected = false
+    end
 
-        -- Verified MAME segaorun.cpp lines 750-768:
-        --   Bank_Motor_Direction: 1 = left (-1.0), 0 = stopped (0.0), 2 = right (+1.0)
-        --   Bank_Motor_Speed:     0..7
-        local ok_bs, b_speed = pcall(function() return out:get_value("Bank_Motor_Speed") end)
-        local ok_bd, b_dir = pcall(function() return out:get_value("Bank_Motor_Direction") end)
-        if ok_bs and type(b_speed) == "number" then bank_spd = math.floor(b_speed) end
-        if ok_bd and type(b_dir) == "number" then bank_dir = math.floor(b_dir) end
+    local function ensure_connected()
+        if connected and sock then return true end
+        if frame_count < next_connect_frame then return false end
 
-        if bank_spd > 0 and (bank_dir == 1 or bank_dir == 2) then
-            local mag = math.min(1.0, math.abs(bank_spd) / 7.0)
-            local sign = (bank_dir == 2) and 1.0 or -1.0
-            bank_curve = mag * sign * 0.70
+        -- Retry every ~3 seconds if Motion Forge isn't listening yet
+        next_connect_frame = frame_count + 180
+        local ok, f = pcall(emu.file, "w")
+        if not ok or not f then return false end
+
+        local ok_open, err = pcall(function()
+            return f:open("socket." .. TARGET_HOST .. ":" .. tostring(TARGET_PORT))
+        end)
+        if ok_open and not err then
+            sock = f
+            connected = true
+            pcall(function()
+                manager.machine:popmessage(
+                    "Motion Forge v3 connected (" .. rom_name .. " | " .. active_adapter.id .. " | " .. inputs_summary .. ")"
+                )
+            end)
+            return true
         end
+        return false
+    end
 
-        local ok_bl, bl = pcall(function() return out:get_value("Brake_lamp") end)
-        if ok_bl and type(bl) == "number" and bl ~= 0 then
-            brake_lamp = 1
-        end
+    local function format_v3_json(t)
+        local adapter_id = sanitize_json_str(t.adapter or active_adapter.id or "universal")
+        local genre = sanitize_json_str(t.genre or active_adapter.genre or "racing")
+        local inputs = sanitize_json_str(t.inputs or inputs_summary or "none")
+        local gear = sanitize_json_str(tostring(t.gear or "1"))
+        if gear == "" then gear = "1" end
 
-        return finite(vib_peak, 0.0), finite(bank_curve, 0.0), bank_dir, bank_spd, brake_lamp
+        local in_game = (t.in_game == nil) and true or (t.in_game == true)
+        local paused = (t.paused == true)
+
+        return string.format(
+            '{"adapter":"%s","genre":"%s","rom":"%s","inputs":"%s","in_game":%s,"paused":%s,'
+                .. '"speed_kmh":%.2f,"speed_norm":%.4f,"rpm_norm":%.4f,'
+                .. '"steer":%.4f,"throttle":%.4f,"brake":%.4f,"road_curve":%.4f,"gear":"%s",'
+                .. '"skid":%.4f,"offroad":%.4f,"crash":%.4f,"ffb":%.4f,'
+                .. '"boost":%s,"turbo":%s,"siren":%s,'
+                .. '"pitch":%.4f,"roll":%.4f,"yaw":%.4f,"lean":%.4f,'
+                .. '"motor_x":%.4f,"motor_y":%.4f,"motor_z":%.4f,'
+                .. '"weapons":%s,"missile":%s,"hit":%.4f}\n',
+            adapter_id,
+            genre,
+            rom_name,
+            inputs,
+            bool_json(in_game),
+            bool_json(paused),
+            finite(t.speed_kmh, -1.0),
+            clamp(t.speed_norm or 0.0, 0.0, 1.5),
+            clamp(t.rpm_norm ~= nil and t.rpm_norm or -1.0, -1.0, 1.0),
+            clamp(t.steer or 0.0, -1.0, 1.0),
+            clamp(t.throttle or 0.0, 0.0, 1.0),
+            clamp(t.brake or 0.0, 0.0, 1.0),
+            clamp(t.road_curve or 0.0, -1.0, 1.0),
+            gear,
+            clamp(t.skid or 0.0, 0.0, 1.0),
+            clamp(t.offroad or 0.0, 0.0, 1.0),
+            clamp(t.crash or 0.0, 0.0, 1.0),
+            clamp(t.ffb or 0.0, 0.0, 1.0),
+            bool_json(t.boost == true),
+            bool_json(t.turbo == true),
+            bool_json(t.siren == true),
+            clamp(t.pitch or 0.0, -1.0, 1.0),
+            clamp(t.roll or 0.0, -1.0, 1.0),
+            clamp(t.yaw or 0.0, -1.0, 1.0),
+            clamp(t.lean or 0.0, -1.0, 1.0),
+            clamp(t.motor_x or 0.0, -1.0, 1.0),
+            clamp(t.motor_y or 0.0, -1.0, 1.0),
+            clamp(t.motor_z or 0.0, -1.0, 1.0),
+            bool_json(t.weapons == true),
+            bool_json(t.missile == true),
+            clamp(t.hit or 0.0, 0.0, 1.0)
+        )
     end
 
     local function on_start()
         rom_name = sanitize_json_str(emu.romname() or "unknown")
-        local rlow = string.lower(rom_name)
-        is_outrun = (string.sub(rlow, 1, 6) == "outrun") or (string.sub(rlow, 1, 7) == "toutrun")
-        speed_norm = 0.0
-        crash_env = 0.0
-        gear_num = 1
-        prev_gear_btn = false
-        smooth_steer = 0.0
-        smooth_ffb = 0.0
-        smooth_bank_pos = 0.0
-        vib_pwm_env = 0.0
+        rom_lower = string.lower(rom_name)
         frame_count = 0
         next_connect_frame = 0
 
-        discover_inputs()
+        ctx.rom = rom_lower
+        ctx.frame = 0
+
+        active_adapter = select_adapter(loaded_adapters, rom_lower)
+        local ok_d, st = pcall(active_adapter.discover, ctx)
+        if ok_d and type(st) == "table" then
+            adapter_state = st
+        else
+            active_adapter = universal_adapter
+            local ok_u, ust = pcall(universal_adapter.discover, ctx)
+            adapter_state = (ok_u and type(ust) == "table") and ust or {}
+        end
+        inputs_summary = sanitize_json_str(adapter_state.inputs or "none")
+
         ensure_connected()
     end
 
     local function on_frame()
         frame_count = frame_count + 1
+        ctx.frame = frame_count
         if not ensure_connected() then return end
 
-        -- Read live steering, throttle, brake, and gear shifter from MAME ioports
-        local steer = 0.0
-        if f_steer then
-            -- OutRun :ADC.0 uses 0x20..0xE0 centered at 0x80 (handled by field.minvalue/maxvalue with safe fallback)
-            steer = read_analog_norm(f_steer, true, is_outrun and 0x20 or 0, is_outrun and 0xE0 or 255)
-        else
-            local l = read_button(f_left) and -1.0 or 0.0
-            local r = read_button(f_right) and 1.0 or 0.0
-            steer = l + r
-        end
-        smooth_steer = smooth_steer + (steer - smooth_steer) * 0.35
-
-        local gas = 0.0
-        if f_gas then
-            if is_analog_field(f_gas) then
-                gas = read_analog_norm(f_gas, false, 0, 255)
-            else
-                gas = read_button(f_gas) and 1.0 or 0.0
-            end
+        local ok_s, telemetry = pcall(active_adapter.sample, ctx, adapter_state)
+        if not ok_s or type(telemetry) ~= "table" then
+            return
         end
 
-        local brake = 0.0
-        if f_brake then
-            if is_analog_field(f_brake) then
-                brake = read_analog_norm(f_brake, false, 0, 255)
-            else
-                brake = read_button(f_brake) and 1.0 or 0.0
-            end
+        if telemetry.inputs and telemetry.inputs ~= "" then
+            inputs_summary = sanitize_json_str(telemetry.inputs)
         end
 
-        local vib_raw, bank_curve, bank_dir, bank_spd, brake_lamp = read_native_outputs()
-
-        -- If Brake_lamp output is lit by the ROM and pedal read is 0 (e.g. digital keyboard brake), reflect it
-        if brake < 0.05 and brake_lamp == 1 then
-            brake = 0.85
-        end
-
-        -- Read OutRun Deluxe hydraulic cabinet position (:ADC.3 bankmotor_pos_r, 0x20..0xE0 centered at 0x80)
-        local bank_pos = 0.0
-        if f_bank_pos then
-            bank_pos = read_analog_norm(f_bank_pos, true, 0x20, 0xE0)
-            smooth_bank_pos = smooth_bank_pos + (bank_pos - smooth_bank_pos) * 0.30
-        else
-            smooth_bank_pos = 0.0
-        end
-
-        -- Gear shifter: OutRun uses MAME PORT_TOGGLE (bit already latched: false=Low 1, true=High 2)
-        local gear_pressed = read_button(f_gear)
-        if f_gear then
-            if gear_is_toggle then
-                gear_num = gear_pressed and 2 or 1
-            else
-                if gear_pressed and not prev_gear_btn then
-                    gear_num = (gear_num == 1) and 2 or 1
-                end
-            end
-        else
-            gear_num = (speed_norm > 0.52) and 2 or 1
-        end
-        prev_gear_btn = gear_pressed
-
-        -- Smooth input-driven speed physics tuned to OutRun's Low (180 km/h) / High (293 km/h) gearing
-        local dt = 1.0 / 60.0
-        local max_for_gear = (is_outrun and gear_num == 1) and 0.62 or 1.0
-        local accel = gas * ((gear_num == 1) and 0.42 or 0.28)
-        local decel = brake * 0.78 + 0.09 * speed_norm
-        speed_norm = speed_norm + (accel - decel) * dt
-        if speed_norm > max_for_gear then
-            speed_norm = speed_norm - (speed_norm - max_for_gear) * 2.5 * dt
-        end
-        if speed_norm < 0.0 then speed_norm = 0.0 end
-        if speed_norm > 1.05 then speed_norm = 1.05 end
-
-        -- OutRun Mini/Upright drives Vibration_motor with 30 Hz PWM proportional to off-road/skid/crash intensity.
-        -- Fast attack + smooth PWM hold/decay converts binary 0/1 pulses into a clean 0..1 intensity envelope.
-        if vib_raw > vib_pwm_env then
-            vib_pwm_env = vib_pwm_env + (vib_raw - vib_pwm_env) * 0.55
-        else
-            vib_pwm_env = vib_pwm_env * 0.90
-            if vib_pwm_env < 0.01 then vib_pwm_env = 0.0 end
-        end
-        smooth_ffb = vib_pwm_env
-
-        -- Combine Deluxe cabinet bank motor speed/direction with simulated bank position
-        local road_curve = bank_curve
-        if math.abs(smooth_bank_pos) > 0.04 then
-            road_curve = math.max(-1.0, math.min(1.0, bank_curve * 0.65 + smooth_bank_pos * 0.55))
-        end
-
-        -- Cornering skid & off-road rumble (driven by real steering load + verified Vibration_motor output)
-        local corner_load = math.abs(smooth_steer) * speed_norm
-        local skid = 0.0
-        if corner_load > 0.55 then
-            skid = math.min(1.0, (corner_load - 0.55) * 2.5)
-        end
-
-        local offroad = (smooth_ffb > 0.12 and speed_norm > 0.08) and smooth_ffb or 0.0
-
-        local crash_impulse = 0.0
-        if smooth_ffb > 0.85 and speed_norm < 0.2 then
-            crash_impulse = 0.55
-        end
-        crash_env = math.max(crash_impulse, crash_env * 0.88)
-        if crash_env < 0.02 then crash_env = 0.0 end
-
-        local payload = string.format(
-            '{"rom":"%s","inputs":"%s","in_game":true,"speed_kmh":-1.0,"speed_norm":%.4f,"steer":%.4f,"throttle":%.4f,"brake":%.4f,"road_curve":%.4f,"gear":"%d","skid":%.4f,"offroad":%.4f,"crash":%.4f,"ffb":%.4f,"vib_motor":%.2f,"bank_dir":%d,"bank_spd":%d,"bank_pos":%.4f,"brake_lamp":%d}\n',
-            rom_name,
-            sanitize_json_str(inputs_summary),
-            finite(speed_norm, 0.0),
-            finite(smooth_steer, 0.0),
-            finite(gas, 0.0),
-            finite(brake, 0.0),
-            finite(road_curve, 0.0),
-            gear_num,
-            finite(skid, 0.0),
-            finite(offroad, 0.0),
-            finite(crash_env, 0.0),
-            finite(smooth_ffb, 0.0),
-            finite(vib_raw, 0.0),
-            bank_dir,
-            bank_spd,
-            finite(smooth_bank_pos, 0.0),
-            brake_lamp
-        )
-
+        local payload = format_v3_json(telemetry)
         local ok_w, written = pcall(function() return sock:write(payload) end)
         if not ok_w or not written or written <= 0 then
             close_sock()

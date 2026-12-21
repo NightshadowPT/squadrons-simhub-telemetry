@@ -194,20 +194,24 @@ public sealed partial class MainViewModel
     {
         try
         {
-            string safeGameId = string.IsNullOrWhiteSpace(_selectedGameProfile.Id) ? "profile" : _selectedGameProfile.Id;
+            string tuningKey = GetActiveTuningProfileKey();
+            string tuningName = GetActiveTuningProfileDisplayName();
+            string safeFileKey = string.IsNullOrWhiteSpace(tuningKey)
+                ? "profile"
+                : tuningKey.Replace("::", "-", StringComparison.Ordinal);
             var dlg = new SaveFileDialog
             {
-                Title = $"Export Tuning Profile — {_selectedGameProfile.DisplayName}",
+                Title = $"Export Tuning Profile — {tuningName}",
                 Filter = "Motion Forge Profile (*.json)|*.json|All files (*.*)|*.*",
                 DefaultExt = ".json",
-                FileName = $"MotionForge-{safeGameId}.json"
+                FileName = $"MotionForge-{safeFileKey}.json"
             };
 
             if (dlg.ShowDialog() != true)
                 return;
 
-            Config.SaveActiveGameTuningProfile(_selectedGameProfile.Id, _selectedGameProfile.DisplayName);
-            string json = Config.ExportProfileJson(_selectedGameProfile.Id);
+            Config.SaveActiveGameTuningProfile(tuningKey, tuningName);
+            string json = Config.ExportProfileJson(tuningKey);
             File.WriteAllText(dlg.FileName, json);
             SaveBanner = $"Exported profile to {Path.GetFileName(dlg.FileName)}";
         }
@@ -221,9 +225,11 @@ public sealed partial class MainViewModel
     {
         try
         {
+            string tuningKey = GetActiveTuningProfileKey();
+            string tuningName = GetActiveTuningProfileDisplayName();
             var dlg = new OpenFileDialog
             {
-                Title = $"Import Tuning Profile into {_selectedGameProfile.DisplayName}",
+                Title = $"Import Tuning Profile into {tuningName}",
                 Filter = "Motion Forge Profile (*.json)|*.json|All files (*.*)|*.*",
                 DefaultExt = ".json"
             };
@@ -236,7 +242,7 @@ public sealed partial class MainViewModel
             _suppressTuningAutosave = true;
             try
             {
-                imported = Config.ImportProfileJson(json, _selectedGameProfile.Id, applyImmediately: true);
+                imported = Config.ImportProfileJson(json, tuningKey, applyImmediately: true);
             }
             finally
             {
@@ -259,7 +265,7 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(IsSingleUnderSeatLayout));
             OnPropertyChanged(nameof(ButtKickerLayoutHintText));
             OnPropertyChanged(nameof(OutputGateLiveReadout));
-            SaveBanner = $"Imported tuning profile '{Path.GetFileName(dlg.FileName)}' into {_selectedGameProfile.DisplayName}";
+            SaveBanner = $"Imported tuning profile '{Path.GetFileName(dlg.FileName)}' into {tuningName}";
         }
         catch (Exception ex)
         {
@@ -318,12 +324,20 @@ public sealed partial class MainViewModel
             Config.Tuning.HeaveGain = safe.HeaveGain;
             Config.Tuning.SmoothingHz = safe.SmoothingHz;
             Config.Tuning.AngleWashoutHz = safe.AngleWashoutHz;
-            Config.Tuning.UseSpaceRollFolding = _selectedGameProfile.UseSpaceRollFolding;
-            Config.Tuning.MaxPitchAngleDeg = _selectedGameProfile.DefaultMaxPitchDeg;
-            Config.Tuning.MaxRollAngleDeg = _selectedGameProfile.DefaultMaxRollDeg;
+            if (AppConfig.TryParseMameRomProfileKey(GetActiveTuningProfileKey(), out _) ||
+                ActiveEffectiveGenre != _selectedGameProfile.Genre)
+            {
+                AppConfig.ApplyGenreSafetyDefaults(Config.Tuning, ActiveEffectiveGenre);
+            }
+            else
+            {
+                Config.Tuning.UseSpaceRollFolding = _selectedGameProfile.UseSpaceRollFolding;
+                Config.Tuning.MaxPitchAngleDeg = _selectedGameProfile.DefaultMaxPitchDeg;
+                Config.Tuning.MaxRollAngleDeg = _selectedGameProfile.DefaultMaxRollDeg;
+                Config.Tuning.MaxGForceClamp = _selectedGameProfile.DefaultMaxGClamp;
+            }
             Config.Tuning.MaxAngularRateDegPerSec = safe.MaxAngularRateDegPerSec;
             Config.Tuning.MaxAngleSlewDegPerSec = safe.MaxAngleSlewDegPerSec;
-            Config.Tuning.MaxGForceClamp = _selectedGameProfile.DefaultMaxGClamp;
             Config.Tuning.MaxAccelSlewGPerSec = safe.MaxAccelSlewGPerSec;
             Config.Tuning.SoftStartSeconds = safe.SoftStartSeconds;
             Config.Tuning.PositionSpikeThresholdMeters = safe.PositionSpikeThresholdMeters;
@@ -374,7 +388,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ButtKickerLayoutHintText));
         OnPropertyChanged(nameof(Config));
         SaveConfig();
-        SaveBanner = $"Conservative safe defaults restored for {_selectedGameProfile.DisplayName}";
+        SaveBanner = $"Conservative safe defaults restored for {GetActiveTuningProfileDisplayName()}";
     }
 
     private NormalizedScreenRect? GetActiveGameShieldRegion()
@@ -488,7 +502,7 @@ public sealed partial class MainViewModel
             return _liveRawFrame.SourceMode switch
             {
                 TelemetrySourceMode.MameTcpHook => _mameSource.IsHookConnected
-                    ? $"MAME TCP :{Config.Hooks.MameTcpPort}  •  ROM: {_mameSource.ActiveRomName}  •  {_mameSource.PacketRateHz:F1} Hz  •  {_mameSource.PacketsReceived:N0} pkts  •  Inputs: {_mameSource.DetectedInputsSummary}" +
+                    ? $"MAME TCP :{Config.Hooks.MameTcpPort}  •  ROM: {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName} · {FormatGenreShortName(_mameSource.ActiveRomGenre)})  •  {_mameSource.PacketRateHz:F1} Hz  •  {_mameSource.PacketsReceived:N0} pkts  •  Inputs: {_mameSource.DetectedInputsSummary}" +
                       (_mameSource.ParseErrorCount > 0 ? $"  •  Err: {_mameSource.ParseErrorCount}" : string.Empty)
                     : $"MAME TCP 127.0.0.1:{Config.Hooks.MameTcpPort}  •  Waiting for MAME plugin  •  {_mameSource.PacketsReceived:N0} pkts",
                 TelemetrySourceMode.ExternalHookUdp => _externalUdpSource.IsHookConnected

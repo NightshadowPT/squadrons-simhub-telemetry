@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using SquadronsTelemetry.Core.Models;
+using SquadronsTelemetry.Core.Sources;
 using SquadronsTelemetry.Windows.Memory;
 using SquadronsTelemetry.Windows.SimHub;
 
@@ -14,7 +15,7 @@ public sealed partial class MainViewModel
         private set { _perShipAutosaveStatus = value; OnPropertyChanged(); }
     }
 
-    // ── Game Selection (1:1 Tied to Game's Valid Hook + Per-Game Tuning Switch) ─
+    // ── Game Selection (1:1 Tied to Game's Valid Hook + Per-Game / Per-ROM Tuning Switch) ─
     public IReadOnlyList<GameProfile> GameProfiles => GameProfileCatalog.Profiles;
 
     public GameProfile SelectedGameProfile
@@ -26,16 +27,17 @@ public sealed partial class MainViewModel
                 return;
 
             string outgoingGameId = _selectedGameProfile.Id;
+            string outgoingTuningKey = GetActiveTuningProfileKey();
 
             // Save outgoing game's active ship joystick profile before switching games
             Config.SaveActiveShipHotasProfile(outgoingGameId);
 
-            // Switch per-game Motion, Stick FFB, and Impact tuning cleanly
+            // Switch per-game (or outgoing per-ROM MAME) Motion, Stick FFB, and Impact tuning cleanly
             bool restoredTuning;
             _suppressTuningAutosave = true;
             try
             {
-                restoredTuning = Config.SwitchGameTuningProfile(outgoingGameId, value.Id, saveOutgoing: true);
+                restoredTuning = Config.SwitchGameTuningProfile(outgoingTuningKey, value.Id, saveOutgoing: true);
                 if (!restoredTuning)
                 {
                     // Apply genre-appropriate safety limits for first-time visit to this game
@@ -52,6 +54,8 @@ public sealed partial class MainViewModel
 
             _selectedGameProfile = value;
             Config.ActiveGameId = value.Id;
+            _activeTuningProfileKey = value.Id;
+            _activeMameRomFamily = string.Empty;
 
             // Update vehicle presets & restore last-flown ship + per-ship joystick profile for this game
             RefreshVehiclePresetsForProfile(value, preserveExistingIfValid: false);
@@ -74,12 +78,12 @@ public sealed partial class MainViewModel
                 _engine.SetActiveSource(_selectedConnectionOption.Mode);
 
             // Keep Test Rig maneuver aligned to the new game's genre (smooth cosine crossfade)
-            if (value.Genre == GameGenre.ArcadeRacing &&
+            if (value.Genre.IsGroundVehicle() &&
                 ActiveManeuver is not (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble or SimulatorManeuver.ManualSliders))
             {
                 ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
             }
-            else if (value.Genre != GameGenre.ArcadeRacing &&
+            else if (!value.Genre.IsGroundVehicle() &&
                      ActiveManeuver is (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble))
             {
                 ActiveManeuver = SimulatorManeuver.DogfightOrbit;
@@ -94,6 +98,9 @@ public sealed partial class MainViewModel
             TuningAutosaveStatus = restoredTuning
                 ? $"Loaded saved tuning profile for {value.DisplayName}"
                 : $"Per-Game Tuning Auto-Save: Active ({value.DisplayName})";
+
+            // If switching to MAME while a ROM is already connected over TCP, immediately load that ROM's per-ROM profile
+            SyncActiveMameRomTuningIfChanged();
 
             OnPropertyChanged();
             OnPropertyChanged(nameof(GameConnectionOptions));
@@ -121,6 +128,7 @@ public sealed partial class MainViewModel
             if (value == null || _selectedConnectionOption.Mode == value.Mode)
                 return;
 
+            var previousMode = _selectedConnectionOption.Mode;
             _selectedConnectionOption = value;
             Config.PerGameConnectionModes[_selectedGameProfile.Id] = value.Mode;
 
@@ -133,7 +141,35 @@ public sealed partial class MainViewModel
                 OnPropertyChanged(nameof(IsManualSimMode));
             }
 
+            // When leaving MameTcpHook while on a per-ROM profile, cleanly save it and restore the base MAME profile
+            if (_selectedGameProfile.Id == AppConfig.MameGameId &&
+                previousMode == TelemetrySourceMode.MameTcpHook &&
+                value.Mode != TelemetrySourceMode.MameTcpHook &&
+                AppConfig.TryParseMameRomProfileKey(_activeTuningProfileKey, out _))
+            {
+                _suppressTuningAutosave = true;
+                try
+                {
+                    Config.SwitchGameTuningProfile(_activeTuningProfileKey, AppConfig.MameGameId, saveOutgoing: true);
+                }
+                finally
+                {
+                    _suppressTuningAutosave = false;
+                }
+                _activeTuningProfileKey = AppConfig.MameGameId;
+                _activeMameRomFamily = string.Empty;
+                FlushAutosaveNow();
+                OnPropertyChanged(nameof(Config));
+            }
+
             _engine.SetActiveSource(value.Mode);
+
+            if (_selectedGameProfile.Id == AppConfig.MameGameId &&
+                value.Mode == TelemetrySourceMode.MameTcpHook)
+            {
+                SyncActiveMameRomTuningIfChanged();
+            }
+
             OnPropertyChanged();
             OnPropertyChanged(nameof(ControlsPillState));
             OnPropertyChanged(nameof(ControlsPillText));
@@ -154,7 +190,7 @@ public sealed partial class MainViewModel
             _isTestRigMode = value;
             if (_isTestRigMode)
             {
-                if (_selectedGameProfile.Genre == GameGenre.ArcadeRacing &&
+                if (ActiveEffectiveGenre.IsGroundVehicle() &&
                     ActiveManeuver is not (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble or SimulatorManeuver.ManualSliders))
                 {
                     _simSource.ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
@@ -184,11 +220,27 @@ public sealed partial class MainViewModel
 
     public string ActiveConnectionSummary => IsTestRigMode
         ? $"TEST RIG MODE ({ActiveManeuver}) — click 'TEST RIG: ON' to return to {_selectedGameProfile.DisplayName}"
-        : $"{_selectedGameProfile.GenreDisplayName}  •  {_selectedConnectionOption.DisplayName}";
+        : (_selectedGameProfile.Id == AppConfig.MameGameId &&
+           _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook &&
+           _mameSource.IsHookConnected
+            ? $"{ActiveEffectiveGenre.ToDisplayName()}  •  MAME: {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName})"
+            : $"{ActiveEffectiveGenre.ToDisplayName()}  •  {_selectedConnectionOption.DisplayName}");
+
+    // ── Dynamic Genre Resolution (Live Multi-Genre MAME + Selected Game Profile) ──
+    public GameGenre ActiveEffectiveGenre =>
+        _selectedGameProfile.Id == AppConfig.MameGameId &&
+        _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook &&
+        _mameSource.IsHookConnected
+            ? _mameSource.ActiveRomGenre
+            : _selectedGameProfile.Genre;
+
+    public string ActiveEffectiveGenreDisplayName => ActiveEffectiveGenre.ToDisplayName();
+    public bool IsGroundVehicleGenre => ActiveEffectiveGenre.IsGroundVehicle();
+    public bool IsMotorcycleGenre => ActiveEffectiveGenre == GameGenre.ArcadeMotorcycle;
 
     // ── Context-Aware Tab 2 Panel Visibility (ONLY show active game's hook!) ─
     public bool ShowMameHookPanel =>
-        _selectedGameProfile.Id == "mame_arcade_racing" &&
+        _selectedGameProfile.Id == AppConfig.MameGameId &&
         _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook;
 
     public bool ShowAceCombatHookPanel =>
@@ -205,8 +257,8 @@ public sealed partial class MainViewModel
     public bool ShowControllerPhysicsPanel =>
         _selectedConnectionOption.Mode == TelemetrySourceMode.ControllerPhysics;
 
-    public bool ShowFlightAxes => _selectedGameProfile.Genre != GameGenre.ArcadeRacing;
-    public bool ShowBrakeAxis => _selectedGameProfile.Genre != GameGenre.SpaceFlight;
+    public bool ShowFlightAxes => !ActiveEffectiveGenre.IsGroundVehicle();
+    public bool ShowBrakeAxis => ActiveEffectiveGenre != GameGenre.SpaceFlight;
 
     public string AceCombatHookHeader => _selectedGameProfile.Id == "ace_combat_8"
         ? "ACE COMBAT 8: WINGS OF THEVE — UE5 DIRECT TELEMETRY HOOK (EXPERIMENTAL)"
@@ -222,13 +274,40 @@ public sealed partial class MainViewModel
 
     // ── Live Hook Diagnostics (MAME TCP & External Hook UDP) ─────────────────
     public bool IsMameHookConnected => _mameSource.IsHookConnected;
-    public string MameActiveRomName => string.IsNullOrWhiteSpace(_mameSource.ActiveRomName) ? "None" : _mameSource.ActiveRomName;
+
+    public string MameActiveRomName => _mameSource.IsHookConnected && !string.IsNullOrWhiteSpace(_mameSource.ActiveRomName)
+        ? _mameSource.ActiveRomName
+        : "None";
+
+    public string MameActiveAdapterName => _mameSource.IsHookConnected
+        ? _mameSource.ActiveAdapterName
+        : "None";
+
+    public string MameActiveGenreText => _mameSource.IsHookConnected
+        ? FormatGenreFriendlyName(_mameSource.ActiveRomGenre)
+        : "None";
+
+    public string MameActiveVehicleName => _mameSource.IsHookConnected
+        ? _mameSource.ActiveVehicleName
+        : "None";
+
     public string MamePacketRateText => $"{_mameSource.PacketRateHz:F1} Hz";
     public string MameDetectedInputsSummary => string.IsNullOrWhiteSpace(_mameSource.DetectedInputsSummary) ? "None" : _mameSource.DetectedInputsSummary;
 
+    public string MameBundledAdapterCountText
+    {
+        get
+        {
+            int count = MamePluginInstallerService.CountBundledAdapters();
+            return count > 0
+                ? $"{count} Bundled games/*.lua Adapter{(count == 1 ? "" : "s")} + Universal Fallback"
+                : "Modular games/*.lua Adapters + Universal Fallback";
+        }
+    }
+
     public string MameHookStatusText => _mameSource.IsHookConnected
-        ? $"CONNECTED — ROM: {MameActiveRomName} ({MamePacketRateText} on TCP :{Config.Hooks.MameTcpPort})"
-        : $"Waiting for MAME on TCP 127.0.0.1:{Config.Hooks.MameTcpPort} — launch with: mame.exe -plugin simhub_bridge outrun";
+        ? $"CONNECTED — ROM: {MameActiveRomName} ({MameActiveAdapterName} · {MameActiveGenreText}) — {MamePacketRateText} on TCP :{Config.Hooks.MameTcpPort}"
+        : $"Waiting for MAME on TCP 127.0.0.1:{Config.Hooks.MameTcpPort} — launch with: mame.exe -plugin simhub_bridge <rom>";
 
     public bool IsExternalHookConnected => _externalUdpSource.IsHookConnected;
     public string ExternalHookLastGameName => string.IsNullOrWhiteSpace(_externalUdpSource.LastGameName) ? "None" : _externalUdpSource.LastGameName;
@@ -238,6 +317,90 @@ public sealed partial class MainViewModel
     public string ExternalHookStatusText => _externalUdpSource.IsHookConnected
         ? $"CONNECTED — {ExternalHookLastGameName} / {ExternalHookLastVehicleName} ({ExternalHookPacketRateText} on UDP :{Config.Hooks.ExternalUdpPort})"
         : $"Listening on UDP 127.0.0.1:{Config.Hooks.ExternalUdpPort} — waiting for {_selectedGameProfile.DisplayName} hook";
+
+    private static string FormatGenreFriendlyName(GameGenre genre) => genre switch
+    {
+        GameGenre.ArcadeRacing => "Arcade Racing",
+        GameGenre.ArcadeMotorcycle => "Arcade Motorcycle",
+        GameGenre.CombatJet => "Combat Jet / Flight",
+        GameGenre.SpaceFlight => "Space Flight",
+        _ => genre.ToDisplayName()
+    };
+
+    private static string FormatGenreShortName(GameGenre genre) => genre switch
+    {
+        GameGenre.ArcadeRacing => "Arcade Racing",
+        GameGenre.ArcadeMotorcycle => "Motorcycle",
+        GameGenre.CombatJet => "Combat Jet",
+        GameGenre.SpaceFlight => "Space Flight",
+        _ => genre.ToDisplayName()
+    };
+
+    private void SyncActiveMameRomTuningIfChanged()
+    {
+        if (_selectedGameProfile.Id != AppConfig.MameGameId ||
+            _selectedConnectionOption.Mode != TelemetrySourceMode.MameTcpHook ||
+            !_mameSource.IsHookConnected)
+        {
+            return;
+        }
+
+        string newRomFamily = _mameSource.ActiveRomFamily;
+        if (string.IsNullOrWhiteSpace(newRomFamily) ||
+            string.Equals(newRomFamily, _activeMameRomFamily, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string outgoingKey = GetActiveTuningProfileKey();
+        string newKey = AppConfig.BuildMameRomProfileKey(newRomFamily);
+        GameGenre romGenre = _mameSource.ActiveRomGenre;
+        var romInfo = MameRomCatalog.Resolve(_mameSource.ActiveRomName, null);
+        string displayLabel = !string.IsNullOrWhiteSpace(_mameSource.ActiveVehicleName) &&
+                              !string.Equals(_mameSource.ActiveVehicleName, "None", StringComparison.OrdinalIgnoreCase)
+            ? _mameSource.ActiveVehicleName
+            : romInfo.DisplayName;
+
+        bool restored;
+        _suppressTuningAutosave = true;
+        try
+        {
+            restored = Config.SwitchMameRomTuningProfile(
+                outgoingKey,
+                newRomFamily,
+                romGenre,
+                saveOutgoing: true);
+        }
+        finally
+        {
+            _suppressTuningAutosave = false;
+        }
+
+        _activeMameRomFamily = newRomFamily;
+        _activeTuningProfileKey = newKey;
+
+        _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
+        UpdateForegroundFocusCache(force: true);
+
+        _autosaveDirty = false;
+        _autosaveDeadlineUtc = DateTime.MaxValue;
+        Config.SaveActiveGameTuningProfile(_activeTuningProfileKey, displayLabel);
+        Config.Save(_configPath);
+
+        TuningAutosaveStatus = restored
+            ? $"Per-ROM Tuning Active: {displayLabel} ({newKey}) — Loaded"
+            : $"Per-ROM Tuning Active: {displayLabel} ({newKey})";
+
+        SaveBanner = $"MAME ROM Active: {displayLabel} [{FormatGenreFriendlyName(romGenre)}] → {newKey}";
+
+        OnPropertyChanged(nameof(Config));
+        OnPropertyChanged(nameof(IsIdleStandbyEnabled));
+        OnPropertyChanged(nameof(IsSingleUnderSeatLayout));
+        OnPropertyChanged(nameof(ButtKickerLayoutHintText));
+        OnPropertyChanged(nameof(OutputGateLiveReadout));
+        OnPropertyChanged(nameof(ImpactShieldRegionSummary));
+        NotifyContextAwarePanelsAndLabels();
+    }
 
     // ── Vehicle Presets & Controller Axis Labels ──────────────────────────────
     public ObservableCollection<string> VehiclePresetNames { get; } = new();
@@ -343,31 +506,111 @@ public sealed partial class MainViewModel
             ? $"Listening for {GetBindSlotDisplayName(_listeningBindSlot)} — press ANY button/hat on ANY USB stick/throttle (AB9, VKB STECS, etc.) or keyboard key (Esc cancels)..."
             : "Click any action button below (or Detect Throttle above), then press a button/lever on ANY USB controller (AB9, VKB STECS, etc.) or keyboard key (auto-saves per ship).");
 
-    // ── Genre-Aware Dynamic Labels ────────────────────────────────────────────
-    public bool IsRacingGenre => _liveFrame.Genre == GameGenre.ArcadeRacing || _selectedGameProfile.Genre == GameGenre.ArcadeRacing;
-    public string BoostOrNitroLabel => IsRacingGenre ? "NITRO / TURBO" : (_selectedGameProfile.Genre == GameGenre.CombatJet ? "AFTERBURNER" : "BOOST");
-    public string DriftOrSkidLabel => IsRacingGenre ? "TIRE SKID" : "DRIFT";
-    public string WeaponOrOffRoadLabel => IsRacingGenre ? "OFF-ROAD" : "GUNS";
-    public string MissileOrShiftLabel => IsRacingGenre ? "ABS / SLIP" : "MISSILES";
-    public string BoostBarLabel => IsRacingGenre ? "SKID / SLIP" : "BOOST CAP";
-    public string VehiclePresetLabel => IsRacingGenre
-        ? "Car / Bike Preset (sends VehicleId to SimHub):"
-        : (_selectedGameProfile.Genre == GameGenre.CombatJet ? "Fighter Jet Preset (sends VehicleId to SimHub):" : "Starfighter Preset (sends VehicleId to SimHub):");
+    // ── Genre-Aware Dynamic Labels (reacts live to ActiveEffectiveGenre across all 4 genres) ──
+    public bool IsRacingGenre => ActiveEffectiveGenre.IsGroundVehicle();
 
-    public string RollOrSteerAxisLabel => IsRacingGenre ? "Steering Wheel Axis Slot" : "Roll Axis Slot";
-    public string RollOrSteerInvertLabel => IsRacingGenre ? "Invert Steering" : "Invert Roll";
-    public string ThrottleOrGasAxisLabel => IsRacingGenre ? "Gas Pedal Axis Slot" : "Throttle Axis Slot";
-    public string ThrottleOrGasInvertLabel => IsRacingGenre ? "Invert Gas Pedal" : "Invert Throttle";
+    public string BoostOrNitroLabel => ActiveEffectiveGenre switch
+    {
+        GameGenre.ArcadeRacing => "TURBO / NITRO",
+        GameGenre.ArcadeMotorcycle => "TURBO / BOOST",
+        GameGenre.CombatJet => "AFTERBURNER",
+        _ => "BOOST"
+    };
+
+    public string DriftOrSkidLabel => ActiveEffectiveGenre switch
+    {
+        GameGenre.ArcadeRacing => "SKID / DRIFT",
+        GameGenre.ArcadeMotorcycle => "LEAN / SKID",
+        GameGenre.CombatJet => "HIGH-G",
+        _ => "DRIFT / HIGH-G"
+    };
+
+    public string WeaponOrOffRoadLabel => ActiveEffectiveGenre.IsGroundVehicle() ? "OFF-ROAD" : "GUNS";
+
+    public string MissileOrShiftLabel => ActiveEffectiveGenre switch
+    {
+        GameGenre.ArcadeRacing => "SHIFT / ABS",
+        GameGenre.ArcadeMotorcycle => "SHIFT / WHEELIE",
+        _ => "MISSILE"
+    };
+
+    public string BoostBarLabel => ActiveEffectiveGenre switch
+    {
+        GameGenre.ArcadeRacing => "SKID / SLIP",
+        GameGenre.ArcadeMotorcycle => "LEAN / SLIP",
+        GameGenre.CombatJet => "AFTERBURNER",
+        _ => "BOOST CAP"
+    };
+
+    public string VehiclePresetLabel => ActiveEffectiveGenre switch
+    {
+        GameGenre.ArcadeRacing => "Car / Cabinet Preset (sends VehicleId to SimHub):",
+        GameGenre.ArcadeMotorcycle => "Motorcycle Preset (sends VehicleId to SimHub):",
+        GameGenre.CombatJet => "Fighter Jet Preset (sends VehicleId to SimHub):",
+        _ => "Starfighter Preset (sends VehicleId to SimHub):"
+    };
+
+    public string RollOrSteerAxisLabel => IsMotorcycleGenre
+        ? "Handlebar / Lean Axis Slot"
+        : (IsRacingGenre ? "Steering Wheel Axis Slot" : "Roll Axis Slot");
+    public string RollOrSteerInvertLabel => IsMotorcycleGenre
+        ? "Invert Lean / Steering"
+        : (IsRacingGenre ? "Invert Steering" : "Invert Roll");
+    public string ThrottleOrGasAxisLabel => IsRacingGenre ? "Gas / Throttle Axis Slot" : "Throttle Axis Slot";
+    public string ThrottleOrGasInvertLabel => IsRacingGenre ? "Invert Gas / Throttle" : "Invert Throttle";
     public string BrakeOrAirbrakeLabel => IsRacingGenre ? "Brake Pedal Axis Slot" : "Airbrake Axis Slot";
     public string Btn1Label => IsRacingGenre ? "Shift Up Btn" : "Primary Fire Btn";
-    public string Btn2Label => IsRacingGenre ? "Nitro / Turbo Btn" : "Boost / AB Btn";
-    public string Btn3Label => IsRacingGenre ? "High Gear / Skid" : "Drift Btn";
+    public string Btn2Label => IsRacingGenre ? "Turbo / Nitro Btn" : "Boost / AB Btn";
+    public string Btn3Label => IsMotorcycleGenre ? "Lean / Skid Btn" : (IsRacingGenre ? "High Gear / Skid" : "Drift Btn");
     public string Btn4Label => IsRacingGenre ? "Shift Down Btn" : "Missiles / Fire 2";
 
     public string ShakerFLLabel => IsRacingGenre ? "FL ROAD / SKID (SUSP FL)" : "FL CANNON / MISSILE (SUSP FL)";
     public string ShakerFRLabel => IsRacingGenre ? "FR ROAD / SKID (SUSP FR)" : "FR CANNON / MISSILE (SUSP FR)";
     public string ShakerRLLabel => IsRacingGenre ? "RL BUTTKICKER (SUSP RL)" : "RL THRUSTER / HUM (SUSP RL)";
     public string ShakerRRLabel => IsRacingGenre ? "RR BUTTKICKER (SUSP RR)" : "RR THRUSTER / HUM (SUSP RR)";
+
+    // Tab 3 Dynamic Effect Slider Labels (automatically switches between Flight/Space and Racing/Bike cues)
+    public string EffectEngineRpmLabel => "Engine RPM Vibration";
+    public string EffectPrimaryWeaponLabel => IsGroundVehicleGenre
+        ? "Gear Shift / ABS Pulse"
+        : "Primary Gun Recoil (Fire 1)";
+    public string EffectMissileLabel => IsGroundVehicleGenre
+        ? "Hard Brake / Curb Kick"
+        : "Missile Launch (Fire 2)";
+    public string EffectBoostKickLabel => ActiveEffectiveGenre switch
+    {
+        GameGenre.ArcadeRacing => "Turbo / Nitro Kick",
+        GameGenre.ArcadeMotorcycle => "Turbo / Bike Boost Kick",
+        GameGenre.CombatJet => "Afterburner Kick",
+        _ => "Boost / Afterburner Kick"
+    };
+    public string EffectBoostSustainLabel => IsGroundVehicleGenre
+        ? "Turbo / Nitro Sustain"
+        : "Afterburner Sustain Vibration";
+    public string EffectDriftSkidMotionLabel => ActiveEffectiveGenre switch
+    {
+        GameGenre.ArcadeRacing => "Car Skid Motion",
+        GameGenre.ArcadeMotorcycle => "Bike Lean / Skid Motion",
+        _ => "Drift / High-G Buffet"
+    };
+    public string EffectDriftSkidHapticsLabel => ActiveEffectiveGenre switch
+    {
+        GameGenre.ArcadeRacing => "Tire Skid / Drift Buffet",
+        GameGenre.ArcadeMotorcycle => "Bike Lean / Skid Buffet",
+        _ => "Drift / High-G Buffet"
+    };
+    public string EffectHitImpactLabel => IsGroundVehicleGenre
+        ? "Crash / Collision Impact"
+        : "Incoming Hit Impact";
+    public string EffectRoadHapticsHeader => ActiveEffectiveGenre switch
+    {
+        GameGenre.ArcadeMotorcycle => "MOTORCYCLE & ROAD HAPTICS",
+        GameGenre.ArcadeRacing => "RACING & ROAD HAPTICS",
+        _ => "GROUND / RUNWAY HAPTICS"
+    };
+    public string EffectRoadRumbleLabel => IsGroundVehicleGenre
+        ? "Road Rumble (Speed / Surface)"
+        : "Speed / Road Texture Rumble";
 
     // ── Simulator Controls ────────────────────────────────────────────────────
     public SimulatorManeuver ActiveManeuver
@@ -490,7 +733,13 @@ public sealed partial class MainViewModel
 
     private void NotifyContextAwarePanelsAndLabels()
     {
+        _prevEffectiveGenre = ActiveEffectiveGenre;
         OnPropertyChanged(nameof(ActiveConnectionSummary));
+        OnPropertyChanged(nameof(ActiveEffectiveGenre));
+        OnPropertyChanged(nameof(ActiveEffectiveGenreDisplayName));
+        OnPropertyChanged(nameof(IsGroundVehicleGenre));
+        OnPropertyChanged(nameof(IsMotorcycleGenre));
+        OnPropertyChanged(nameof(IsRacingGenre));
         OnPropertyChanged(nameof(ShowMameHookPanel));
         OnPropertyChanged(nameof(ShowAceCombatHookPanel));
         OnPropertyChanged(nameof(ShowWingCommanderSagaPanel));
@@ -500,7 +749,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ShowBrakeAxis));
         OnPropertyChanged(nameof(AceCombatHookHeader));
         OnPropertyChanged(nameof(AceCombatHookSteps));
-        OnPropertyChanged(nameof(IsRacingGenre));
+        OnPropertyChanged(nameof(MameBundledAdapterCountText));
         OnPropertyChanged(nameof(BoostOrNitroLabel));
         OnPropertyChanged(nameof(DriftOrSkidLabel));
         OnPropertyChanged(nameof(WeaponOrOffRoadLabel));
@@ -520,16 +769,27 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ShakerFRLabel));
         OnPropertyChanged(nameof(ShakerRLLabel));
         OnPropertyChanged(nameof(ShakerRRLabel));
+        OnPropertyChanged(nameof(EffectEngineRpmLabel));
+        OnPropertyChanged(nameof(EffectPrimaryWeaponLabel));
+        OnPropertyChanged(nameof(EffectMissileLabel));
+        OnPropertyChanged(nameof(EffectBoostKickLabel));
+        OnPropertyChanged(nameof(EffectBoostSustainLabel));
+        OnPropertyChanged(nameof(EffectDriftSkidMotionLabel));
+        OnPropertyChanged(nameof(EffectDriftSkidHapticsLabel));
+        OnPropertyChanged(nameof(EffectHitImpactLabel));
+        OnPropertyChanged(nameof(EffectRoadHapticsHeader));
+        OnPropertyChanged(nameof(EffectRoadRumbleLabel));
     }
 
     private void InstallMamePlugin()
     {
         var result = MamePluginInstallerService.InstallMamePlugin(Config.Hooks.MameInstallPath);
         MameInstallMessage = result.Message;
+        OnPropertyChanged(nameof(MameBundledAdapterCountText));
         if (result.Success)
         {
             Config.Save(_configPath);
-            SaveBanner = "MAME simhub_bridge Lua plugin installed & enabled in plugin.ini!";
+            SaveBanner = "MAME simhub_bridge Lua plugin & modular game adapters installed & enabled in plugin.ini!";
         }
     }
 

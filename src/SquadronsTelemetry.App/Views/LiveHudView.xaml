@@ -241,13 +241,13 @@
                             </UniformGrid>
 
                             <DockPanel Margin="0,2">
-                                <TextBlock Text="THROTTLE" Style="{StaticResource MutedLabel}" Width="78"/>
+                                <TextBlock Text="THROTTLE" Style="{StaticResource MutedLabel}" Width="84"/>
                                 <TextBlock Text="{Binding ThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
                                 <ProgressBar Value="{Binding ThrottlePct, Mode=OneWay}" Maximum="100" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
 
                             <DockPanel Margin="0,4">
-                                <TextBlock Text="{Binding BoostBarLabel}" Style="{StaticResource MutedLabel}" Width="78"/>
+                                <TextBlock Text="{Binding BoostBarLabel}" Style="{StaticResource MutedLabel}" Width="84"/>
                                 <TextBlock Text="{Binding BoostOrSkidPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
                                 <ProgressBar Value="{Binding BoostOrSkidPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
@@ -266,18 +266,20 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="{Binding BoostOrNitroLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#475569"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsBoostActive}" Value="True">
-                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
+                                    <Viewbox StretchDirection="DownOnly">
+                                        <TextBlock Text="{Binding BoostOrNitroLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="#475569"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsBoostActive}" Value="True">
+                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Viewbox>
                                 </Border>
                                 <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0">
                                     <Border.Style>
@@ -292,18 +294,20 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="{Binding DriftOrSkidLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#475569"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsDriftOrSkidActive}" Value="True">
-                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
+                                    <Viewbox StretchDirection="DownOnly">
+                                        <TextBlock Text="{Binding DriftOrSkidLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="#475569"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsDriftOrSkidActive}" Value="True">
+                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Viewbox>
                                 </Border>
                                 <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0">
                                     <Border.Style>
@@ -318,18 +322,20 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="{Binding WeaponOrOffRoadLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#475569"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsWeaponOrOffRoadActive}" Value="True">
-                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
+                                    <Viewbox StretchDirection="DownOnly">
+                                        <TextBlock Text="{Binding WeaponOrOffRoadLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="#475569"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsWeaponOrOffRoadActive}" Value="True">
+                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Viewbox>
                                 </Border>
                                 <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0">
                                     <Border.Style>
@@ -344,18 +350,20 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="{Binding MissileOrShiftLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#475569"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsMissileOrAbsActive}" Value="True">
-                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
+                                    <Viewbox StretchDirection="DownOnly">
+                                        <TextBlock Text="{Binding MissileOrShiftLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="#475569"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMissileOrAbsActive}" Value="True">
+                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Viewbox>
                                 </Border>
                                 <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0,0,0">
                                     <Border.Style>
@@ -370,18 +378,20 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="HIT!" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#475569"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsHitImpactActive}" Value="True">
-                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
+                                    <Viewbox StretchDirection="DownOnly">
+                                        <TextBlock Text="HIT!" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="#475569"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsHitImpactActive}" Value="True">
+                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Viewbox>
                                 </Border>
                             </UniformGrid>
                         </StackPanel>

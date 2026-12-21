@@ -381,7 +381,12 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
                 : 0f;
             float skid = activeFlight ? System.Math.Clamp(GetFloat(root, "skid", 0f), 0f, 1f) : 0f;
             float offroad = activeFlight ? System.Math.Clamp(GetFloat(root, "offroad", 0f), 0f, 1f) : 0f;
-            float maxRpm = profile.Genre == GameGenre.CombatJet ? 12000f : 10000f;
+            float maxRpm = profile.Genre switch
+            {
+                GameGenre.CombatJet => 12000f,
+                GameGenre.ArcadeMotorcycle => 13000f,
+                _ => 10000f
+            };
             float rpm = activeFlight
                 ? System.Math.Clamp(GetFloat(root, "rpm", 1600f + throttle * (maxRpm - 3600f) + (boost ? 2000f : 0f)), 0f, maxRpm)
                 : 0f;

@@ -1,8 +1,8 @@
 {
   "plugin": {
     "name": "simhub_bridge",
-    "description": "Motion Forge Telemetry Bridge for OutRun & MAME Arcade Racers",
-    "version": "2.2.0",
+    "description": "Motion Forge v3 Telemetry Bridge for MAME Arcade Classics (Racing, Bikes, Flight & Motion Cabs)",
+    "version": "3.0.0",
     "author": "Motion Forge",
     "type": "plugin",
     "start": "true"

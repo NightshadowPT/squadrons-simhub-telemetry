@@ -62,13 +62,7 @@ public sealed record GameProfile(
     /// </summary>
     public string[] WindowTitleKeywords { get; init; } = Array.Empty<string>();
 
-    public string GenreDisplayName => Genre switch
-    {
-        GameGenre.SpaceFlight => "SPACE FLIGHT",
-        GameGenre.CombatJet => "COMBAT JET",
-        GameGenre.ArcadeRacing => "ARCADE RACING",
-        _ => "SIMULATION"
-    };
+    public string GenreDisplayName => Genre.ToDisplayName();
 
     public GameConnectionOption GetOptionOrDefault(TelemetrySourceMode mode) =>
         ConnectionOptions.FirstOrDefault(o => o.Mode == mode)
@@ -266,7 +260,7 @@ public static class GameProfileCatalog
 
         new(
             Id: "mame_arcade_racing",
-            DisplayName: "MAME Arcade Racing (OutRun & Classics)",
+            DisplayName: "MAME Arcade Classics (Racing, Flight & Motion Cabs)",
             Genre: GameGenre.ArcadeRacing,
             ProcessNames: ["mame", "mame64", "cannonball"],
             RecommendedSource: TelemetrySourceMode.MameTcpHook,
@@ -277,24 +271,30 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 14f,
             DefaultMaxRollDeg: 16f,
             DefaultMaxGClamp: 2.2f,
-            HookNotes: "Click '1-Click Install MAME Plugin' below and launch MAME with '-plugin simhub_bridge outrun'. Streams OutRun speed, Low/High gear, car skidding, off-road gravel & ButtKicker road rumble live!",
+            HookNotes: "Click '1-Click Install MAME Plugin' below and launch MAME with '-plugin simhub_bridge <rom>'. Auto-detects OutRun, Chase HQ, Power Drift, Super Hang-On, Daytona USA, Sega Rally, After Burner II, Galaxy Force II, Space Harrier, G-LOC, Star Wars & more with per-genre motion & haptics!",
             Vehicles:
             [
-                new("Ferrari Testarossa (OutRun)", "mame_outrun",   GameGenre.ArcadeRacing, 81.4f, 88f,  16f, 22f, 12f, 16f, 55f, 7.0f, 8500f, 2),
-                new("Ferrari F40 (Turbo OutRun)",  "mame_toutrun",  GameGenre.ArcadeRacing, 85.0f, 98f,  18f, 28f, 13f, 17f, 60f, 7.2f, 9000f, 2),
-                new("Hornet Stock Car (Daytona)",  "mame_daytona",  GameGenre.ArcadeRacing, 88.9f, 92f,  19f, 24f, 12f, 18f, 68f, 7.5f, 9500f, 4),
-                new("Celica GT-Four (Sega Rally)", "mame_srallyc",  GameGenre.ArcadeRacing, 68.0f, 74f,  17f, 21f, 14f, 19f, 75f, 8.0f, 8500f, 4),
-                new("Power Drift Buggy",           "mame_pdrift",   GameGenre.ArcadeRacing, 74.0f, 80f,  18f, 23f, 16f, 22f, 72f, 7.8f, 9000f, 2),
-                new("Super Hang-On Bike",          "mame_shangon",  GameGenre.ArcadeRacing, 78.0f, 90f,  20f, 30f, 12f, 28f, 52f, 6.8f, 11000f, 2),
-                new("Generic Arcade Racer",        "mame_generic",  GameGenre.ArcadeRacing, 75.0f, 85f,  16f, 22f, 12f, 16f, 60f, 7.2f, 8500f, 4)
+                new("Ferrari Testarossa (OutRun)",          "mame_outrun",   GameGenre.ArcadeRacing,     81.4f,  88f,  16f, 22f,  12f,  16f, 55f, 7.0f,  8500f, 2),
+                new("Ferrari F40 (Turbo OutRun)",           "mame_toutrun",  GameGenre.ArcadeRacing,     85.0f,  98f,  18f, 28f,  13f,  17f, 60f, 7.2f,  9000f, 2),
+                new("Porsche 928 (Chase HQ)",               "mame_chasehq",  GameGenre.ArcadeRacing,     80.5f,  96f,  18f, 30f,  13f,  17f, 64f, 7.3f,  9000f, 2),
+                new("Power Drift Buggy",                    "mame_pdrift",   GameGenre.ArcadeRacing,     74.0f,  80f,  18f, 23f,  16f,  22f, 72f, 7.8f,  9000f, 2),
+                new("Super Hang-On GP Bike",                "mame_shangon",  GameGenre.ArcadeMotorcycle, 78.0f,  90f,  20f, 30f,  14f,  32f, 52f, 6.8f, 13000f, 2),
+                new("Hornet Stock Car (Daytona USA)",       "mame_daytona",  GameGenre.ArcadeRacing,     88.9f,  92f,  19f, 24f,  12f,  18f, 68f, 7.5f,  9500f, 4),
+                new("Celica GT-Four (Sega Rally)",          "mame_srallyc",  GameGenre.ArcadeRacing,     68.0f,  74f,  17f, 21f,  14f,  19f, 75f, 8.0f,  8500f, 4),
+                new("F-14XX Tomcat (After Burner II)",      "mame_aburner",  GameGenre.CombatJet,       250.0f, 500f,  42f, 85f, 108f, 220f, 48f, 7.2f, 12000f, 2),
+                new("TRY-Z Starfighter (Galaxy Force II)",  "mame_gforce",   GameGenre.SpaceFlight,      55.0f, 110f,  34f, 68f, 115f, 210f, 90f, 7.8f, 10000f, 2),
+                new("Space Harrier Jet-Pack",               "mame_sharrier", GameGenre.SpaceFlight,      48.0f,  85f,  28f, 54f,  95f, 165f, 75f, 7.0f, 10000f, 1),
+                new("F-14D Air Battle (G-LOC)",             "mame_gloc",     GameGenre.CombatJet,       260.0f, 520f,  44f, 88f, 112f, 225f, 50f, 7.4f, 12000f, 2),
+                new("Red Five X-Wing (Star Wars 1983)",     "mame_starwars", GameGenre.SpaceFlight,      46.0f,  82f,  26f, 52f,  96f, 170f, 78f, 6.8f, 10000f, 1),
+                new("Generic MAME Arcade Cab",              "mame_generic",  GameGenre.ArcadeRacing,     75.0f,  85f,  16f, 22f,  12f,  16f, 60f, 7.2f,  8500f, 4)
             ],
             ConnectionOptions:
             [
-                new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Hook (Stock MAME — TCP 20790)", "Recommended (Mod Hook — 1-click plugin install) for OutRun, Daytona, Sega Rally, Turbo OutRun & classics. Live skid, off-road & speed ButtKicker rumble.", true, HookSupportTier.ModHookRequiresSetup),
-                new(TelemetrySourceMode.ControllerPhysics, "Wheel & Pedals / Gamepad Physics (Cannonball / Other)", "Verified Built-In — use for Cannonball or other arcade racing emulators without MAME Lua. Drives cornering, braking dive, skidding & road rumble from your wheel/pedals.", false, HookSupportTier.VerifiedBuiltIn)
+                new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Hook (Stock MAME — TCP 20790)", "Recommended (Mod Hook — 1-click plugin install) for OutRun, Chase HQ, Super Hang-On, Daytona, Sega Rally, After Burner II, Galaxy Force II, Space Harrier, G-LOC, Star Wars & universal MAME classics.", true, HookSupportTier.ModHookRequiresSetup),
+                new(TelemetrySourceMode.ControllerPhysics, "Wheel / HOTAS / Gamepad Physics (Cannonball / Other)", "Verified Built-In — use for Cannonball or other arcade emulators without MAME Lua. Adapts physics to the selected car, motorcycle, combat jet, or space preset.", false, HookSupportTier.VerifiedBuiltIn)
             ])
         {
-            WindowTitleKeywords = ["MAME", "Out Run", "OutRun", "Daytona", "Sega Rally", "Power Drift", "Hang-On", "Cannonball"]
+            WindowTitleKeywords = ["MAME", "Out Run", "OutRun", "Chase H.Q.", "Chase HQ", "Daytona", "Sega Rally", "Power Drift", "Hang-On", "After Burner", "Galaxy Force", "Space Harrier", "G-LOC", "Star Wars", "Night Striker", "Cannonball"]
         }
     };
 

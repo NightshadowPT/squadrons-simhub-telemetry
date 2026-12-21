@@ -9,9 +9,11 @@ namespace SquadronsTelemetry.Core.Sources;
 
 /// <summary>
 /// Live TCP telemetry bridge receiving 60 Hz JSON frames from our stock-MAME Lua plugin
-/// (hooks/mame/simhub_bridge/init.lua) over 127.0.0.1:20790.
-/// Translates OutRun & classic MAME arcade racer signals (speed, steering, road curve, gear,
-/// skidding, off-road shoulders, crashes, and cabinet FFB motors) into rich 6DOF motion & ButtKicker telemetry.
+/// (hooks/mame/simhub_bridge/init.lua + games/*.lua) over 127.0.0.1:20790.
+/// Supports the v3 Multi-Genre MAME JSON protocol (100% backward-compatible with v2.x racing JSON)
+/// across Arcade Racing (OutRun, Chase HQ, Power Drift, Daytona USA, Sega Rally),
+/// Arcade Motorcycles (Super Hang-On, Hang-On, Enduro Racer), Combat Jets (After Burner I/II, G-LOC),
+/// and Space Flight (Galaxy Force II, Space Harrier, Star Wars 1983, Night Striker).
 /// </summary>
 public sealed class MameTcpBridgeSource : ITelemetrySource
 {
@@ -28,15 +30,27 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private DateTime _lastPacketUtc = DateTime.MinValue;
     private bool _clientConnected;
     private string _activeRom = string.Empty;
+    private string _activeRomFamily = string.Empty;
+    private string _activeAdapterName = string.Empty;
+    private GameGenre _activeRomGenre = GameGenre.ArcadeRacing;
+    private string _activeVehicleName = string.Empty;
     private string _detectedInputs = string.Empty;
     private string _lastRawPayload = string.Empty;
     private long _packetsReceived;
     private long _parseErrorCount;
     private readonly Queue<DateTime> _packetTimestamps = new();
+
+    // Per-session kinematics state (Sample thread)
+    private string _lastSampledRom = string.Empty;
     private float _prevSpeedMps;
     private float _headingDeg;
+    private float _smoothPitchDeg;
+    private float _smoothRollDeg;
+    private float _smoothYawRate;
+    private float _smoothLeanDeg;
     private double _posN;
     private double _posE;
+    private double _posU;
     private float _simTime;
 
     public MameTcpBridgeSource(Func<HookSettings> getHookSettings)
@@ -45,7 +59,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     }
 
     public TelemetrySourceMode Mode => TelemetrySourceMode.MameTcpHook;
-    public string DisplayName => "MAME Lua Plugin Hook (OutRun & Arcade Racers)";
+    public string DisplayName => "MAME Lua Plugin Hook (Racing, Bikes, Flight & Motion Cabs)";
 
     public bool IsMameConnected
     {
@@ -69,6 +83,64 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             lock (_sync)
             {
                 return string.IsNullOrEmpty(_activeRom) ? "Waiting for MAME..." : _activeRom;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Canonical MAME ROM family key (e.g. "outrun", "chasehq", "aburner" for "aburner2"),
+    /// or empty string when disconnected.
+    /// </summary>
+    public string ActiveRomFamily
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _activeRomFamily;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Active Lua adapter module name reported by the v3 MAME plugin (e.g. "outrun", "afterburner", "universal"),
+    /// or "None" when disconnected.
+    /// </summary>
+    public string ActiveAdapterName
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return string.IsNullOrEmpty(_activeAdapterName) ? "None" : _activeAdapterName;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Resolved <see cref="GameGenre"/> for the active MAME ROM (honoring Lua v3 "genre" override if present).
+    /// </summary>
+    public GameGenre ActiveRomGenre
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _activeRomGenre;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Human-readable vehicle/cabinet display name for the active MAME ROM, or "None" when disconnected.
+    /// </summary>
+    public string ActiveVehicleName
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return string.IsNullOrEmpty(_activeVehicleName) ? "None" : _activeVehicleName;
             }
         }
     }
@@ -190,6 +262,10 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             _clientConnected = false;
             _lastPacketUtc = DateTime.MinValue;
             _activeRom = string.Empty;
+            _activeRomFamily = string.Empty;
+            _activeAdapterName = string.Empty;
+            _activeRomGenre = GameGenre.ArcadeRacing;
+            _activeVehicleName = string.Empty;
             _detectedInputs = string.Empty;
             _lastRawPayload = string.Empty;
             _packetsReceived = 0;
@@ -197,10 +273,11 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             _latest = new MamePacket();
             _packetTimestamps.Clear();
         }
-        _prevSpeedMps = 0f;
+        ResetKinematicsState(0.0);
+        _lastSampledRom = string.Empty;
         _headingDeg = 0f;
-        _posN = 0;
-        _posE = 0;
+        _posN = 0.0;
+        _posE = 0.0;
     }
 
     /// <summary>
@@ -210,6 +287,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
     /// <summary>
     /// Parses a single JSON line with an explicit UTC timestamp for deterministic testing.
+    /// Supports both v2.x racing JSON and v3 multi-genre MAME JSON seamlessly.
     /// </summary>
     public bool IngestJsonLine(string line, DateTime timestampUtc)
     {
@@ -235,24 +313,43 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
             string currentRom;
             string currentInputs;
+            string currentAdapter;
             lock (_sync)
             {
                 currentRom = _activeRom;
                 currentInputs = _detectedInputs;
+                currentAdapter = _activeAdapterName;
             }
 
-            string rom = GetStr(root, "rom", currentRom);
+            string rom = GetStr(root, "rom", currentRom).Trim();
             bool romChanged = !string.Equals(rom, currentRom, StringComparison.OrdinalIgnoreCase);
             string inputs = GetStr(root, "inputs", romChanged ? string.Empty : currentInputs);
+            string adapterRaw = GetStr(root, "adapter", romChanged ? string.Empty : currentAdapter).Trim();
+            string genreTag = GetStr(root, "genre", string.Empty).Trim();
 
+            MameRomInfo romInfo = MameRomCatalog.Resolve(rom, genreTag);
+            string resolvedAdapter = string.IsNullOrWhiteSpace(adapterRaw) ? "universal" : adapterRaw;
+
+            float maxAllowedSpeedKmh = romInfo.Genre.IsFlightGenre() ? 3000f : 1000f;
             float rawSpeedKmh = GetFloat(root, "speed_kmh", -1f);
-            if (rawSpeedKmh > 1000f) rawSpeedKmh = 1000f;
+            if (rawSpeedKmh > maxAllowedSpeedKmh)
+                rawSpeedKmh = maxAllowedSpeedKmh;
+
+            bool hasPitch = TryGetFiniteFloat(root, "pitch", out float rawPitch);
+            bool hasRoll = TryGetFiniteFloat(root, "roll", out float rawRoll);
+            bool hasLean = TryGetFiniteFloat(root, "lean", out float rawLean);
+
+            bool boost = GetBool(root, "boost", false);
+            bool turbo = GetBool(root, "turbo", false);
 
             var pkt = new MamePacket
             {
                 Rom = rom,
+                Adapter = resolvedAdapter,
+                GenreTag = genreTag,
                 Inputs = inputs,
                 InGame = GetBool(root, "in_game", true),
+                Paused = GetBool(root, "paused", false),
                 SpeedKmh = rawSpeedKmh,
                 SpeedNorm = System.Math.Clamp(GetFloat(root, "speed_norm", 0f), 0f, 1.5f),
                 Steer = System.Math.Clamp(GetFloat(root, "steer", 0f), -1f, 1f),
@@ -265,13 +362,32 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 Crash = System.Math.Clamp(GetFloat(root, "crash", 0f), 0f, 1f),
                 FfbMotor = System.Math.Clamp(GetFloat(root, "ffb", 0f), 0f, 1f),
                 RpmNorm = System.Math.Clamp(GetFloat(root, "rpm_norm", -1f), -1f, 1f),
-                Boost = GetBool(root, "boost", false)
+                Boost = boost,
+                Turbo = turbo,
+                Pitch = hasPitch ? System.Math.Clamp(rawPitch, -1f, 1f) : 0f,
+                Roll = hasRoll ? System.Math.Clamp(rawRoll, -1f, 1f) : 0f,
+                Yaw = System.Math.Clamp(GetFloat(root, "yaw", 0f), -1f, 1f),
+                Lean = hasLean ? System.Math.Clamp(rawLean, -1f, 1f) : 0f,
+                HasPitch = hasPitch,
+                HasRoll = hasRoll,
+                HasLean = hasLean,
+                MotorX = System.Math.Clamp(GetFloat(root, "motor_x", 0f), -1f, 1f),
+                MotorY = System.Math.Clamp(GetFloat(root, "motor_y", 0f), -1f, 1f),
+                MotorZ = System.Math.Clamp(GetFloat(root, "motor_z", 0f), -1f, 1f),
+                Weapons = GetBool(root, "weapons", false),
+                Missile = GetBool(root, "missile", false),
+                Hit = System.Math.Clamp(GetFloat(root, "hit", 0f), 0f, 1f),
+                Siren = GetBool(root, "siren", false)
             };
 
             lock (_sync)
             {
                 _latest = pkt;
                 _activeRom = pkt.Rom;
+                _activeRomFamily = romInfo.RomFamily;
+                _activeAdapterName = resolvedAdapter;
+                _activeRomGenre = romInfo.Genre;
+                _activeVehicleName = romInfo.DisplayName;
                 _detectedInputs = pkt.Inputs;
                 _lastRawPayload = capturedRaw;
                 _packetsReceived++;
@@ -313,7 +429,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         int port = _getHookSettings().MameTcpPort;
         if (!connected)
         {
-            _prevSpeedMps = 0f;
+            ResetKinematicsState(0.0);
+            _lastSampledRom = string.Empty;
             return new TelemetryFrame
             {
                 SourceMode = TelemetrySourceMode.MameTcpHook,
@@ -322,51 +439,74 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 IsSessionPaused = true,
                 IsDataValid = false,
                 StatusMessage = $"Listening on TCP 127.0.0.1:{port} — launch MAME with '-plugin simhub_bridge'",
-                VehicleName = "MAME Arcade Racer",
+                VehicleName = "MAME Arcade Cab",
                 VehicleId = "mame_generic"
             };
         }
 
-        var (vehName, vehId, maxKmh, maxRpm) = ResolveRomVehicle(pkt.Rom);
-
-        if (!pkt.InGame)
+        MameRomInfo romInfo = MameRomCatalog.Resolve(pkt.Rom, pkt.GenreTag);
+        if (!string.Equals(_lastSampledRom, pkt.Rom, StringComparison.OrdinalIgnoreCase))
         {
-            _prevSpeedMps = 0f;
+            _lastSampledRom = pkt.Rom;
+            ResetKinematicsState(romInfo.Genre.IsFlightGenre() ? 500.0 : 0.0);
+        }
+
+        if (!pkt.InGame || pkt.Paused)
+        {
+            ResetKinematicsState(romInfo.Genre.IsFlightGenre() ? _posU : 0.0);
             return new TelemetryFrame
             {
                 SourceMode = TelemetrySourceMode.MameTcpHook,
-                Genre = GameGenre.ArcadeRacing,
+                Genre = romInfo.Genre,
                 IsSessionRunning = false,
                 IsSessionPaused = true,
                 IsDataValid = true,
-                StatusMessage = $"MAME Connected ({pkt.Rom}) — Attract / Menu",
-                YawDegrees = _headingDeg,
-                PositionNorth = _posN,
-                PositionEast = _posE,
-                EngineMaxRpm = maxRpm,
+                StatusMessage = pkt.Paused
+                    ? $"MAME Paused ({pkt.Rom})"
+                    : $"MAME Connected ({pkt.Rom}) — Attract / Menu",
+                YawDegrees = SanitizeFinite(_headingDeg, 0f),
+                PositionNorth = SanitizeFinite(_posN, 0.0),
+                PositionEast = SanitizeFinite(_posE, 0.0),
+                PositionUp = SanitizeFinite(_posU, 0.0),
+                EngineMaxRpm = romInfo.MaxRpm,
                 Gear = string.IsNullOrWhiteSpace(pkt.Gear) ? "1" : pkt.Gear,
-                VehicleName = vehName,
-                VehicleId = vehId
+                VehicleName = romInfo.DisplayName,
+                VehicleId = romInfo.VehicleId
             };
         }
 
+        return romInfo.Genre switch
+        {
+            GameGenre.ArcadeMotorcycle => SampleArcadeMotorcycle(dt, pkt, romInfo),
+            GameGenre.CombatJet or GameGenre.SpaceFlight => SampleFlightOrSpace(dt, pkt, romInfo),
+            _ => SampleArcadeRacing(dt, pkt, romInfo)
+        };
+    }
+
+    private TelemetryFrame SampleArcadeRacing(float dt, MamePacket pkt, MameRomInfo rom)
+    {
+        bool boost = pkt.Boost || pkt.Turbo;
+        float crash = System.Math.Max(pkt.Crash, pkt.Hit);
+
         float speedKmh = pkt.SpeedKmh >= 0f
             ? pkt.SpeedKmh
-            : System.Math.Clamp(pkt.SpeedNorm, 0f, 1.2f) * maxKmh;
-        float speedNorm = System.Math.Clamp(speedKmh / System.Math.Max(60f, maxKmh), 0f, 1.2f);
+            : System.Math.Clamp(pkt.SpeedNorm, 0f, 1.25f) * rom.MaxSpeedKmh;
+        speedKmh = System.Math.Clamp(SanitizeFinite(speedKmh, 0f), 0f, 1000f);
+        float speedNorm = System.Math.Clamp(speedKmh / System.Math.Max(60f, rom.MaxSpeedKmh), 0f, 1.25f);
         float speedMps = speedKmh / 3.6f;
 
-        // Longitudinal acceleration (Surge) + braking pitch dive / throttle squat
+        // Longitudinal acceleration (Surge) + braking pitch dive / throttle squat / turbo kick
         float rawAccelMs2 = (speedMps - _prevSpeedMps) / dt;
         _prevSpeedMps = speedMps;
 
-        float accelHint = (pkt.Throttle * 9.5f) - (pkt.Brake * 15.0f) + (pkt.Boost ? 8.0f : 0f);
-        float surgeMs2 = System.Math.Clamp(rawAccelMs2 * 0.65f + accelHint * 0.35f, -24f, 20f);
-        if (pkt.Crash > 0.05f)
-            surgeMs2 -= pkt.Crash * 18f;
+        float accelHint = (pkt.Throttle * 9.5f) - (pkt.Brake * 15.0f) + (boost ? 9.0f : 0f);
+        float surgeMs2 = System.Math.Clamp(rawAccelMs2 * 0.65f + accelHint * 0.35f, -24f, 22f);
+        if (crash > 0.05f)
+            surgeMs2 -= crash * 18f;
 
-        // Lateral cornering force: steering + road curve centrifuge
-        float lateralTurn = System.Math.Clamp(pkt.Steer - pkt.RoadCurve * 0.75f, -1.5f, 1.5f);
+        // Lateral cornering force: steering + road curve centrifuge + optional cabinet bank motor fusion
+        float steerWithMotor = System.Math.Clamp(pkt.Steer + pkt.MotorX * 0.25f, -1.25f, 1.25f);
+        float lateralTurn = System.Math.Clamp(steerWithMotor - pkt.RoadCurve * 0.75f, -1.5f, 1.5f);
         float cornerFactor = speedNorm * speedNorm; // G-force scales quadratically with speed
 
         // Automatic skid detection fallback if ROM only gives steer/speed without explicit skid flag
@@ -376,37 +516,48 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         float skid = System.Math.Max(pkt.Skid, inferredSkid);
         bool isSkidding = skid > 0.15f;
 
-        // Skid reacts with rear-end traction-loss yaw + lateral shudder!
+        // Skid reacts with rear-end traction-loss yaw + lateral shudder
         float skidJitter = isSkidding ? MathF.Sin(_simTime * 38f) * skid * 4.5f : 0f;
         float swayMs2 = (lateralTurn * cornerFactor * 16.5f) + skidJitter;
         float yawRate = lateralTurn * speedNorm * 68f + (isSkidding ? MathF.Sign(lateralTurn) * skid * 42f : 0f);
         _headingDeg = AngleMath.Wrap360(_headingDeg + yawRate * dt);
 
         // Car body pitch (+nose down under braking, -nose up under acceleration) & roll (+tilt right on left turn)
-        float pitchDeg = System.Math.Clamp(-surgeMs2 * 0.48f, -12f, 14f);
-        float rollDeg = System.Math.Clamp(-lateralTurn * cornerFactor * 13.5f, -18f, 18f);
+        float pitchDeg = System.Math.Clamp(-surgeMs2 * 0.48f + pkt.MotorY * 4.5f, -14f, 14f);
+        float rollDeg = System.Math.Clamp(-lateralTurn * cornerFactor * 13.5f + pkt.MotorX * 3.5f, -18f, 18f);
+        float pitchRate = (pitchDeg - _smoothPitchDeg) / dt;
+        float rollRate = (rollDeg - _smoothRollDeg) / dt;
+        _smoothPitchDeg = pitchDeg;
+        _smoothRollDeg = rollDeg;
 
-        // Heave from off-road gravel, FFB motor shakes, crash bumps, and subtle high-speed road surface
+        // Heave from off-road gravel, FFB motor shakes, crash bumps, cabinet motor_z, and subtle high-speed road surface
         float offroadBump = pkt.OffRoad * (MathF.Sin(_simTime * 42f) * 5.5f + MathF.Cos(_simTime * 27f) * 3.0f);
         float ffbBump = pkt.FfbMotor * MathF.Sin(_simTime * 34f) * 4.0f;
-        float crashBump = pkt.Crash * 12.0f * MathF.Sin(_simTime * 55f);
+        float crashBump = crash * 12.0f * MathF.Sin(_simTime * 55f);
+        float motorBump = pkt.MotorZ * 3.5f;
         float speedSurface = speedNorm * 0.85f * MathF.Sin(_simTime * (14f + speedNorm * 28f));
-        float heaveMs2 = offroadBump + ffbBump + crashBump + speedSurface;
+        float heaveMs2 = offroadBump + ffbBump + crashBump + motorBump + speedSurface;
 
         float rpm = pkt.RpmNorm >= 0f
-            ? 1200f + pkt.RpmNorm * (maxRpm - 1200f)
-            : 1200f + speedNorm * (maxRpm - 1800f) + (isSkidding ? 900f * skid : 0f);
+            ? 1200f + pkt.RpmNorm * (rom.MaxRpm - 1200f)
+            : 1200f + speedNorm * (rom.MaxRpm - 1800f) + (isSkidding ? 900f * skid : 0f) + (boost ? 700f : 0f);
 
         float yawRad = _headingDeg * AngleMath.DegToRad;
         _posN += MathF.Cos(yawRad) * speedMps * dt;
         _posE += MathF.Sin(yawRad) * speedMps * dt;
+        _posU = 0.0;
 
-        string status = $"MAME Live: {vehName} ({pkt.Rom}) | {speedKmh:F0} km/h{(isSkidding ? " [SKID]" : "")}{(pkt.OffRoad > 0.1f ? " [OFF-ROAD]" : "")}";
+        string status = $"MAME Live: {rom.DisplayName} ({pkt.Rom}) | {speedKmh:F0} km/h" +
+                        $"{(boost ? " [TURBO]" : "")}" +
+                        $"{(pkt.Siren ? " [SIREN]" : "")}" +
+                        $"{(isSkidding ? " [SKID]" : "")}" +
+                        $"{(pkt.OffRoad > 0.1f ? " [OFF-ROAD]" : "")}";
 
         return new TelemetryFrame
         {
             SourceMode = TelemetrySourceMode.MameTcpHook,
             Genre = GameGenre.ArcadeRacing,
+            DirectStickAngles = true,
             IsSessionRunning = true,
             IsSessionPaused = false,
             IsDataValid = true,
@@ -415,31 +566,324 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             PitchDegrees = SanitizeFinite(pitchDeg, 0f),
             RollDegrees = SanitizeFinite(rollDeg, 0f),
             YawRateDegPerSec = SanitizeFinite(yawRate, 0f),
-            PitchRateDegPerSec = 0f,
-            RollRateDegPerSec = 0f,
+            PitchRateDegPerSec = SanitizeFinite(pitchRate, 0f),
+            RollRateDegPerSec = SanitizeFinite(rollRate, 0f),
             LocalSurgeMs2 = SanitizeFinite(surgeMs2, 0f),
             LocalSwayMs2 = SanitizeFinite(swayMs2, 0f),
             LocalHeaveMs2 = SanitizeFinite(heaveMs2, 0f),
             LocalVelocityForwardMps = SanitizeFinite(speedMps, 0f),
             LocalVelocityLateralMps = isSkidding ? SanitizeFinite(MathF.Sign(lateralTurn) * skid * speedMps * 0.25f, 0f) : 0f,
-            PositionNorth = double.IsFinite(_posN) ? _posN : 0.0,
-            PositionEast = double.IsFinite(_posE) ? _posE : 0.0,
-            PositionUp = 0,
+            PositionNorth = SanitizeFinite(_posN, 0.0),
+            PositionEast = SanitizeFinite(_posE, 0.0),
+            PositionUp = 0.0,
             SpeedKmh = SanitizeFinite(speedKmh, 0f),
-            Throttle = pkt.Throttle,
-            Brake = pkt.Brake,
-            BoostActive = pkt.Boost,
+            Throttle = SanitizeFinite(pkt.Throttle, 0f),
+            Brake = SanitizeFinite(pkt.Brake, 0f),
+            BoostActive = boost,
             DriftActive = isSkidding,
-            SkidIntensity = skid,
-            OffRoadIntensity = System.Math.Max(pkt.OffRoad, pkt.FfbMotor * 0.7f),
-            CrashImpact = pkt.Crash,
-            BoostLevel = skid,
-            EngineRpm = System.Math.Clamp(SanitizeFinite(rpm, 900f), 900f, maxRpm),
-            EngineMaxRpm = maxRpm,
+            SkidIntensity = SanitizeFinite(skid, 0f),
+            OffRoadIntensity = SanitizeFinite(System.Math.Max(pkt.OffRoad, pkt.FfbMotor * 0.7f), 0f),
+            CrashImpact = SanitizeFinite(crash, 0f),
+            HitImpactIntensity = SanitizeFinite(pkt.Hit, 0f),
+            BoostLevel = SanitizeFinite(skid, 0f),
+            EngineRpm = System.Math.Clamp(SanitizeFinite(rpm, 900f), 900f, rom.MaxRpm),
+            EngineMaxRpm = rom.MaxRpm,
             Gear = string.IsNullOrWhiteSpace(pkt.Gear) ? "1" : pkt.Gear,
-            VehicleName = vehName,
-            VehicleId = vehId
+            VehicleName = rom.DisplayName,
+            VehicleId = rom.VehicleId
         };
+    }
+
+    private TelemetryFrame SampleArcadeMotorcycle(float dt, MamePacket pkt, MameRomInfo rom)
+    {
+        bool turbo = pkt.Boost || pkt.Turbo;
+        float crash = System.Math.Max(pkt.Crash, pkt.Hit);
+
+        float speedKmh = pkt.SpeedKmh >= 0f
+            ? pkt.SpeedKmh
+            : System.Math.Clamp(pkt.SpeedNorm, 0f, 1.25f) * rom.MaxSpeedKmh;
+        speedKmh = System.Math.Clamp(SanitizeFinite(speedKmh, 0f), 0f, 1000f);
+        float speedNorm = System.Math.Clamp(speedKmh / System.Math.Max(60f, rom.MaxSpeedKmh), 0f, 1.25f);
+        float speedMps = speedKmh / 3.6f;
+
+        // Longitudinal surge: crisp sportbike acceleration + turbo wheelie surge + front-fork braking dive
+        float rawAccelMs2 = (speedMps - _prevSpeedMps) / dt;
+        _prevSpeedMps = speedMps;
+
+        float accelHint = (pkt.Throttle * 11.0f) - (pkt.Brake * 16.5f) + (turbo ? 10.5f : 0f);
+        float surgeMs2 = System.Math.Clamp(rawAccelMs2 * 0.60f + accelHint * 0.40f, -24f, 24f);
+        if (crash > 0.05f)
+            surgeMs2 -= crash * 18f;
+
+        // Motorcycle lean-angle roll (bike leans INTO turn: +lean = +RollDegrees right) + counter-lean lateral G
+        float rawLeanInput = pkt.HasLean
+            ? pkt.Lean
+            : (pkt.HasRoll && MathF.Abs(pkt.Roll) > 0.001f ? pkt.Roll : pkt.Steer);
+        float leanWithMotor = System.Math.Clamp(rawLeanInput + pkt.MotorX * 0.35f, -1.25f, 1.25f);
+        float lateralTurn = System.Math.Clamp(leanWithMotor - pkt.RoadCurve * 0.55f, -1.5f, 1.5f);
+        float cornerFactor = speedNorm * speedNorm;
+
+        float targetLeanDeg = System.Math.Clamp(leanWithMotor * (8f + 22f * speedNorm), -32f, 32f);
+        float leanAlpha = 1f - MathF.Exp(-14f * dt);
+        float nextLeanDeg = _smoothLeanDeg + (targetLeanDeg - _smoothLeanDeg) * leanAlpha;
+        float rollRate = (nextLeanDeg - _smoothLeanDeg) / dt;
+        _smoothLeanDeg = nextLeanDeg;
+        _smoothRollDeg = nextLeanDeg;
+
+        // Counter-lean lateral G: leaning into the corner balances part of the centrifugal force, leaving crisp corner bite
+        float inferredSkid = (speedNorm > 0.58f && MathF.Abs(lateralTurn) > 0.78f)
+            ? System.Math.Clamp((MathF.Abs(lateralTurn) - 0.78f) * 2.1f * speedNorm, 0f, 1f)
+            : 0f;
+        float skid = System.Math.Max(pkt.Skid, inferredSkid);
+        bool isSkidding = skid > 0.15f;
+
+        float skidJitter = isSkidding ? MathF.Sin(_simTime * 40f) * skid * 3.8f : 0f;
+        float leanCounterG = (nextLeanDeg / 32f) * 4.5f * speedNorm;
+        float swayMs2 = System.Math.Clamp((lateralTurn * cornerFactor * 14.5f) - leanCounterG + skidJitter, -20f, 20f);
+        float yawRate = lateralTurn * speedNorm * 62f + (isSkidding ? MathF.Sign(lateralTurn) * skid * 28f : 0f);
+        _headingDeg = AngleMath.Wrap360(_headingDeg + yawRate * dt);
+
+        // Wheelie pitch (-nose up under turbo/hard accel) + front-fork nose dive (+nose down on braking) + handlebar pull (pitch)
+        float wheelieBias = (turbo ? -6.5f : 0f) + (pkt.Throttle > 0.75f && speedNorm < 0.75f ? -2.8f * pkt.Throttle : 0f);
+        float riderPitch = pkt.HasPitch ? pkt.Pitch * 8.0f : 0f;
+        float targetPitchDeg = System.Math.Clamp(-surgeMs2 * 0.55f + wheelieBias + riderPitch + pkt.MotorY * 5.0f, -18f, 16f);
+        float pitchAlpha = 1f - MathF.Exp(-14f * dt);
+        float nextPitchDeg = _smoothPitchDeg + (targetPitchDeg - _smoothPitchDeg) * pitchAlpha;
+        float pitchRate = (nextPitchDeg - _smoothPitchDeg) / dt;
+        _smoothPitchDeg = nextPitchDeg;
+
+        // Road & off-road / motocross jump heave
+        float offroadBump = pkt.OffRoad * (MathF.Sin(_simTime * 46f) * 6.2f + MathF.Cos(_simTime * 31f) * 3.4f);
+        float ffbBump = pkt.FfbMotor * MathF.Sin(_simTime * 36f) * 3.8f;
+        float crashBump = crash * 13.0f * MathF.Sin(_simTime * 55f);
+        float jumpHeave = pkt.MotorZ * 5.0f;
+        float speedSurface = speedNorm * 0.95f * MathF.Sin(_simTime * (16f + speedNorm * 32f));
+        float heaveMs2 = offroadBump + ffbBump + crashBump + jumpHeave + speedSurface;
+
+        // High-RPM sportbike / dirt-bike engine (11,500 - 13,500 RPM band)
+        float maxBikeRpm = System.Math.Clamp(rom.MaxRpm, 11000f, 14000f);
+        float rpm = pkt.RpmNorm >= 0f
+            ? 1800f + pkt.RpmNorm * (maxBikeRpm - 1800f)
+            : 1800f + speedNorm * (maxBikeRpm - 2600f) + (turbo ? 1200f : 0f) + (isSkidding ? 700f * skid : 0f);
+
+        float yawRad = _headingDeg * AngleMath.DegToRad;
+        _posN += MathF.Cos(yawRad) * speedMps * dt;
+        _posE += MathF.Sin(yawRad) * speedMps * dt;
+        _posU = 0.0;
+
+        string status = $"MAME Live: {rom.DisplayName} ({pkt.Rom}) | {speedKmh:F0} km/h | Lean {nextLeanDeg:F0}°" +
+                        $"{(turbo ? " [TURBO]" : "")}" +
+                        $"{(isSkidding ? " [SLIP]" : "")}" +
+                        $"{(pkt.OffRoad > 0.1f ? " [OFF-ROAD]" : "")}";
+
+        return new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.MameTcpHook,
+            Genre = GameGenre.ArcadeMotorcycle,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsSessionPaused = false,
+            IsDataValid = true,
+            StatusMessage = status,
+            YawDegrees = SanitizeFinite(_headingDeg, 0f),
+            PitchDegrees = SanitizeFinite(nextPitchDeg, 0f),
+            RollDegrees = SanitizeFinite(nextLeanDeg, 0f),
+            YawRateDegPerSec = SanitizeFinite(yawRate, 0f),
+            PitchRateDegPerSec = SanitizeFinite(pitchRate, 0f),
+            RollRateDegPerSec = SanitizeFinite(rollRate, 0f),
+            LocalSurgeMs2 = SanitizeFinite(surgeMs2, 0f),
+            LocalSwayMs2 = SanitizeFinite(swayMs2, 0f),
+            LocalHeaveMs2 = SanitizeFinite(heaveMs2, 0f),
+            LocalVelocityForwardMps = SanitizeFinite(speedMps, 0f),
+            LocalVelocityLateralMps = isSkidding ? SanitizeFinite(MathF.Sign(lateralTurn) * skid * speedMps * 0.20f, 0f) : 0f,
+            PositionNorth = SanitizeFinite(_posN, 0.0),
+            PositionEast = SanitizeFinite(_posE, 0.0),
+            PositionUp = 0.0,
+            SpeedKmh = SanitizeFinite(speedKmh, 0f),
+            Throttle = SanitizeFinite(pkt.Throttle, 0f),
+            Brake = SanitizeFinite(pkt.Brake, 0f),
+            BoostActive = turbo,
+            DriftActive = isSkidding,
+            SkidIntensity = SanitizeFinite(skid, 0f),
+            OffRoadIntensity = SanitizeFinite(System.Math.Max(pkt.OffRoad, pkt.FfbMotor * 0.7f), 0f),
+            CrashImpact = SanitizeFinite(crash, 0f),
+            HitImpactIntensity = SanitizeFinite(pkt.Hit, 0f),
+            BoostLevel = SanitizeFinite(turbo ? 1.0f : skid, 0f),
+            EngineRpm = System.Math.Clamp(SanitizeFinite(rpm, 1400f), 1400f, maxBikeRpm),
+            EngineMaxRpm = maxBikeRpm,
+            Gear = string.IsNullOrWhiteSpace(pkt.Gear) ? "1" : pkt.Gear,
+            VehicleName = rom.DisplayName,
+            VehicleId = rom.VehicleId
+        };
+    }
+
+    private TelemetryFrame SampleFlightOrSpace(float dt, MamePacket pkt, MameRomInfo rom)
+    {
+        bool isJet = rom.Genre == GameGenre.CombatJet;
+        bool afterburner = pkt.Boost || pkt.Turbo;
+        float hitImpact = System.Math.Max(pkt.Hit, pkt.Crash);
+
+        // Fuse flight stick/yoke inputs with moving-cabinet hydraulic motor axes (motor_x=roll, motor_y=pitch, motor_z=yaw/heave)
+        float stickRoll = pkt.HasRoll ? pkt.Roll : pkt.Steer;
+        float stickPitch = pkt.Pitch;
+        float stickYaw = pkt.Yaw;
+
+        float fusedRoll = FuseAxisWithCabinetMotor(stickRoll, pkt.MotorX);
+        float fusedPitch = FuseAxisWithCabinetMotor(stickPitch, pkt.MotorY);
+        float fusedYaw = FuseAxisWithCabinetMotor(stickYaw, pkt.MotorZ * 0.65f);
+
+        float maxPitchDeg = isJet ? 30f : 26f;
+        float maxRollDeg = isJet ? 34f : 28f;
+
+        float targetPitchDeg = System.Math.Clamp(fusedPitch * maxPitchDeg, -42f, 42f);
+        float targetRollDeg = System.Math.Clamp(fusedRoll * maxRollDeg, -45f, 45f);
+
+        float attAlpha = 1f - MathF.Exp(-12f * dt);
+        float nextPitchDeg = _smoothPitchDeg + (targetPitchDeg - _smoothPitchDeg) * attAlpha;
+        float nextRollDeg = _smoothRollDeg + (targetRollDeg - _smoothRollDeg) * attAlpha;
+        float pitchRate = (nextPitchDeg - _smoothPitchDeg) / dt;
+        float rollRate = (nextRollDeg - _smoothRollDeg) / dt;
+        _smoothPitchDeg = nextPitchDeg;
+        _smoothRollDeg = nextRollDeg;
+
+        // Smooth continuous heading driven by bank angle + rudder/yaw
+        float targetYawRate = (fusedYaw * 65f) + (nextRollDeg * 1.15f);
+        float yawAlpha = 1f - MathF.Exp(-8f * dt);
+        _smoothYawRate += (targetYawRate - _smoothYawRate) * yawAlpha;
+        _headingDeg = AngleMath.Wrap360(_headingDeg + _smoothYawRate * dt);
+
+        // Airspeed / space speed: arcade flight games cruise forward continuously even without a dedicated throttle lever
+        float speedKmh;
+        if (pkt.SpeedKmh >= 0f)
+        {
+            speedKmh = pkt.SpeedKmh;
+        }
+        else if (pkt.SpeedNorm > 0.001f)
+        {
+            speedKmh = System.Math.Clamp(pkt.SpeedNorm, 0f, 1.35f) * rom.MaxSpeedKmh;
+        }
+        else
+        {
+            float cruiseNorm = 0.45f + pkt.Throttle * 0.40f + (afterburner ? 0.25f : 0f) - (pkt.Brake * 0.20f);
+            speedKmh = System.Math.Clamp(cruiseNorm, 0.20f, 1.35f) * rom.MaxSpeedKmh;
+        }
+        speedKmh = System.Math.Clamp(SanitizeFinite(speedKmh, rom.MaxSpeedKmh * 0.5f), 0f, 3000f);
+        float speedNorm = System.Math.Clamp(speedKmh / System.Math.Max(200f, rom.MaxSpeedKmh), 0f, 1.35f);
+        float speedMps = speedKmh / 3.6f;
+
+        float rawAccelMs2 = (speedMps - _prevSpeedMps) / dt;
+        _prevSpeedMps = speedMps;
+
+        // Smooth continuous world position & altitude
+        float pitchRad = nextPitchDeg * AngleMath.DegToRad;
+        float yawRad = _headingDeg * AngleMath.DegToRad;
+        float horizMps = MathF.Cos(pitchRad) * speedMps;
+        float vertMps = -MathF.Sin(pitchRad) * speedMps; // SimHub: -PitchDegrees is nose UP -> positive climb
+        _posN += MathF.Cos(yawRad) * horizMps * dt;
+        _posE += MathF.Sin(yawRad) * horizMps * dt;
+        _posU = System.Math.Clamp(_posU + vertMps * dt, 20.0, 25000.0);
+
+        // High-G sustained pull-up / bank Gs + afterburner surge + hydraulic heave
+        float normPitch = nextPitchDeg / System.Math.Max(15f, maxPitchDeg);
+        float normRoll = nextRollDeg / System.Math.Max(15f, maxRollDeg);
+        float speedFactor = System.Math.Clamp(0.45f + speedNorm * 0.65f, 0.45f, 1.35f);
+
+        float surgeMs2 = System.Math.Clamp(
+            (rawAccelMs2 * 0.18f) + (pkt.Throttle * 4.5f) - (pkt.Brake * 9.0f) + (afterburner ? 11.5f : 0f) - (pkt.Crash * 14f),
+            -24f, 24f);
+
+        // Pulling nose up (-normPitch) generates strong positive vertical G (+Heave)
+        float heaveMs2 = System.Math.Clamp(
+            (-normPitch * (isJet ? 15.0f : 11.5f) * speedFactor) +
+            (pkt.MotorZ * 4.5f) +
+            (pkt.FfbMotor * MathF.Sin(_simTime * 32f) * 3.5f),
+            -26f, 26f);
+
+        float swayMs2 = System.Math.Clamp(
+            (normRoll * (isJet ? 9.5f : 8.0f) * speedFactor) - (fusedYaw * 7.5f * speedFactor),
+            -22f, 22f);
+
+        // High-G aerodynamic / turn buffet
+        float pullExcess = MathF.Max(MathF.Abs(normPitch) - 0.62f, MathF.Abs(normRoll) - 0.72f);
+        float highGBuffet = pullExcess > 0f ? System.Math.Clamp(pullExcess * 2.6f, 0f, 1f) : 0f;
+        float buffetIntensity = System.Math.Clamp(MathF.Max(pkt.OffRoad, MathF.Max(highGBuffet, pkt.FfbMotor * 0.5f)), 0f, 1f);
+
+        // Effective throttle & turbine/engine RPM (never stalls at 0 in auto-scrolling arcade shooters)
+        float effectiveThrottle = pkt.Throttle > 0.01f
+            ? pkt.Throttle
+            : System.Math.Clamp(0.35f + speedNorm * 0.55f + (afterburner ? 0.10f : 0f), 0f, 1f);
+
+        float rpm = pkt.RpmNorm >= 0f
+            ? 1500f + pkt.RpmNorm * (rom.MaxRpm - 1500f)
+            : System.Math.Clamp(1800f + effectiveThrottle * (rom.MaxRpm * 0.72f) + (afterburner ? rom.MaxRpm * 0.15f : 0f), 1200f, rom.MaxRpm * 0.92f);
+
+        string status = $"MAME Live: {rom.DisplayName} ({pkt.Rom}) | {speedKmh:F0} km/h" +
+                        $"{(afterburner ? " [AFTERBURNER]" : "")}" +
+                        $"{(pkt.Weapons ? " [GUNS]" : "")}" +
+                        $"{(pkt.Missile ? " [MISSILE]" : "")}" +
+                        $"{(hitImpact > 0.1f ? " [HIT]" : "")}";
+
+        return new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.MameTcpHook,
+            Genre = rom.Genre,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsSessionPaused = false,
+            IsDataValid = true,
+            StatusMessage = status,
+            YawDegrees = SanitizeFinite(_headingDeg, 0f),
+            PitchDegrees = SanitizeFinite(nextPitchDeg, 0f),
+            RollDegrees = SanitizeFinite(nextRollDeg, 0f),
+            YawRateDegPerSec = SanitizeFinite(_smoothYawRate, 0f),
+            PitchRateDegPerSec = SanitizeFinite(pitchRate, 0f),
+            RollRateDegPerSec = SanitizeFinite(rollRate, 0f),
+            LocalSurgeMs2 = SanitizeFinite(surgeMs2, 0f),
+            LocalSwayMs2 = SanitizeFinite(swayMs2, 0f),
+            LocalHeaveMs2 = SanitizeFinite(heaveMs2, 0f),
+            LocalVelocityForwardMps = SanitizeFinite(speedMps, 0f),
+            LocalVelocityLateralMps = 0f,
+            LocalVelocityUpMps = SanitizeFinite(vertMps, 0f),
+            PositionNorth = SanitizeFinite(_posN, 0.0),
+            PositionEast = SanitizeFinite(_posE, 0.0),
+            PositionUp = SanitizeFinite(_posU, 500.0),
+            SpeedKmh = SanitizeFinite(speedKmh, 0f),
+            Throttle = SanitizeFinite(effectiveThrottle, 0f),
+            Brake = SanitizeFinite(pkt.Brake, 0f),
+            BoostActive = afterburner,
+            DriftActive = false,
+            SkidIntensity = 0f,
+            OffRoadIntensity = SanitizeFinite(buffetIntensity, 0f),
+            CrashImpact = SanitizeFinite(hitImpact, 0f),
+            HitImpactIntensity = SanitizeFinite(hitImpact, 0f),
+            WeaponsFiring = pkt.Weapons,
+            MissileFired = pkt.Missile,
+            BoostLevel = SanitizeFinite(afterburner ? 1.0f : System.Math.Clamp(speedNorm, 0f, 1f), 0f),
+            EngineRpm = System.Math.Clamp(SanitizeFinite(rpm, 1500f), 1200f, rom.MaxRpm),
+            EngineMaxRpm = rom.MaxRpm,
+            Gear = afterburner ? "2" : (string.IsNullOrWhiteSpace(pkt.Gear) ? "1" : pkt.Gear),
+            VehicleName = rom.DisplayName,
+            VehicleId = rom.VehicleId
+        };
+    }
+
+    private void ResetKinematicsState(double altitudeMeters)
+    {
+        _prevSpeedMps = 0f;
+        _smoothPitchDeg = 0f;
+        _smoothRollDeg = 0f;
+        _smoothYawRate = 0f;
+        _smoothLeanDeg = 0f;
+        _posU = altitudeMeters;
+    }
+
+    private static float FuseAxisWithCabinetMotor(float stickAxis, float motorAxis)
+    {
+        bool hasStick = MathF.Abs(stickAxis) > 0.02f;
+        bool hasMotor = MathF.Abs(motorAxis) > 0.02f;
+        if (hasStick && hasMotor)
+            return System.Math.Clamp(stickAxis * 0.65f + motorAxis * 0.55f, -1.25f, 1.25f);
+        return hasMotor ? System.Math.Clamp(motorAxis, -1.25f, 1.25f) : System.Math.Clamp(stickAxis, -1.25f, 1.25f);
     }
 
     private void ListenLoop(CancellationToken ct)
@@ -494,6 +938,10 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 {
                     _clientConnected = false;
                     _activeRom = string.Empty;
+                    _activeRomFamily = string.Empty;
+                    _activeAdapterName = string.Empty;
+                    _activeRomGenre = GameGenre.ArcadeRacing;
+                    _activeVehicleName = string.Empty;
                     _detectedInputs = string.Empty;
                     _packetTimestamps.Clear();
                 }
@@ -521,25 +969,10 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private static float SanitizeFinite(float value, float fallback) =>
         float.IsFinite(value) ? value : fallback;
 
-    private static (string Name, string VehicleId, float MaxKmh, float MaxRpm) ResolveRomVehicle(string? rom)
-    {
-        string r = (rom ?? string.Empty).ToLowerInvariant();
-        if (r.StartsWith("outrun")) return ("Ferrari Testarossa (OutRun)", "mame_outrun", 293f, 8500f);
-        if (r.StartsWith("toutrun")) return ("Ferrari F40 (Turbo OutRun)", "mame_toutrun", 315f, 9000f);
-        if (r.StartsWith("orunner")) return ("OutRunners Sports Car", "mame_orunners", 300f, 8800f);
-        if (r.StartsWith("daytona")) return ("Hornet Stock Car (Daytona USA)", "mame_daytona", 320f, 9500f);
-        if (r.StartsWith("srally")) return ("Celica GT-Four (Sega Rally)", "mame_srallyc", 245f, 8500f);
-        if (r.StartsWith("pdrift")) return ("Power Drift Buggy", "mame_pdrift", 265f, 9000f);
-        if (r.StartsWith("shangon") || r.StartsWith("hangon")) return ("Super Hang-On GP Bike", "mame_shangon", 324f, 11000f);
-        if (r.StartsWith("polepos")) return ("Pole Position F1", "mame_polepos", 310f, 10500f);
-        if (r.StartsWith("crusn")) return ("Cruis'n Arcade Car", "mame_crusn", 280f, 8500f);
-        if (r.StartsWith("ridgerac")) return ("Ridge Racer GT", "mame_ridgerac", 275f, 9000f);
-        if (r.StartsWith("chasehq")) return ("Chase HQ Porsche 928", "mame_chasehq", 290f, 8500f);
-        return (string.IsNullOrWhiteSpace(rom) ? "MAME Arcade Racer" : $"MAME Racer ({rom})",
-            string.IsNullOrWhiteSpace(rom) ? "mame_generic" : $"mame_{r}", 270f, 8500f);
-    }
+    private static double SanitizeFinite(double value, double fallback) =>
+        double.IsFinite(value) ? value : fallback;
 
-    private static float GetFloat(JsonElement root, string prop, float fallback)
+    private static bool TryGetFiniteFloat(JsonElement root, string prop, out float value)
     {
         if (root.TryGetProperty(prop, out var el) &&
             el.ValueKind == JsonValueKind.Number &&
@@ -548,10 +981,17 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         {
             float f = (float)d;
             if (float.IsFinite(f))
-                return f;
+            {
+                value = f;
+                return true;
+            }
         }
-        return SanitizeFinite(fallback, 0f);
+        value = 0f;
+        return false;
     }
+
+    private static float GetFloat(JsonElement root, string prop, float fallback) =>
+        TryGetFiniteFloat(root, prop, out float v) ? v : SanitizeFinite(fallback, 0f);
 
     private static bool GetBool(JsonElement root, string prop, bool fallback)
     {
@@ -572,9 +1012,11 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
     private sealed class MamePacket
     {
+        // Existing v2.x fields
         public string Rom { get; init; } = string.Empty;
         public string Inputs { get; init; } = string.Empty;
         public bool InGame { get; init; }
+        public bool Paused { get; init; }
         public float SpeedKmh { get; init; } = -1f;
         public float SpeedNorm { get; init; }
         public float Steer { get; init; }
@@ -588,6 +1030,25 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         public float FfbMotor { get; init; }
         public float RpmNorm { get; init; } = -1f;
         public bool Boost { get; init; }
+
+        // New v3 multi-genre fields
+        public string Adapter { get; init; } = string.Empty;
+        public string GenreTag { get; init; } = string.Empty;
+        public float Pitch { get; init; }
+        public float Roll { get; init; }
+        public float Yaw { get; init; }
+        public float Lean { get; init; }
+        public bool HasPitch { get; init; }
+        public bool HasRoll { get; init; }
+        public bool HasLean { get; init; }
+        public float MotorX { get; init; }
+        public float MotorY { get; init; }
+        public float MotorZ { get; init; }
+        public bool Weapons { get; init; }
+        public bool Missile { get; init; }
+        public float Hit { get; init; }
+        public bool Siren { get; init; }
+        public bool Turbo { get; init; }
     }
 
     public void Dispose() => Stop();

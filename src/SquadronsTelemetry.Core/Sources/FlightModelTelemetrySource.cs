@@ -100,7 +100,7 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         FlightControlInput input = _inputProvider.ReadInput(bindings);
         LastInput = input;
 
-        if (profile.Genre == GameGenre.ArcadeRacing)
+        if (spec.Genre.IsGroundVehicle())
             return SampleArcadeRacing(dt, input, spec);
 
         return bindings.UseDirectStickCueing
@@ -452,8 +452,14 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         float yawRate = steer * speedNorm * spec.MaxYawRateDegSec + (isSkidding ? MathF.Sign(steer) * skid * 38f : 0f);
         _carHeadingDeg = AngleMath.Wrap360(_carHeadingDeg + yawRate * dt);
 
-        float pitchDeg = System.Math.Clamp(-actualSurgeMs2 * 0.52f, -12f, 14f);
-        float rollDeg = System.Math.Clamp(-steer * speedNorm * speedNorm * 12.5f, -16f, 16f);
+        bool isMotorcycle = spec.Genre == GameGenre.ArcadeMotorcycle;
+        float pitchDeg = System.Math.Clamp(
+            -actualSurgeMs2 * (isMotorcycle ? 0.58f : 0.52f) + (isMotorcycle && nitro ? -5.0f : 0f),
+            isMotorcycle ? -16f : -12f,
+            14f);
+        float rollDeg = isMotorcycle
+            ? System.Math.Clamp(steer * (6f + 22f * speedNorm), -30f, 30f)
+            : System.Math.Clamp(-steer * speedNorm * speedNorm * 12.5f, -16f, 16f);
         float heaveMs2 = speedNorm * 0.9f * MathF.Sin(_carSimTime * (15f + speedNorm * 30f));
 
         float gearSpan = 1f / System.Math.Max(1, spec.MaxGears);
@@ -468,12 +474,12 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         return new TelemetryFrame
         {
             SourceMode = TelemetrySourceMode.ControllerPhysics,
-            Genre = GameGenre.ArcadeRacing,
+            Genre = spec.Genre,
             DirectStickAngles = true,
             IsSessionRunning = true,
             IsSessionPaused = false,
             IsDataValid = true,
-            StatusMessage = $"Arcade Racing Physics ({input.ActiveDeviceName}) | {speedKmh:F0} km/h{(isSkidding ? " [SKID]" : "")}",
+            StatusMessage = $"{(isMotorcycle ? "Arcade Motorcycle" : "Arcade Racing")} Physics ({input.ActiveDeviceName}) | {speedKmh:F0} km/h{(isSkidding ? " [SKID]" : "")}",
             YawDegrees = _carHeadingDeg,
             PitchDegrees = pitchDeg,
             RollDegrees = rollDeg,

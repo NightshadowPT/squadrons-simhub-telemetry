@@ -16,7 +16,7 @@
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                             <TextBlock Text="{Binding SelectedGameProfile.DisplayName}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
                             <Border Background="#0E2A3A" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding SelectedGameProfile.GenreDisplayName}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                                <TextBlock Text="{Binding ActiveEffectiveGenreDisplayName}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
                             </Border>
                             <!-- Active Hook Support Tier Badge -->
                             <Border BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
@@ -75,19 +75,19 @@
                 </Grid>
             </Border>
 
-            <!-- PANEL A: MAME LUA PLUGIN (Visible ONLY for MAME Arcade Racing + MameTcpHook) -->
+            <!-- PANEL A: MAME LUA PLUGIN (Visible ONLY for MAME Arcade Classics + MameTcpHook) -->
             <Border Style="{StaticResource HudCard}" Visibility="{Binding ShowMameHookPanel, Converter={StaticResource BoolToVis}}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="16"/>
-                        <ColumnDefinition Width="420"/>
+                        <ColumnDefinition Width="445"/>
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0">
-                        <TextBlock Text="MAME LUA PLUGIN — OUTRUN, DAYTONA, SEGA RALLY &amp; ARCADE RACERS" Style="{StaticResource SectionHeader}"/>
+                        <TextBlock Text="MAME LUA PLUGIN — MULTI-GENRE RACING, MOTORCYCLES, FLIGHT &amp; MOTION CABS" Style="{StaticResource SectionHeader}"/>
                         <TextBlock TextWrapping="Wrap" Style="{StaticResource MutedLabel}" Margin="0,0,0,12"
-                                   Text="Works with stock MAME (0.240–0.290+, no patched binary needed). Reads verified OutRun ioports (:ADC.0–:ADC.3, Low/High gear toggle) and native cabinet outputs (Vibration_motor, Bank_Motor_Direction/Speed, Brake_lamp) at 60 Hz over local TCP."/>
+                                   Text="Works with stock MAME (0.240–0.290+, no patched binary needed). Modular games/*.lua adapters read real cabinet motors, ioports, pedals, yokes, flight sticks, gear shifters, and lamps at 60 Hz over local TCP — automatically switching genre cues and per-ROM auto-saved tuning."/>
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
@@ -136,10 +136,28 @@
                                     </Border>
                                 </DockPanel>
                                 <TextBlock Text="{Binding MameHookStatusText}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                                <!-- Row 1: ROM / Adapter / Genre -->
                                 <UniformGrid Columns="3">
                                     <StackPanel Margin="0,0,8,0">
                                         <TextBlock Text="ACTIVE ROM" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding MameActiveRomName}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentAmberBrush}"/>
+                                        <TextBlock Text="{Binding MameActiveRomName}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="ACTIVE ADAPTER" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding MameActiveAdapterName}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentCyanBrush}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="GENRE" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding MameActiveGenreText}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentGreenBrush}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </UniformGrid>
+
+                                <!-- Row 2: Vehicle / Packet Rate / Detected Inputs -->
+                                <UniformGrid Columns="3" Margin="0,7,0,0">
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="VEHICLE / CABINET" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding MameActiveVehicleName}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                     <StackPanel Margin="0,0,8,0">
                                         <TextBlock Text="PACKET RATE" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
@@ -150,6 +168,7 @@
                                         <TextBlock Text="{Binding MameDetectedInputsSummary}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                 </UniformGrid>
+
                                 <TextBlock Text="LATEST RAW JSON FROM MAME:" FontSize="9" Foreground="{StaticResource TextMutedBrush}" Margin="0,8,0,3"/>
                                 <TextBox Text="{Binding MameLatestRawJsonText, Mode=OneWay}"
                                          IsReadOnly="True"
@@ -171,22 +190,61 @@
 
                     <Border Grid.Column="2" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
                         <StackPanel>
-                            <TextBlock Text="QUICK START FOR OUTRUN &amp; MAME" Style="{StaticResource SectionHeader}"/>
-                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="20">
+                            <TextBlock Text="QUICK START &amp; SUPPORTED MAME GAMES" Style="{StaticResource SectionHeader}" Margin="0,0,0,6"/>
+
+                            <Border Background="#0A1815" BorderBrush="#15803D" BorderThickness="1" CornerRadius="4" Padding="8,4" Margin="0,0,0,10">
+                                <TextBlock Text="{Binding MameBundledAdapterCountText}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#4ADE80" TextWrapping="Wrap"/>
+                            </Border>
+
+                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" LineHeight="18" Margin="0,0,0,10">
                                 <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="1."/>
-                                <Run Text=" Set your MAME folder and click '1-Click Install MAME Plugin' (automatically enables simhub_bridge in plugin.ini)."/>
-                                <LineBreak/><LineBreak/>
+                                <Run Text=" Set your MAME folder and click '1-Click Install MAME Plugin' (installs init.lua + all games/*.lua adapters and enables simhub_bridge in plugin.ini)."/>
+                                <LineBreak/>
                                 <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="2."/>
-                                <Run Text=" Launch MAME normally or with:"/>
+                                <Run Text=" Launch any ROM normally or with:"/>
                                 <LineBreak/>
                                 <Run FontFamily="Consolas" Foreground="{StaticResource AccentCyanBrush}" Text="   mame.exe -plugin simhub_bridge outrun"/>
-                                <LineBreak/><LineBreak/>
+                                <LineBreak/>
+                                <Run FontFamily="Consolas" Foreground="{StaticResource AccentCyanBrush}" Text="   mame.exe -plugin simhub_bridge aburner2"/>
+                                <LineBreak/>
                                 <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="3."/>
-                                <Run Text=" OutRun Cabinet DIP Tip: Default 'Mini Up' drives Vibration_motor (off-road/skid/crash rumble); 'outrundx' or 'Moving' DIP drives Deluxe hydraulic Bank_Motor banking."/>
-                                <LineBreak/><LineBreak/>
-                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Tip:"/>
-                                <Run Text=" Watch live incoming JSON packets above or on Tab 1 (Incoming Hook Monitor) even while the rig is in Safe Standby."/>
+                                <Run Text=" Genre cues &amp; per-ROM tuning profiles switch and auto-save automatically whenever you launch a different ROM!"/>
                             </TextBlock>
+
+                            <TextBlock Text="MODULAR games/*.lua ADAPTER FAMILIES" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,6"/>
+                            <Border Background="#080D15" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="9,7">
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" LineHeight="18">
+                                    <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="• OutRun / Turbo OutRun / OutRunners"/>
+                                    <Run Foreground="{StaticResource TextMutedBrush}" Text=" (Racing — ADC pedals, Lo/Hi gear, Deluxe bank &amp; vibration motors)"/>
+                                    <LineBreak/>
+                                    <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="• Chase HQ / S.C.I. / Night Striker"/>
+                                    <Run Foreground="{StaticResource TextMutedBrush}" Text=" (Pursuit Racing &amp; Cyber Hover — turbo, siren, steering &amp; stick)"/>
+                                    <LineBreak/>
+                                    <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="• After Burner I &amp; II / G-LOC / Rail Chase"/>
+                                    <Run Foreground="{StaticResource TextMutedBrush}" Text=" (Combat Jet — 2-axis stick, throttle, vulcan, lock-on missiles, hydraulic pitch/roll)"/>
+                                    <LineBreak/>
+                                    <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="• Galaxy Force II"/>
+                                    <Run Foreground="{StaticResource TextMutedBrush}" Text=" (Space Flight — Y-Board 360° Super Deluxe pitch/roll/yaw &amp; afterburner)"/>
+                                    <LineBreak/>
+                                    <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="• Space Harrier"/>
+                                    <Run Foreground="{StaticResource TextMutedBrush}" Text=" (Space Flight — analog flight stick, rapid fire, hydraulic cab motors)"/>
+                                    <LineBreak/>
+                                    <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="• Super Hang-On / Hang-On / GP Rider / Enduro Racer"/>
+                                    <Run Foreground="{StaticResource TextMutedBrush}" Text=" (Arcade Motorcycle — bike lean roll, throttle, brake &amp; turbo boost)"/>
+                                    <LineBreak/>
+                                    <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="• Power Drift / Super Monaco GP"/>
+                                    <Run Foreground="{StaticResource TextMutedBrush}" Text=" (Racing — Y/X-Board hydraulic tilt, F1 gearbox &amp; wheel feedback)"/>
+                                    <LineBreak/>
+                                    <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="• Star Wars (1983) / Empire Strikes Back"/>
+                                    <Run Foreground="{StaticResource TextMutedBrush}" Text=" (Space Flight — vector yoke pitch/roll &amp; quad laser cannons)"/>
+                                    <LineBreak/>
+                                    <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="• Daytona USA / Sega Rally / Indy 500"/>
+                                    <Run Foreground="{StaticResource TextMutedBrush}" Text=" (Racing — Model 2 4-speed shifter, pedals &amp; FFB steering)"/>
+                                    <LineBreak/>
+                                    <Run FontWeight="Bold" Foreground="#4ADE80" Text="• Universal Fallback"/>
+                                    <Run Foreground="{StaticResource TextMutedBrush}" Text=" — auto-detects axes, sticks, pedals &amp; lamps for any other MAME ROM!"/>
+                                </TextBlock>
+                            </Border>
                         </StackPanel>
                     </Border>
                 </Grid>

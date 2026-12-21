@@ -309,7 +309,7 @@ public sealed class SimulatorTelemetrySource : ITelemetrySource
             LocalVelocityUpMps = 0f,
             PositionNorth = _posN,
             PositionEast = _posE,
-            PositionUp = genre == GameGenre.ArcadeRacing ? 0 : _posU,
+            PositionUp = genre.IsGroundVehicle() ? 0 : _posU,
             SpeedKmh = speedKmh,
             Throttle = throttle,
             BoostActive = boost,

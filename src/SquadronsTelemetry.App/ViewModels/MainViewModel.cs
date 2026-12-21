@@ -74,6 +74,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private DateTime _autosaveDeadlineUtc = DateTime.MaxValue;
     private string _perShipAutosaveStatus = "Auto-Save Per Ship: Active";
     private string _tuningAutosaveStatus = "Per-Game Tuning Auto-Save: Active";
+    private string _activeTuningProfileKey = string.Empty;
+    private string _activeMameRomFamily = string.Empty;
+    private GameGenre _prevEffectiveGenre = GameGenre.SpaceFlight;
 
     // 10 Hz cached foreground window monitor (NEVER invoked from the 100 Hz telemetry loop)
     private DateTime _lastFocusPollUtc = DateTime.MinValue;
@@ -128,6 +131,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         // Resolve saved game profile, restore its last ship & per-ship joystick profile
         _selectedGameProfile = GameProfileCatalog.GetById(Config.ActiveGameId);
         Config.ActiveGameId = _selectedGameProfile.Id;
+        _activeTuningProfileKey = _selectedGameProfile.Id;
+        if (_selectedGameProfile.Id == AppConfig.MameGameId && Config.PerGameTuningProfiles.ContainsKey(AppConfig.MameGameId))
+        {
+            // Restore saved base MAME tuning so a prior session's per-ROM tuning cannot overwrite base defaults
+            Config.SwitchGameTuningProfile(string.Empty, AppConfig.MameGameId, saveOutgoing: false);
+        }
+        _prevEffectiveGenre = _selectedGameProfile.Genre;
         RefreshVehiclePresetsForProfile(_selectedGameProfile, preserveExistingIfValid: true);
         _tuningAutosaveStatus = $"Per-Game Tuning Auto-Save: Active ({_selectedGameProfile.DisplayName})";
 
@@ -145,7 +155,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _externalUdpSource = new ExternalHookUdpSource(() => Config.Hooks, () => _selectedGameProfile);
 
         // Match default test maneuver to the loaded game genre
-        if (_selectedGameProfile.Genre == GameGenre.ArcadeRacing)
+        if (_selectedGameProfile.Genre.IsGroundVehicle())
             _simSource.ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
 
         // Prime 10 Hz foreground focus cache on UI thread before starting engine
@@ -256,7 +266,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.17.0-alpha.1";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.18.0-alpha.1";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -333,7 +343,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             return _selectedConnectionOption.Mode switch
             {
                 TelemetrySourceMode.MameTcpHook => _mameSource.IsHookConnected
-                    ? $"Controls: MAME ({_mameSource.ActiveRomName})"
+                    ? $"Controls: MAME ({_mameSource.ActiveRomName} · {FormatGenreShortName(_mameSource.ActiveRomGenre)})"
                     : "Controls: MAME Waiting",
                 TelemetrySourceMode.ExternalHookUdp => _externalUdpSource.IsHookConnected
                     ? $"Controls: Hook ({_externalUdpSource.PacketRateHz:F0} Hz)"
@@ -801,8 +811,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     public TelemetryFrame[] RefreshLiveUi()
     {
-        bool prevRacing = IsRacingGenre;
-
         // Refresh 10 Hz cached foreground window state on UI thread (keeps Win32 completely off the 100 Hz telemetry loop)
         UpdateForegroundFocusCache();
 
@@ -814,6 +822,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _liveInput = _flightModelSource.LastInput;
         _liveFfbCommand = _engine.LatestFfbCommand;
         _liveImpactState = _engine.LatestImpactState;
+
+        // Auto-switch per-ROM MAME tuning profile whenever a new ROM family connects
+        SyncActiveMameRomTuningIfChanged();
 
         _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
 
@@ -827,8 +838,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             PollJoystickBindCapture();
         }
 
-        if (prevRacing != IsRacingGenre)
+        GameGenre currentEffectiveGenre = ActiveEffectiveGenre;
+        if (_prevEffectiveGenre != currentEffectiveGenre)
+        {
+            _prevEffectiveGenre = currentEffectiveGenre;
             NotifyContextAwarePanelsAndLabels();
+        }
 
         // Periodically detect running games (every 2 seconds) and auto-switch profile when a supported game launches
         if (Config.AutoSwitchRunningGame && (DateTime.UtcNow - _lastGameDetectUtc).TotalSeconds >= 2.0)
@@ -919,10 +934,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         // Live Hook Diagnostics & Incoming Hook Receiver Monitor
         OnPropertyChanged(nameof(IsMameHookConnected));
         OnPropertyChanged(nameof(MameActiveRomName));
+        OnPropertyChanged(nameof(MameActiveAdapterName));
+        OnPropertyChanged(nameof(MameActiveGenreText));
+        OnPropertyChanged(nameof(MameActiveVehicleName));
         OnPropertyChanged(nameof(MamePacketRateText));
         OnPropertyChanged(nameof(MameDetectedInputsSummary));
         OnPropertyChanged(nameof(MameHookStatusText));
         OnPropertyChanged(nameof(MameLatestRawJsonText));
+        OnPropertyChanged(nameof(ActiveConnectionSummary));
         OnPropertyChanged(nameof(IsExternalHookConnected));
         OnPropertyChanged(nameof(ExternalHookLastGameName));
         OnPropertyChanged(nameof(ExternalHookLastVehicleName));
@@ -1064,13 +1083,39 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(OutputGateStateLevel));
     }
 
+    private string GetActiveTuningProfileKey() =>
+        string.IsNullOrWhiteSpace(_activeTuningProfileKey)
+            ? _selectedGameProfile.Id
+            : _activeTuningProfileKey;
+
+    private string GetActiveTuningProfileDisplayName()
+    {
+        string key = GetActiveTuningProfileKey();
+        if (AppConfig.TryParseMameRomProfileKey(key, out string romFamily))
+        {
+            if (_mameSource.IsHookConnected &&
+                string.Equals(_mameSource.ActiveRomFamily, romFamily, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(_mameSource.ActiveVehicleName) &&
+                !string.Equals(_mameSource.ActiveVehicleName, "None", StringComparison.OrdinalIgnoreCase))
+            {
+                return _mameSource.ActiveVehicleName;
+            }
+            return MameRomCatalog.Resolve(romFamily).DisplayName;
+        }
+        return _selectedGameProfile.DisplayName;
+    }
+
     private void SaveConfig()
     {
+        string tuningKey = GetActiveTuningProfileKey();
+        string tuningName = GetActiveTuningProfileDisplayName();
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
-        Config.SaveActiveGameTuningProfile(_selectedGameProfile.Id, _selectedGameProfile.DisplayName);
+        Config.SaveActiveGameTuningProfile(tuningKey, tuningName);
         Config.Save(_configPath);
         PerShipAutosaveStatus = $"Saved for {Config.Hotas.ShipPresetName} at {DateTime.Now:HH:mm:ss}";
-        TuningAutosaveStatus = $"Saved tuning for {_selectedGameProfile.DisplayName} at {DateTime.Now:HH:mm:ss}";
+        TuningAutosaveStatus = AppConfig.TryParseMameRomProfileKey(tuningKey, out _)
+            ? $"Per-ROM Tuning Active: {tuningName} ({tuningKey}) — Saved {DateTime.Now:HH:mm:ss}"
+            : $"Saved tuning for {tuningName} at {DateTime.Now:HH:mm:ss}";
         SaveBanner = $"Saved at {DateTime.Now:HH:mm:ss}";
     }
 
@@ -1084,11 +1129,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         _autosaveDirty = false;
         _autosaveDeadlineUtc = DateTime.MaxValue;
+        string tuningKey = GetActiveTuningProfileKey();
+        string tuningName = GetActiveTuningProfileDisplayName();
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
-        Config.SaveActiveGameTuningProfile(_selectedGameProfile.Id, _selectedGameProfile.DisplayName);
+        Config.SaveActiveGameTuningProfile(tuningKey, tuningName);
         Config.Save(_configPath);
         PerShipAutosaveStatus = $"Auto-saved for {Config.Hotas.ShipPresetName} at {DateTime.Now:HH:mm:ss}";
-        TuningAutosaveStatus = $"Auto-saved tuning for {_selectedGameProfile.DisplayName} at {DateTime.Now:HH:mm:ss}";
+        TuningAutosaveStatus = AppConfig.TryParseMameRomProfileKey(tuningKey, out _)
+            ? $"Per-ROM Tuning Active: {tuningName} ({tuningKey}) — Auto-saved {DateTime.Now:HH:mm:ss}"
+            : $"Auto-saved tuning for {tuningName} at {DateTime.Now:HH:mm:ss}";
     }
 
     private static double ToCenterBar(float val, float maxAbs) =>
@@ -1108,7 +1157,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _audioImpactMonitor.Dispose();
         _screenImpactCapture.Dispose();
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
-        Config.SaveActiveGameTuningProfile(_selectedGameProfile.Id, _selectedGameProfile.DisplayName);
+        Config.SaveActiveGameTuningProfile(GetActiveTuningProfileKey(), GetActiveTuningProfileDisplayName());
         Config.Save(_configPath);
         _engine.Dispose();
         _inputReader.Dispose();

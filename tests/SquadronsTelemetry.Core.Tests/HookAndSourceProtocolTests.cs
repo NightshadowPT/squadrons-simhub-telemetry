@@ -466,29 +466,36 @@ public sealed class HookAndSourceProtocolTests
     public void MameOutRunLuaPlugin_UsesVerifiedSegaOrunPortsAndOutputs_WithNoUnverifiedRamAddresses()
     {
         string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        string luaPath = Path.Combine(repoRoot, "hooks", "mame", "simhub_bridge", "init.lua");
-        Assert.True(File.Exists(luaPath), $"Missing MAME Lua script at {luaPath}");
-        string lua = File.ReadAllText(luaPath);
+        string initPath = Path.Combine(repoRoot, "hooks", "mame", "simhub_bridge", "init.lua");
+        string outrunPath = Path.Combine(repoRoot, "hooks", "mame", "simhub_bridge", "games", "outrun.lua");
+        Assert.True(File.Exists(initPath), $"Missing MAME Lua router at {initPath}");
+        Assert.True(File.Exists(outrunPath), $"Missing MAME OutRun adapter at {outrunPath}");
 
-        // Must NOT contain unverified 68000 RAM addresses that could freeze in_game=false
-        Assert.DoesNotContain("0x6080D", lua, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("0x60A00", lua, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("0x60A16", lua, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("0x60A18", lua, StringComparison.OrdinalIgnoreCase);
+        string initLua = File.ReadAllText(initPath);
+        string outrunLua = File.ReadAllText(outrunPath);
 
-        // Must bind verified MAME segaorun.cpp ports & outputs
-        Assert.Contains(":ADC.0", lua);
-        Assert.Contains(":ADC.1", lua);
-        Assert.Contains(":ADC.2", lua);
-        Assert.Contains(":ADC.3", lua);
-        Assert.Contains(":SERVICE", lua);
-        Assert.Contains("Vibration_motor", lua);
-        Assert.Contains("Bank_Motor_Direction", lua);
-        Assert.Contains("Bank_Motor_Speed", lua);
-        Assert.Contains("Brake_lamp", lua);
+        // Must NOT contain unverified 68000 RAM addresses that could freeze in_game=false in either file
+        foreach (string content in new[] { initLua, outrunLua })
+        {
+            Assert.DoesNotContain("0x6080D", content, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("0x60A00", content, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("0x60A16", content, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("0x60A18", content, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Must bind verified MAME segaorun.cpp ports & outputs in games/outrun.lua
+        Assert.Contains(":ADC.0", outrunLua);
+        Assert.Contains(":ADC.1", outrunLua);
+        Assert.Contains(":ADC.2", outrunLua);
+        Assert.Contains(":ADC.3", outrunLua);
+        Assert.Contains(":SERVICE", outrunLua);
+        Assert.Contains("Vibration_motor", outrunLua);
+        Assert.Contains("Bank_Motor_Direction", outrunLua);
+        Assert.Contains("Bank_Motor_Speed", outrunLua);
+        Assert.Contains("Brake_lamp", outrunLua);
 
         // Must distinguish Bank_Motor_Direction 1 (left) vs 2 (right) rather than treating all non-zero as +1
-        Assert.Contains("bank_dir == 2", lua);
-        Assert.Contains("gear_is_toggle", lua);
+        Assert.Contains("bank_dir == 2", outrunLua);
+        Assert.Contains("gear_is_toggle", initLua);
     }
 }

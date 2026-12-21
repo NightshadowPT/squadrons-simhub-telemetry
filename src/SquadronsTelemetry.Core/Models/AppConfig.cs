@@ -1059,8 +1059,87 @@ public sealed class AppConfig
         PropertyNameCaseInsensitive = true
     };
 
+    public const string MameGameId = "mame_arcade_racing";
+
     public static string BuildShipProfileKey(string gameId, string shipPresetName) =>
         $"{(gameId ?? string.Empty).Trim()}::{(shipPresetName ?? string.Empty).Trim()}";
+
+    /// <summary>
+    /// Builds a canonical per-ROM tuning profile key for MAME classics (e.g. "mame_arcade_racing::outrun",
+    /// "mame_arcade_racing::aburner"). Falls back to <see cref="MameGameId"/> when <paramref name="romFamily"/> is empty.
+    /// </summary>
+    public static string BuildMameRomProfileKey(string? romFamily)
+    {
+        if (string.IsNullOrWhiteSpace(romFamily))
+            return MameGameId;
+
+        string norm = romFamily.Trim().ToLowerInvariant();
+        string prefix = MameGameId + "::";
+        if (norm.StartsWith(prefix, StringComparison.Ordinal))
+            return norm.Length > prefix.Length ? norm : MameGameId;
+
+        return $"{MameGameId}::{norm}";
+    }
+
+    /// <summary>
+    /// Extracts the normalized MAME ROM family from a per-ROM profile key (e.g. "mame_arcade_racing::outrun" -> "outrun").
+    /// </summary>
+    public static bool TryParseMameRomProfileKey(string? profileKey, out string romFamily)
+    {
+        if (!string.IsNullOrWhiteSpace(profileKey))
+        {
+            string trimmed = profileKey.Trim();
+            string prefix = MameGameId + "::";
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && trimmed.Length > prefix.Length)
+            {
+                romFamily = trimmed[prefix.Length..].Trim().ToLowerInvariant();
+                if (!string.IsNullOrEmpty(romFamily))
+                    return true;
+            }
+        }
+
+        romFamily = string.Empty;
+        return false;
+    }
+
+    /// <summary>
+    /// Applies genre-appropriate motion safety limits (roll folding, pitch/roll tilt caps, and G clamp)
+    /// when initializing a brand-new per-ROM MAME tuning profile without clobbering user gain or output-gate choices.
+    /// </summary>
+    public static void ApplyGenreSafetyDefaults(MotionTuningSettings tuning, GameGenre genre)
+    {
+        switch (genre)
+        {
+            case GameGenre.ArcadeMotorcycle:
+                tuning.UseSpaceRollFolding = false;
+                tuning.MaxPitchAngleDeg = 16f;
+                tuning.MaxRollAngleDeg = 28f;
+                tuning.MaxGForceClamp = 2.2f;
+                break;
+
+            case GameGenre.CombatJet:
+                tuning.UseSpaceRollFolding = true;
+                tuning.MaxPitchAngleDeg = 28f;
+                tuning.MaxRollAngleDeg = 30f;
+                tuning.MaxGForceClamp = 2.6f;
+                break;
+
+            case GameGenre.SpaceFlight:
+                tuning.UseSpaceRollFolding = true;
+                tuning.MaxPitchAngleDeg = 25f;
+                tuning.MaxRollAngleDeg = 26f;
+                tuning.MaxGForceClamp = 2.2f;
+                break;
+
+            case GameGenre.ArcadeRacing:
+            default:
+                tuning.UseSpaceRollFolding = false;
+                tuning.MaxPitchAngleDeg = 14f;
+                tuning.MaxRollAngleDeg = 16f;
+                tuning.MaxGForceClamp = 2.2f;
+                break;
+        }
+    }
 
     public void SaveActiveGameTuningProfile(string gameId, string? profileName = null)
     {
@@ -1068,10 +1147,28 @@ public sealed class AppConfig
             return;
 
         string normalizedId = gameId.Trim();
+        string resolvedName;
+        if (!string.IsNullOrWhiteSpace(profileName))
+        {
+            resolvedName = profileName.Trim();
+        }
+        else if (PerGameTuningProfiles.TryGetValue(normalizedId, out var existing) && !string.IsNullOrWhiteSpace(existing.ProfileName))
+        {
+            resolvedName = existing.ProfileName;
+        }
+        else if (TryParseMameRomProfileKey(normalizedId, out string romFamily))
+        {
+            resolvedName = Sources.MameRomCatalog.Resolve(romFamily).DisplayName;
+        }
+        else
+        {
+            resolvedName = normalizedId;
+        }
+
         PerGameTuningProfiles[normalizedId] = new PerGameTuningProfile
         {
             GameId = normalizedId,
-            ProfileName = string.IsNullOrWhiteSpace(profileName) ? normalizedId : profileName.Trim(),
+            ProfileName = resolvedName,
             SavedAtUtc = DateTime.UtcNow,
             Tuning = Tuning.Clone(),
             StickFfb = StickFfb.Clone(),
@@ -1080,9 +1177,11 @@ public sealed class AppConfig
     }
 
     /// <summary>
-    /// Switches active Motion, ButtKicker, Stick FFB, and Impact Detection settings between games:
+    /// Switches active Motion, ButtKicker, Stick FFB, and Impact Detection settings between games or MAME per-ROM keys:
     /// saves <paramref name="outgoingGameId"/> first (if requested), then restores <paramref name="targetGameId"/>
-    /// if a saved profile exists. Returns true if an existing per-game tuning profile was restored.
+    /// if a saved profile exists. When switching to a brand-new MAME per-ROM key ("mame_arcade_racing::&lt;romFamily&gt;"),
+    /// inherits the user's saved "mame_arcade_racing" defaults (if any) and applies genre-appropriate safety limits.
+    /// Returns true if an existing saved tuning profile was restored.
     /// </summary>
     public bool SwitchGameTuningProfile(string outgoingGameId, string targetGameId, bool saveOutgoing = true)
     {
@@ -1104,7 +1203,40 @@ public sealed class AppConfig
             return true;
         }
 
+        if (TryParseMameRomProfileKey(targetId, out string romFamily))
+        {
+            if (PerGameTuningProfiles.TryGetValue(MameGameId, out var baseMame))
+            {
+                if (baseMame.Tuning != null)
+                    Tuning.CopyFrom(baseMame.Tuning);
+                if (baseMame.StickFfb != null)
+                    StickFfb.CopyFrom(baseMame.StickFfb);
+                if (baseMame.Impact != null)
+                    Impact.CopyFrom(baseMame.Impact);
+            }
+
+            var romInfo = Sources.MameRomCatalog.Resolve(romFamily);
+            ApplyGenreSafetyDefaults(Tuning, romInfo.Genre);
+        }
+
         return false;
+    }
+
+    /// <summary>
+    /// Convenience wrapper for switching directly to a MAME ROM family's per-ROM tuning profile
+    /// with optional explicit genre override (e.g. from the MAME Lua v3 adapter).
+    /// </summary>
+    public bool SwitchMameRomTuningProfile(
+        string outgoingProfileKey,
+        string romFamily,
+        GameGenre? genreOverride = null,
+        bool saveOutgoing = true)
+    {
+        string targetKey = BuildMameRomProfileKey(romFamily);
+        bool restored = SwitchGameTuningProfile(outgoingProfileKey, targetKey, saveOutgoing);
+        if (!restored && genreOverride.HasValue)
+            ApplyGenreSafetyDefaults(Tuning, genreOverride.Value);
+        return restored;
     }
 
     /// <summary>

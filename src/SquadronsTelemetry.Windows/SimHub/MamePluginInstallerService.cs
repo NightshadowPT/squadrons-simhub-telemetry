@@ -12,6 +12,7 @@ public sealed record HookInstallResult(bool Success, string Message);
 public static class MamePluginInstallerService
 {
     private const string PluginName = "simhub_bridge";
+    private const string GamesSubdirectory = "games";
     private const string PluginIniEnabledLine = "simhub_bridge             1";
 
     public static string FindHooksRoot()
@@ -20,18 +21,68 @@ public static class MamePluginInstallerService
         string[] candidates =
         [
             Path.Combine(baseDir, "hooks"),
-            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "hooks"))
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "hooks")),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "hooks"))
         ];
         return candidates.FirstOrDefault(Directory.Exists) ?? candidates[0];
     }
 
-    public static HookInstallResult InstallMamePlugin(string mameFolder)
+    /// <summary>
+    /// Returns the number of bundled MAME per-game Lua adapter modules (<c>games/*.lua</c>)
+    /// found under the default hooks root.
+    /// </summary>
+    public static int CountBundledAdapters() => CountBundledAdapters(FindHooksRoot());
+
+    /// <summary>
+    /// Returns the number of bundled MAME per-game Lua adapter modules (<c>games/*.lua</c>)
+    /// found under <paramref name="hooksRoot"/>.
+    /// </summary>
+    public static int CountBundledAdapters(string hooksRoot)
+    {
+        if (string.IsNullOrWhiteSpace(hooksRoot))
+            return 0;
+
+        string gamesDir = Path.Combine(hooksRoot, "mame", PluginName, GamesSubdirectory);
+        return CountAdaptersInDirectory(gamesDir);
+    }
+
+    /// <summary>
+    /// Returns the sorted list of bundled MAME per-game Lua adapter module names (without the <c>.lua</c> extension)
+    /// found under the default hooks root.
+    /// </summary>
+    public static IReadOnlyList<string> GetBundledAdapterNames() => GetBundledAdapterNames(FindHooksRoot());
+
+    /// <summary>
+    /// Returns the sorted list of bundled MAME per-game Lua adapter module names (without the <c>.lua</c> extension)
+    /// found under <paramref name="hooksRoot"/>.
+    /// </summary>
+    public static IReadOnlyList<string> GetBundledAdapterNames(string hooksRoot)
+    {
+        if (string.IsNullOrWhiteSpace(hooksRoot))
+            return Array.Empty<string>();
+
+        string gamesDir = Path.Combine(hooksRoot, "mame", PluginName, GamesSubdirectory);
+        if (!Directory.Exists(gamesDir))
+            return Array.Empty<string>();
+
+        return Directory.EnumerateFiles(gamesDir, "*.lua", SearchOption.AllDirectories)
+            .Select(Path.GetFileNameWithoutExtension)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name!)
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    public static HookInstallResult InstallMamePlugin(string mameFolder) =>
+        InstallMamePlugin(mameFolder, FindHooksRoot());
+
+    public static HookInstallResult InstallMamePlugin(string mameFolder, string hooksRoot)
     {
         if (string.IsNullOrWhiteSpace(mameFolder) || !Directory.Exists(mameFolder))
             return new HookInstallResult(false, $"MAME folder not found: '{mameFolder}'. Point to the folder containing mame.exe.");
 
-        string hooksRoot = FindHooksRoot();
-        string srcPluginDir = Path.Combine(hooksRoot, "mame", PluginName);
+        string resolvedHooksRoot = string.IsNullOrWhiteSpace(hooksRoot) ? FindHooksRoot() : hooksRoot;
+        string srcPluginDir = Path.Combine(resolvedHooksRoot, "mame", PluginName);
         string srcInit = Path.Combine(srcPluginDir, "init.lua");
         string srcManifest = Path.Combine(srcPluginDir, "plugin.json");
 
@@ -41,15 +92,26 @@ public static class MamePluginInstallerService
         try
         {
             string dstDir = Path.Combine(mameFolder, "plugins", PluginName);
-            Directory.CreateDirectory(dstDir);
-            File.Copy(srcInit, Path.Combine(dstDir, "init.lua"), overwrite: true);
-            File.Copy(srcManifest, Path.Combine(dstDir, "plugin.json"), overwrite: true);
+            CopyDirectoryRecursive(srcPluginDir, dstDir);
+
+            string srcGamesDir = Path.Combine(srcPluginDir, GamesSubdirectory);
+            string dstGamesDir = Path.Combine(dstDir, GamesSubdirectory);
+            int removedStaleCount = RemoveStaleGameAdapters(srcGamesDir, dstGamesDir);
+            int installedAdapterCount = CountAdaptersInDirectory(dstGamesDir);
 
             string pluginIniPath = EnsurePluginEnabledInIni(mameFolder);
 
+            string adapterSummary = installedAdapterCount == 1
+                ? "1 game adapter"
+                : $"{installedAdapterCount} game adapters";
+            string staleCleanupNote = removedStaleCount > 0
+                ? $"Removed {removedStaleCount} stale game adapter{(removedStaleCount == 1 ? "" : "s")}.\n\n"
+                : string.Empty;
+
             return new HookInstallResult(
                 true,
-                $"Installed MAME plugin to:\n{dstDir}\n\n" +
+                $"Installed MAME plugin + {adapterSummary} to:\n{dstDir}\n\n" +
+                staleCleanupNote +
                 $"Automatically enabled '{PluginName} 1' in:\n{pluginIniPath}\n\n" +
                 $"You can now launch MAME normally (e.g. mame.exe outrun) or explicitly with:\n" +
                 $"  mame.exe -plugin {PluginName} outrun\n" +
@@ -59,6 +121,109 @@ public static class MamePluginInstallerService
         {
             return new HookInstallResult(false, $"Failed to install MAME plugin: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Recursively copies all files and subdirectories from <paramref name="sourceDir"/> into
+    /// <paramref name="destinationDir"/>, creating directories as needed and overwriting existing files.
+    /// </summary>
+    public static void CopyDirectoryRecursive(string sourceDir, string destinationDir)
+    {
+        if (string.IsNullOrWhiteSpace(sourceDir) || !Directory.Exists(sourceDir))
+            throw new DirectoryNotFoundException($"Source directory not found: '{sourceDir}'.");
+        if (string.IsNullOrWhiteSpace(destinationDir))
+            throw new ArgumentException("Destination directory cannot be empty.", nameof(destinationDir));
+
+        string fullSource = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceDir));
+        string fullDest = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDir));
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        string sourcePrefix = Path.EndsInDirectorySeparator(fullSource)
+            ? fullSource
+            : fullSource + Path.DirectorySeparatorChar;
+
+        if (fullDest.Equals(fullSource, comparison) || fullDest.StartsWith(sourcePrefix, comparison))
+        {
+            throw new InvalidOperationException(
+                $"Destination directory '{fullDest}' cannot be the same as or inside source directory '{fullSource}'.");
+        }
+
+        CopyDirectoryRecursiveCore(fullSource, fullDest);
+    }
+
+    /// <summary>
+    /// Removes any stale <c>*.lua</c> files inside <paramref name="dstGamesDir"/> that are no longer
+    /// present in <paramref name="srcGamesDir"/>, without touching files outside <paramref name="dstGamesDir"/>.
+    /// </summary>
+    public static int RemoveStaleGameAdapters(string srcGamesDir, string dstGamesDir)
+    {
+        if (string.IsNullOrWhiteSpace(dstGamesDir) || !Directory.Exists(dstGamesDir))
+            return 0;
+
+        StringComparer pathComparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+        StringComparison pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        var expectedRelativePaths = new HashSet<string>(pathComparer);
+        if (!string.IsNullOrWhiteSpace(srcGamesDir) && Directory.Exists(srcGamesDir))
+        {
+            foreach (string srcFile in Directory.EnumerateFiles(srcGamesDir, "*.lua", SearchOption.AllDirectories))
+            {
+                expectedRelativePaths.Add(Path.GetRelativePath(srcGamesDir, srcFile));
+            }
+        }
+
+        string fullDstGamesRoot = Path.GetFullPath(dstGamesDir);
+        string dstRootPrefix = Path.EndsInDirectorySeparator(fullDstGamesRoot)
+            ? fullDstGamesRoot
+            : fullDstGamesRoot + Path.DirectorySeparatorChar;
+
+        int removedCount = 0;
+        foreach (string dstFile in Directory.EnumerateFiles(fullDstGamesRoot, "*.lua", SearchOption.AllDirectories))
+        {
+            string fullDstFile = Path.GetFullPath(dstFile);
+            if (!fullDstFile.StartsWith(dstRootPrefix, pathComparison))
+                continue;
+
+            string relativePath = Path.GetRelativePath(fullDstGamesRoot, fullDstFile);
+            if (!expectedRelativePaths.Contains(relativePath))
+            {
+                File.Delete(fullDstFile);
+                removedCount++;
+            }
+        }
+
+        return removedCount;
+    }
+
+    private static void CopyDirectoryRecursiveCore(string sourceDir, string destinationDir)
+    {
+        Directory.CreateDirectory(destinationDir);
+
+        foreach (string srcFile in Directory.EnumerateFiles(sourceDir))
+        {
+            string fileName = Path.GetFileName(srcFile);
+            File.Copy(srcFile, Path.Combine(destinationDir, fileName), overwrite: true);
+        }
+
+        foreach (string srcSubDir in Directory.EnumerateDirectories(sourceDir))
+        {
+            string dirName = Path.GetFileName(srcSubDir);
+            CopyDirectoryRecursiveCore(srcSubDir, Path.Combine(destinationDir, dirName));
+        }
+    }
+
+    private static int CountAdaptersInDirectory(string gamesDir)
+    {
+        if (string.IsNullOrWhiteSpace(gamesDir) || !Directory.Exists(gamesDir))
+            return 0;
+
+        return Directory.EnumerateFiles(gamesDir, "*.lua", SearchOption.AllDirectories).Count();
     }
 
     /// <summary>

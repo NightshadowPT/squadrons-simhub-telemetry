@@ -4,7 +4,34 @@ public enum GameGenre
 {
     SpaceFlight = 0,
     CombatJet = 1,
-    ArcadeRacing = 2
+    ArcadeRacing = 2,
+    ArcadeMotorcycle = 3
+}
+
+public static class GameGenreExtensions
+{
+    /// <summary>
+    /// Returns true for ground-contact arcade vehicles (cars and motorcycles) that use
+    /// speed-proportional road rumble, tire skid/lean, off-road gravel, and real gearbox telemetry.
+    /// </summary>
+    public static bool IsGroundVehicle(this GameGenre genre) =>
+        genre is GameGenre.ArcadeRacing or GameGenre.ArcadeMotorcycle;
+
+    /// <summary>
+    /// Returns true for airborne or space flight genres (SpaceFlight and CombatJet) that use
+    /// flight-stick recoil, missile launches, afterburner sustain, and aerodynamic/high-G buffet.
+    /// </summary>
+    public static bool IsFlightGenre(this GameGenre genre) =>
+        genre is GameGenre.SpaceFlight or GameGenre.CombatJet;
+
+    public static string ToDisplayName(this GameGenre genre) => genre switch
+    {
+        GameGenre.SpaceFlight => "SPACE FLIGHT",
+        GameGenre.CombatJet => "COMBAT JET",
+        GameGenre.ArcadeRacing => "ARCADE RACING",
+        GameGenre.ArcadeMotorcycle => "ARCADE MOTORCYCLE",
+        _ => "SIMULATION"
+    };
 }
 
 public enum TelemetrySourceMode : byte
@@ -31,7 +58,7 @@ public enum SimulatorManeuver
 
 /// <summary>
 /// Canonical telemetry snapshot captured from any game hook or physics model in SimHub's coordinate convention.
-/// Supports 6DOF Space Flight, Supersonic Combat Jets, and Arcade Racing (including skidding & ButtKicker haptics).
+/// Supports 6DOF Space Flight, Supersonic Combat Jets, Arcade Racing, and Arcade Motorcycles (including skidding, lean, &amp; ButtKicker haptics).
 /// </summary>
 public sealed record TelemetryFrame
 {

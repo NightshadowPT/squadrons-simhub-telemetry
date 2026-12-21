@@ -109,7 +109,7 @@ public sealed class StickFfbSynthesizer
 
         float master = System.Math.Clamp(settings.MasterGain, 0f, 1.0f) * HardSafetyCeiling * _softEnableFade;
         float pitchSign = settings.InvertPitchForce ? -1f : 1f;
-        bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
+        bool isRacing = raw.Genre.IsGroundVehicle();
 
         bool gunsActive = (effectiveMotionEnabled && !isRacing && raw.WeaponsFiring) || testGuns;
         bool missileTrigger = (effectiveMotionEnabled && !isRacing && raw.MissileFired) || testMissile;
@@ -333,7 +333,7 @@ public sealed class StickFfbSynthesizer
                     highGRateBuffet,
                     0f, 1f);
 
-            if (buffetLevel > 0.12f && (processed.IsFlightRumbleActive || raw.DriftActive || raw.SkidIntensity > 0.15f))
+            if (buffetLevel > 0.12f && (processed.IsFlightRumbleActive || raw.DriftActive || raw.SkidIntensity > 0.15f || (isRacing && raw.OffRoadIntensity > 0.15f)))
             {
                 float buffetMag = buffetLevel * 0.42f * buffetGain;
                 if (buffetMag > eVibMag)

@@ -637,7 +637,7 @@ public sealed class TelemetryEngine : IDisposable
 
         // Advance haptics clock & weapon firing pulse BEFORE final Surge/Heave clamping so gun recoil & ambient micro-rumble stay 100% safety-clamped!
         _hapticClock += dt;
-        bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
+        bool isRacing = raw.Genre.IsGroundVehicle();
 
         // Engine RPM Vibration (unified across Flight & Racing — strictly monotonic 0% -> 100% throttle/RPM):
         // - Silent at 0% throttle / 0 RPM
@@ -872,7 +872,13 @@ public sealed class TelemetryEngine : IDisposable
             activeEffects |= ActiveOutputEffects.MotionEngineRumble;
 
         // Hybrid Incoming Hit Impact (directional safety-bounded jolt on Surge, Sway, Heave)
-        float hitEnv = active ? impactState.HitEnvelope01 : 0f;
+        // Combines Hybrid Audio+Screen detector with direct game-hook hit events (e.g. MAME v3 "hit" field).
+        float rawHitEnv = System.Math.Clamp(float.IsFinite(raw.HitImpactIntensity) ? raw.HitImpactIntensity : 0f, 0f, 1f);
+        float combinedHitEnv = System.Math.Max(impactState.HitEnvelope01, rawHitEnv);
+        float combinedHitDirX = rawHitEnv > impactState.HitEnvelope01 && MathF.Abs(raw.HitDirectionX) > 0.01f
+            ? System.Math.Clamp(raw.HitDirectionX, -1f, 1f)
+            : impactState.HitDirectionX;
+        float hitEnv = active ? combinedHitEnv : 0f;
         float hitMotionStr = System.Math.Clamp(Config.Impact.MotionHitStrength, 0f, 2f);
         float hitSurgeMs2 = 0f;
         float hitSwayMs2 = 0f;
@@ -881,7 +887,7 @@ public sealed class TelemetryEngine : IDisposable
         {
             float hullRing = 0.75f + 0.25f * MathF.Sin(_hapticClock * 42f);
             hitSurgeMs2 = -6.5f * hitEnv * hitMotionStr * hullRing;
-            hitSwayMs2 = impactState.HitDirectionX * 5.8f * hitEnv * hitMotionStr;
+            hitSwayMs2 = combinedHitDirX * 5.8f * hitEnv * hitMotionStr;
             hitHeaveMs2 = (-3.0f + impactState.HitDirectionY * 2.2f) * hitEnv * hitMotionStr;
             if (gain > 0.01f)
                 activeEffects |= ActiveOutputEffects.MotionHitImpact;
@@ -993,7 +999,7 @@ public sealed class TelemetryEngine : IDisposable
                 transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(missileHaptic * missileShakerScale, 0f, 1f));
             if (hitEnv > 0.02f && hitBkStr > 0.01f)
                 transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(hitEnv * hitBkStr, 0f, 1f));
-            if (!isRacing && bkKickEnv > 0.01f && boostKickShakerScale > 0.005f)
+            if (bkKickEnv > 0.01f && boostKickShakerScale > 0.005f)
                 transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(bkKickEnv * boostKickShakerScale, 0f, 1f));
             if (!isRacing && weaponShakerEnv > 0.005f && weaponShakerScale > 0.005f)
                 transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(weaponShakerEnv * weaponShakerScale, 0f, 1f));
@@ -1039,7 +1045,7 @@ public sealed class TelemetryEngine : IDisposable
                 activeEffects |= ActiveOutputEffects.ButtKickerRoadRumble;
             }
 
-            // 2. Car Skidding / Tire Slip reaction (ABS pulses + lateral tire chatter on ButtKicker — independent of Motion Rig!)
+            // 2. Car/Bike Skidding / Tire Slip reaction (ABS pulses + lateral tire chatter on ButtKicker — independent of Motion Rig!)
             float skidShakerScale = driftBuffetScale;
             if (raw.SkidIntensity > 0.12f && skidShakerScale > 0.001f && hScale > 0.001f)
             {
@@ -1098,6 +1104,27 @@ public sealed class TelemetryEngine : IDisposable
                     suspRR += offR + crash;
                 }
                 activeEffects |= ActiveOutputEffects.ButtKickerOffRoadCrash;
+            }
+
+            // 4. Turbo / Nitro ignition kick (Super Hang-On, Chase HQ, Turbo OutRun, A.B. Cop)
+            if (tuning.EnableSuspensionHaptics && bkKickEnv > 0.01f && boostKickShakerScale > 0.005f && hScale > 0.001f)
+            {
+                float turboKick = bkKickEnv * 1.25f * boostKickShakerScale * hScale;
+                if (isSingleUnderSeat)
+                {
+                    suspFL += turboKick;
+                    suspFR += turboKick;
+                    suspRL += turboKick;
+                    suspRR += turboKick;
+                }
+                else
+                {
+                    suspRL += turboKick;
+                    suspRR += turboKick;
+                    suspFL += turboKick * 0.45f;
+                    suspFR += turboKick * 0.45f;
+                }
+                activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
             }
         }
         else
@@ -1228,8 +1255,8 @@ public sealed class TelemetryEngine : IDisposable
                 else
                 {
                     // Positive HitDirectionX = hit came from left -> punch FL/RL harder; negative -> punch FR/RR harder
-                    float leftBias = System.Math.Clamp(1.0f + impactState.HitDirectionX * 0.45f, 0.55f, 1.45f);
-                    float rightBias = System.Math.Clamp(1.0f - impactState.HitDirectionX * 0.45f, 0.55f, 1.45f);
+                    float leftBias = System.Math.Clamp(1.0f + combinedHitDirX * 0.45f, 0.55f, 1.45f);
+                    float rightBias = System.Math.Clamp(1.0f - combinedHitDirX * 0.45f, 0.55f, 1.45f);
                     suspFL += hitShakerBase * leftBias;
                     suspRL += hitShakerBase * leftBias;
                     suspFR += hitShakerBase * rightBias;
@@ -1332,8 +1359,8 @@ public sealed class TelemetryEngine : IDisposable
             SuspVelFR = suspFR,
             SuspVelRL = suspRL,
             SuspVelRR = suspRR,
-            HitImpactIntensity = impactState.HitEnvelope01,
-            HitDirectionX = impactState.HitDirectionX,
+            HitImpactIntensity = combinedHitEnv,
+            HitDirectionX = combinedHitDirX,
             IsMissileLaunching = _missileLaunchTimer > 0.01f,
             IsFlightRumbleActive = rumbleSmooth > 0.05f && engineRumbleScale > 0.01f,
             ActiveEffects = activeEffects,
@@ -1386,7 +1413,7 @@ public sealed class TelemetryEngine : IDisposable
         }
 
         float maxRpm = raw.EngineMaxRpm > 0f ? raw.EngineMaxRpm : 10000f;
-        bool isRacing = raw.Genre == GameGenre.ArcadeRacing;
+        bool isRacing = raw.Genre.IsGroundVehicle();
 
         switch (activeKind)
         {

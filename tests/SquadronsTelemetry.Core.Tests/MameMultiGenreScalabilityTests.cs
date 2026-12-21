@@ -1,0 +1,973 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using SquadronsTelemetry.Core;
+using SquadronsTelemetry.Core.Models;
+using SquadronsTelemetry.Core.Protocol;
+using SquadronsTelemetry.Core.Sources;
+using Xunit;
+
+namespace SquadronsTelemetry.Core.Tests;
+
+/// <summary>
+/// Comprehensive Multi-Genre MAME Scalability Verification Suite:
+/// 1. MameRomCatalog (all 4 genres, longest-prefix matching, unknown fallback, genreOverride)
+/// 2. Multi-genre MameTcpBridgeSource kinematics &amp; v3 protocol (+ v2.x backward compat + live loopback TCP ROM switches)
+/// 3. TelemetryEngine + StickFfbSynthesizer multi-genre pipeline (ArcadeMotorcycle vs CombatJet vs SpaceFlight)
+/// 4. Per-ROM Tuning Persistence (AppConfig Build/Parse/Switch/Save/Load round-trip)
+/// 5. Recursive MAME Plugin Installer (MamePluginInstallerService runtime verification via reflection on net8.0)
+/// 6. Modular MAME Lua Adapter Audit (plugin.json v3.0.0, init.lua, all 9 games/*.lua, zero CPU RAM reads)
+/// </summary>
+public sealed class MameMultiGenreScalabilityTests
+{
+    private const float Dt = 0.01f; // 100 Hz
+
+    private static string ResolveRepoRoot()
+    {
+        string dir = AppContext.BaseDirectory;
+        for (int i = 0; i < 8; i++)
+        {
+            if (Directory.Exists(Path.Combine(dir, "hooks", "mame", "simhub_bridge")) &&
+                Directory.Exists(Path.Combine(dir, "src")))
+            {
+                return dir;
+            }
+            string? parent = Path.GetDirectoryName(dir);
+            if (string.IsNullOrEmpty(parent) || parent == dir)
+                break;
+            dir = parent;
+        }
+
+        return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // 1. MameRomCatalog
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public void MameRomCatalog_EntriesCoverAllFourGenres_WithValidSpecifications()
+    {
+        Assert.True(MameRomCatalog.Entries.Count >= 31, $"Expected at least 31 ROM entries, got {MameRomCatalog.Entries.Count}");
+
+        var genresPresent = MameRomCatalog.Entries.Select(e => e.Genre).Distinct().ToHashSet();
+        Assert.Contains(GameGenre.ArcadeRacing, genresPresent);
+        Assert.Contains(GameGenre.ArcadeMotorcycle, genresPresent);
+        Assert.Contains(GameGenre.CombatJet, genresPresent);
+        Assert.Contains(GameGenre.SpaceFlight, genresPresent);
+
+        var uniqueFamilies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in MameRomCatalog.Entries)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(entry.RomFamily));
+            Assert.True(uniqueFamilies.Add(entry.RomFamily), $"Duplicate RomFamily: {entry.RomFamily}");
+            Assert.False(string.IsNullOrWhiteSpace(entry.DisplayName));
+            Assert.False(string.IsNullOrWhiteSpace(entry.VehicleId));
+            Assert.True(entry.MaxSpeedKmh > 100f);
+            Assert.True(entry.MaxRpm >= 6000f);
+            Assert.True(entry.DefaultGears >= 1);
+            Assert.False(string.IsNullOrWhiteSpace(entry.Description));
+        }
+    }
+
+    [Theory]
+    // Racing (including longest-prefix outrun vs toutrun, Model 2, Taito, Sega X/Y-Board)
+    [InlineData("outrun",    "outrun",   GameGenre.ArcadeRacing,     "mame_outrun")]
+    [InlineData("outrunra",  "outrun",   GameGenre.ArcadeRacing,     "mame_outrun")]
+    [InlineData("toutrun",   "toutrun",  GameGenre.ArcadeRacing,     "mame_toutrun")]
+    [InlineData("toutrun2",  "toutrun",  GameGenre.ArcadeRacing,     "mame_toutrun")]
+    [InlineData("chasehq",   "chasehq",  GameGenre.ArcadeRacing,     "mame_chasehq")]
+    [InlineData("chasehqu",  "chasehq",  GameGenre.ArcadeRacing,     "mame_chasehq")]
+    [InlineData("sci",       "sci",      GameGenre.ArcadeRacing,     "mame_sci")]
+    [InlineData("sciu",      "sci",      GameGenre.ArcadeRacing,     "mame_sci")]
+    [InlineData("contcirc",  "contcirc", GameGenre.ArcadeRacing,     "mame_contcirc")]
+    [InlineData("pdrift",    "pdrift",   GameGenre.ArcadeRacing,     "mame_pdrift")]
+    [InlineData("smgp",      "smgp",     GameGenre.ArcadeRacing,     "mame_smgp")]
+    [InlineData("daytona",   "daytona",  GameGenre.ArcadeRacing,     "mame_daytona")]
+    [InlineData("daytonas",  "daytona",  GameGenre.ArcadeRacing,     "mame_daytona")]
+    [InlineData("srallyc",   "srally",   GameGenre.ArcadeRacing,     "mame_srallyc")]
+    [InlineData("indy500",   "indy500",  GameGenre.ArcadeRacing,     "mame_indy500")]
+    [InlineData("stcc",      "stcc",     GameGenre.ArcadeRacing,     "mame_stcc")]
+    [InlineData("sgt24h",    "sgt24h",   GameGenre.ArcadeRacing,     "mame_sgt24h")]
+    [InlineData("overrev",   "overrev",  GameGenre.ArcadeRacing,     "mame_overrev")]
+    // Motorcycles (including longest-prefix shangon vs hangon)
+    [InlineData("shangon",   "shangon",  GameGenre.ArcadeMotorcycle, "mame_shangon")]
+    [InlineData("shangon1",  "shangon",  GameGenre.ArcadeMotorcycle, "mame_shangon")]
+    [InlineData("hangon",    "hangon",   GameGenre.ArcadeMotorcycle, "mame_hangon")]
+    [InlineData("enduror",   "enduror",  GameGenre.ArcadeMotorcycle, "mame_enduror")]
+    [InlineData("gprider",   "gprider",  GameGenre.ArcadeMotorcycle, "mame_gprider")]
+    [InlineData("abcop",     "abcop",    GameGenre.ArcadeMotorcycle, "mame_abcop")]
+    // Combat Jets (including aburner vs aburner2)
+    [InlineData("aburner",   "aburner",  GameGenre.CombatJet,        "mame_aburner")]
+    [InlineData("aburner2",  "aburner",  GameGenre.CombatJet,        "mame_aburner")]
+    [InlineData("aburner2g", "aburner",  GameGenre.CombatJet,        "mame_aburner")]
+    [InlineData("gloc",      "gloc",     GameGenre.CombatJet,        "mame_gloc")]
+    [InlineData("glocr360",  "gloc",     GameGenre.CombatJet,        "mame_gloc")]
+    [InlineData("strkfgtr",  "strkfgtr", GameGenre.CombatJet,        "mame_strkfgtr")]
+    [InlineData("rchase",    "rchase",   GameGenre.CombatJet,        "mame_rchase")]
+    // Space Flight / Rail Shooters
+    [InlineData("gforce2",   "gforce",   GameGenre.SpaceFlight,      "mame_gforce")]
+    [InlineData("gforce2j",  "gforce",   GameGenre.SpaceFlight,      "mame_gforce")]
+    [InlineData("sharrier",  "sharrier", GameGenre.SpaceFlight,      "mame_sharrier")]
+    [InlineData("starwars",  "starwars", GameGenre.SpaceFlight,      "mame_starwars")]
+    [InlineData("esb",       "esb",      GameGenre.SpaceFlight,      "mame_esb")]
+    [InlineData("nightstr",  "nightstr", GameGenre.SpaceFlight,      "mame_nightstr")]
+    public void MameRomCatalog_ResolvesAllKnownFamiliesAndLongestPrefixes(
+        string romName,
+        string expectedFamily,
+        GameGenre expectedGenre,
+        string expectedVehicleId)
+    {
+        MameRomInfo info = MameRomCatalog.Resolve(romName);
+        Assert.Equal(expectedFamily, info.RomFamily);
+        Assert.Equal(expectedGenre, info.Genre);
+        Assert.Equal(expectedVehicleId, info.VehicleId);
+        Assert.Equal(expectedFamily, MameRomCatalog.NormalizeRomFamily(romName));
+    }
+
+    [Fact]
+    public void MameRomCatalog_UnknownRomFallback_AndGenreOverrideParsing()
+    {
+        // Unknown ROM without override -> ArcadeRacing fallback
+        MameRomInfo unknown = MameRomCatalog.Resolve("radm");
+        Assert.Equal("radm", unknown.RomFamily);
+        Assert.Equal("mame_radm", unknown.VehicleId);
+        Assert.Equal(GameGenre.ArcadeRacing, unknown.Genre);
+        Assert.Contains("radm", unknown.DisplayName);
+
+        // Empty / whitespace ROM -> generic fallback
+        MameRomInfo empty = MameRomCatalog.Resolve("   ");
+        Assert.Equal("generic", empty.RomFamily);
+        Assert.Equal("mame_generic", empty.VehicleId);
+        Assert.Equal(GameGenre.ArcadeRacing, empty.Genre);
+        Assert.Equal(string.Empty, MameRomCatalog.NormalizeRomFamily("  "));
+
+        // Unknown ROM with explicit Lua v3 genreOverride for each of the 4 genres
+        Assert.Equal(GameGenre.ArcadeRacing, MameRomCatalog.Resolve("customcar", "racing").Genre);
+        Assert.Equal(GameGenre.ArcadeMotorcycle, MameRomCatalog.Resolve("shangupb", "bike").Genre);
+        Assert.Equal(GameGenre.CombatJet, MameRomCatalog.Resolve("skyfighter", "flight").Genre);
+        Assert.Equal(GameGenre.SpaceFlight, MameRomCatalog.Resolve("tomcatsw", "space").Genre);
+
+        // Known ROM genre override (e.g., rchase overridden to "space" by afterburner.lua)
+        MameRomInfo rchaseSpace = MameRomCatalog.Resolve("rchase", "space");
+        Assert.Equal("rchase", rchaseSpace.RomFamily);
+        Assert.Equal(GameGenre.SpaceFlight, rchaseSpace.Genre);
+
+        // TryParseGenre valid aliases & invalid tags
+        Assert.True(MameRomCatalog.TryParseGenre("racing", out var g1) && g1 == GameGenre.ArcadeRacing);
+        Assert.True(MameRomCatalog.TryParseGenre("bike", out var g2) && g2 == GameGenre.ArcadeMotorcycle);
+        Assert.True(MameRomCatalog.TryParseGenre("motorcycle", out var g3) && g3 == GameGenre.ArcadeMotorcycle);
+        Assert.True(MameRomCatalog.TryParseGenre("flight", out var g4) && g4 == GameGenre.CombatJet);
+        Assert.True(MameRomCatalog.TryParseGenre("jet", out var g5) && g5 == GameGenre.CombatJet);
+        Assert.True(MameRomCatalog.TryParseGenre("space", out var g6) && g6 == GameGenre.SpaceFlight);
+        Assert.False(MameRomCatalog.TryParseGenre("unknown_genre", out _));
+        Assert.False(MameRomCatalog.TryParseGenre(null, out _));
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // 2. Multi-Genre MameTcpBridgeSource Kinematics & v3 Protocol
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public void MameTcpBridgeSource_RacingKinematics_OutRunChaseHqDaytonaPowerDrift()
+    {
+        using var mame = new MameTcpBridgeSource(() => new HookSettings());
+        DateTime now = DateTime.UtcNow;
+
+        // OutRun: high speed cornering + braking dive
+        Assert.True(mame.IngestJsonLine(
+            """{"adapter":"outrun","genre":"racing","rom":"outrun","inputs":"steer+gas+brake+gear(tog)","in_game":true,"speed_norm":0.90,"steer":0.75,"throttle":1.0,"brake":0.0,"road_curve":-0.3,"gear":"2","ffb":0.4}""",
+            now));
+        var outrun = mame.Sample(0.016f);
+        Assert.Equal(GameGenre.ArcadeRacing, outrun.Genre);
+        Assert.Equal("outrun", mame.ActiveRomFamily);
+        Assert.Equal("outrun", mame.ActiveAdapterName);
+        Assert.Equal(GameGenre.ArcadeRacing, mame.ActiveRomGenre);
+        Assert.True(outrun.SpeedKmh > 250f);
+        Assert.True(outrun.LocalSwayMs2 > 5f);
+        Assert.True(outrun.RollDegrees < -3f); // Car tilts opposite to turn
+        AssertAllFinite(outrun);
+
+        // Chase HQ: turbo + siren
+        Assert.True(mame.IngestJsonLine(
+            """{"adapter":"chasehq","genre":"racing","rom":"chasehq","inputs":"steer+gas+brake+turbo","in_game":true,"speed_norm":1.05,"steer":0.1,"throttle":1.0,"turbo":true,"boost":true,"siren":true,"gear":"2"}""",
+            now));
+        var chasehq = mame.Sample(0.016f);
+        Assert.Equal(GameGenre.ArcadeRacing, chasehq.Genre);
+        Assert.Equal("chasehq", mame.ActiveRomFamily);
+        Assert.Equal("chasehq", mame.ActiveAdapterName);
+        Assert.True(chasehq.BoostActive);
+        Assert.Contains("[TURBO]", chasehq.StatusMessage);
+        Assert.Contains("[SIREN]", chasehq.StatusMessage);
+        AssertAllFinite(chasehq);
+
+        // Daytona USA: 4-speed H-shifter + 320 km/h class
+        Assert.True(mame.IngestJsonLine(
+            """{"adapter":"model2_racers","genre":"racing","rom":"daytona","inputs":"steer+gas+brake+4gear","in_game":true,"speed_norm":0.95,"steer":-0.4,"throttle":1.0,"gear":"4"}""",
+            now));
+        var daytona = mame.Sample(0.016f);
+        Assert.Equal("daytona", mame.ActiveRomFamily);
+        Assert.Equal("model2_racers", mame.ActiveAdapterName);
+        Assert.Equal("4", daytona.Gear);
+        Assert.Equal(9500f, daytona.EngineMaxRpm);
+        Assert.True(daytona.SpeedKmh > 290f);
+        AssertAllFinite(daytona);
+
+        // Power Drift: hydraulic bank motor_x shifts roll & sway even with neutral steer
+        Assert.True(mame.IngestJsonLine(
+            """{"adapter":"powerdrift","genre":"racing","rom":"pdrift","inputs":"steer+gas+brake+bank","in_game":true,"speed_norm":0.85,"steer":0.0,"throttle":1.0,"motor_x":0.85,"gear":"2"}""",
+            now));
+        var pdrift = mame.Sample(0.016f);
+        Assert.Equal("pdrift", mame.ActiveRomFamily);
+        Assert.Equal("powerdrift", mame.ActiveAdapterName);
+        Assert.True(MathF.Abs(pdrift.RollDegrees) > 0.5f, $"Power Drift bank motor_x should tilt cabinet roll, got {pdrift.RollDegrees}");
+        Assert.True(pdrift.LocalSwayMs2 > 1.0f);
+        AssertAllFinite(pdrift);
+    }
+
+    [Fact]
+    public void MameTcpBridgeSource_MotorcycleKinematics_SuperHangOnLeanTurbo_AndEnduroRacerWheelie()
+    {
+        using var mame = new MameTcpBridgeSource(() => new HookSettings());
+        DateTime now = DateTime.UtcNow;
+
+        // Super Hang-On: positive lean leans INTO right turn (+RollDegrees), supercharger turbo, high RPM band
+        Assert.True(mame.IngestJsonLine(
+            """{"adapter":"superhangon","genre":"bike","rom":"shangon","inputs":"lean+gas+brake+turbo","in_game":true,"speed_norm":0.95,"steer":0.8,"lean":0.85,"throttle":1.0,"turbo":true,"boost":true}""",
+            now));
+        TelemetryFrame bike = default!;
+        for (int i = 0; i < 15; i++)
+            bike = mame.Sample(0.016f);
+
+        Assert.Equal(GameGenre.ArcadeMotorcycle, bike.Genre);
+        Assert.Equal("shangon", mame.ActiveRomFamily);
+        Assert.Equal("superhangon", mame.ActiveAdapterName);
+        Assert.Equal(GameGenre.ArcadeMotorcycle, mame.ActiveRomGenre);
+        Assert.True(bike.BoostActive);
+        Assert.True(bike.RollDegrees > 10f, $"Bike must lean INTO right turn (+RollDegrees), got {bike.RollDegrees}");
+        Assert.True(bike.EngineRpm > 9500f && bike.EngineMaxRpm == 13000f, $"Expected high sportbike RPM, got {bike.EngineRpm}/{bike.EngineMaxRpm}");
+        Assert.Contains("[TURBO]", bike.StatusMessage);
+        AssertAllFinite(bike);
+
+        // Enduro Racer: handlebar pull-back wheelie pitch (-PitchDegrees = nose UP) + jump motor_z heave
+        Assert.True(mame.IngestJsonLine(
+            """{"adapter":"superhangon","genre":"bike","rom":"enduror","inputs":"lean+gas+wheelie","in_game":true,"speed_norm":0.65,"lean":0.0,"pitch":-0.9,"throttle":1.0,"motor_z":0.95,"offroad":0.6}""",
+            now));
+        TelemetryFrame enduro = default!;
+        float peakHeave = 0f;
+        for (int i = 0; i < 15; i++)
+        {
+            enduro = mame.Sample(0.016f);
+            peakHeave = MathF.Max(peakHeave, MathF.Abs(enduro.LocalHeaveMs2));
+        }
+
+        Assert.Equal(GameGenre.ArcadeMotorcycle, enduro.Genre);
+        Assert.Equal("enduror", mame.ActiveRomFamily);
+        Assert.True(enduro.PitchDegrees < -6f, $"Enduro Racer wheelie should pitch nose up (-PitchDegrees), got {enduro.PitchDegrees}");
+        Assert.True(peakHeave > 4.0f, $"Enduro Racer jump/offroad heave peak should exceed 4 m/s², got {peakHeave}");
+        AssertAllFinite(enduro);
+    }
+
+    [Fact]
+    public void MameTcpBridgeSource_CombatJetKinematics_AfterBurner2AndGLocHydraulicsAndHit()
+    {
+        using var mame = new MameTcpBridgeSource(() => new HookSettings());
+        DateTime now = DateTime.UtcNow;
+
+        // After Burner II: yoke pull-up (pitch = -0.85 -> nose UP -> positive vertical Heave G), bank right, vulcan + missile + afterburner
+        Assert.True(mame.IngestJsonLine(
+            """{"adapter":"afterburner","genre":"flight","rom":"aburner2","inputs":"stick_x+stick_y+throttle+vulcan+missile","in_game":true,"speed_norm":0.90,"pitch":-0.85,"roll":0.70,"throttle":0.95,"boost":true,"weapons":true,"missile":true}""",
+            now));
+        TelemetryFrame ab2 = default!;
+        for (int i = 0; i < 20; i++)
+            ab2 = mame.Sample(0.016f);
+
+        Assert.Equal(GameGenre.CombatJet, ab2.Genre);
+        Assert.Equal("aburner", mame.ActiveRomFamily);
+        Assert.Equal("afterburner", mame.ActiveAdapterName);
+        Assert.Equal(GameGenre.CombatJet, mame.ActiveRomGenre);
+        Assert.True(ab2.PitchDegrees < -15f, $"Pulling back pitch=-0.85 should pitch nose up, got {ab2.PitchDegrees}");
+        Assert.True(ab2.RollDegrees > 15f, $"Banking right roll=+0.70 should roll right, got {ab2.RollDegrees}");
+        Assert.True(ab2.LocalHeaveMs2 > 6f, $"Pulling up should generate positive vertical G heave, got {ab2.LocalHeaveMs2}");
+        Assert.True(ab2.WeaponsFiring);
+        Assert.True(ab2.MissileFired);
+        Assert.True(ab2.BoostActive);
+        Assert.Contains("[AFTERBURNER]", ab2.StatusMessage);
+        Assert.Contains("[GUNS]", ab2.StatusMessage);
+        Assert.Contains("[MISSILE]", ab2.StatusMessage);
+        AssertAllFinite(ab2);
+
+        // G-LOC: real hydraulic motor_x / motor_y fusion even with stick centered + direct hit impact
+        Assert.True(mame.IngestJsonLine(
+            """{"adapter":"afterburner","genre":"flight","rom":"gloc","inputs":"stick_x+stick_y+throttle+pistons","in_game":true,"pitch":0.0,"roll":0.0,"motor_x":-0.80,"motor_y":-0.75,"throttle":0.80,"hit":0.90}""",
+            now));
+        TelemetryFrame gloc = default!;
+        for (int i = 0; i < 20; i++)
+            gloc = mame.Sample(0.016f);
+
+        Assert.Equal(GameGenre.CombatJet, gloc.Genre);
+        Assert.Equal("gloc", mame.ActiveRomFamily);
+        Assert.True(gloc.PitchDegrees < -12f, $"G-LOC hydraulic motor_y=-0.75 must drive pitch, got {gloc.PitchDegrees}");
+        Assert.True(gloc.RollDegrees < -12f, $"G-LOC hydraulic motor_x=-0.80 must drive roll, got {gloc.RollDegrees}");
+        Assert.Equal(0.90f, gloc.HitImpactIntensity, 3);
+        Assert.Equal(0.90f, gloc.CrashImpact, 3);
+        Assert.Contains("[HIT]", gloc.StatusMessage);
+        AssertAllFinite(gloc);
+    }
+
+    [Theory]
+    [InlineData("gforce2",  "galaxyforce",  "gforce")]
+    [InlineData("sharrier", "spaceharrier", "sharrier")]
+    [InlineData("starwars", "starwars",     "starwars")]
+    [InlineData("nightstr", "chasehq",      "nightstr")]
+    public void MameTcpBridgeSource_SpaceAndRailShooters_ResolveToSpaceFlightWithValidKinematics(
+        string rom, string adapter, string expectedFamily)
+    {
+        using var mame = new MameTcpBridgeSource(() => new HookSettings());
+        string json = $$"""{"adapter":"{{adapter}}","genre":"space","rom":"{{rom}}","inputs":"stick_x+stick_y+fire","in_game":true,"pitch":-0.6,"roll":0.5,"weapons":true,"hit":0.4}""";
+        Assert.True(mame.IngestJsonLine(json, DateTime.UtcNow));
+
+        TelemetryFrame frame = default!;
+        for (int i = 0; i < 15; i++)
+            frame = mame.Sample(0.016f);
+
+        Assert.Equal(GameGenre.SpaceFlight, frame.Genre);
+        Assert.Equal(expectedFamily, mame.ActiveRomFamily);
+        Assert.Equal(adapter, mame.ActiveAdapterName);
+        Assert.Equal(GameGenre.SpaceFlight, mame.ActiveRomGenre);
+        Assert.True(frame.SpeedKmh > 150f, $"Auto-scrolling space shooter {rom} should have non-zero cruise airspeed");
+        Assert.True(frame.WeaponsFiring);
+        Assert.Equal(0.4f, frame.HitImpactIntensity, 3);
+        Assert.True(frame.PitchDegrees < -8f);
+        Assert.True(frame.RollDegrees > 8f);
+        AssertAllFinite(frame);
+    }
+
+    [Fact]
+    public void MameTcpBridgeSource_BackwardCompatibleWithV2Json_OmittingAdapterGenreAndFlightFields()
+    {
+        using var mame = new MameTcpBridgeSource(() => new HookSettings());
+        DateTime now = DateTime.UtcNow;
+
+        // Legacy v2.x racing JSON (no adapter, no genre, no pitch/roll/lean/weapons/hit)
+        string v2OutRun = """{"rom":"outrun","inputs":"steer+gas+brake+gear","in_game":true,"speed_kmh":220,"steer":0.4,"throttle":0.9,"brake":0.0,"gear":"2","skid":0.2,"offroad":0.0}""";
+        Assert.True(mame.IngestJsonLine(v2OutRun, now));
+        Assert.Equal("outrun", mame.ActiveRomFamily);
+        Assert.Equal("universal", mame.ActiveAdapterName);
+        Assert.Equal(GameGenre.ArcadeRacing, mame.ActiveRomGenre);
+
+        var frame1 = mame.Sample(0.016f);
+        Assert.Equal(GameGenre.ArcadeRacing, frame1.Genre);
+        Assert.Equal(220f, frame1.SpeedKmh, 1);
+        AssertAllFinite(frame1);
+
+        // Legacy v2.x JSON for a combat jet ROM still resolves CombatJet via MameRomCatalog!
+        string v2Jet = """{"rom":"aburner2","in_game":true,"speed_norm":0.85,"steer":0.5,"throttle":1.0,"boost":true}""";
+        Assert.True(mame.IngestJsonLine(v2Jet, now));
+        Assert.Equal("aburner", mame.ActiveRomFamily);
+        Assert.Equal("universal", mame.ActiveAdapterName);
+        Assert.Equal(GameGenre.CombatJet, mame.ActiveRomGenre);
+
+        var frame2 = mame.Sample(0.016f);
+        Assert.Equal(GameGenre.CombatJet, frame2.Genre);
+        Assert.True(frame2.BoostActive);
+        AssertAllFinite(frame2);
+    }
+
+    [Fact]
+    public async Task MameTcpBridgeSource_LiveLoopbackTcp_StreamsSequentialRomSwitchesAcrossAll4GenresAndRecoversOnDisconnect()
+    {
+        int port;
+        using (var probe = new TcpListener(IPAddress.Loopback, 0))
+        {
+            probe.Start();
+            port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        }
+
+        var hookSettings = new HookSettings { MameTcpPort = port };
+        using var mame = new MameTcpBridgeSource(() => hookSettings);
+        mame.Start();
+
+        var sequence = new (string Rom, string Adapter, string GenreTag, string ExpectedFamily, GameGenre ExpectedGenre, string ExpectedVehicleContains)[]
+        {
+            ("outrun",   "outrun",      "racing", "outrun",  GameGenre.ArcadeRacing,     "OutRun"),
+            ("shangon",  "superhangon", "bike",   "shangon", GameGenre.ArcadeMotorcycle, "Super Hang-On"),
+            ("aburner2", "afterburner", "flight", "aburner", GameGenre.CombatJet,        "After Burner"),
+            ("gforce2",  "galaxyforce", "space",  "gforce",  GameGenre.SpaceFlight,      "Galaxy Force"),
+            ("chasehq",  "chasehq",     "racing", "chasehq", GameGenre.ArcadeRacing,     "Chase HQ")
+        };
+
+        using (var client = new TcpClient())
+        {
+            await client.ConnectAsync(IPAddress.Loopback, port);
+            await using var stream = client.GetStream();
+            await using var writer = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
+
+            long expectedMinPackets = 0;
+            foreach (var step in sequence)
+            {
+                string line = $$"""{"adapter":"{{step.Adapter}}","genre":"{{step.GenreTag}}","rom":"{{step.Rom}}","inputs":"live_test","in_game":true,"speed_norm":0.80,"steer":0.35,"lean":0.40,"pitch":-0.50,"roll":0.45,"throttle":0.90,"boost":true,"weapons":true}""";
+                await writer.WriteLineAsync(line);
+                expectedMinPackets++;
+
+                bool switched = await WaitUntilAsync(
+                    () => mame.IsMameConnected &&
+                          mame.ActiveRomFamily == step.ExpectedFamily &&
+                          mame.PacketsReceived >= expectedMinPackets,
+                    timeoutMs: 2500);
+
+                Assert.True(switched, $"Timed out waiting for ROM switch to {step.Rom}");
+                Assert.Equal(step.ExpectedFamily, mame.ActiveRomFamily);
+                Assert.Equal(step.Adapter, mame.ActiveAdapterName);
+                Assert.Equal(step.ExpectedGenre, mame.ActiveRomGenre);
+                Assert.Contains(step.ExpectedVehicleContains, mame.ActiveVehicleName, StringComparison.OrdinalIgnoreCase);
+
+                var frame = mame.Sample(0.016f);
+                Assert.True(frame.IsSessionRunning);
+                Assert.Equal(step.ExpectedGenre, frame.Genre);
+                AssertAllFinite(frame);
+            }
+
+            Assert.True(mame.PacketsReceived >= sequence.Length);
+        }
+
+        // After client closes TCP socket, MameTcpBridgeSource must cleanly recover to flat/paused & reset diagnostics
+        bool disconnected = await WaitUntilAsync(() => !mame.IsMameConnected, timeoutMs: 3500);
+        Assert.True(disconnected, "Expected MameTcpBridgeSource to detect clean TCP disconnect");
+        Assert.Equal(string.Empty, mame.ActiveRomFamily);
+        Assert.Equal("None", mame.ActiveAdapterName);
+        Assert.Equal("None", mame.ActiveVehicleName);
+
+        var recovered = mame.Sample(0.016f);
+        Assert.False(recovered.IsSessionRunning);
+        Assert.True(recovered.IsSessionPaused);
+        Assert.False(recovered.IsDataValid);
+        Assert.Equal(0f, recovered.PitchDegrees, 4);
+        Assert.Equal(0f, recovered.RollDegrees, 4);
+        Assert.Equal(0f, recovered.LocalSurgeMs2, 4);
+        AssertAllFinite(recovered);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // 3. TelemetryEngine + StickFfbSynthesizer Multi-Genre Pipeline
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public void TelemetryEngine_MameArcadeMotorcycle_ProducesRoadRumbleTurboKickLeanRoll_AndMonoHeadroomSafety()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.ButtKickerLayout = ButtKickerLayoutMode.SingleUnderSeat;
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+        cfg.Tuning.HapticsStrength = 1.5f;
+        cfg.Tuning.RoadRumbleStrength = 1.5f;
+        cfg.Tuning.BoostShakerIntensity = 1.5f;
+        cfg.Tuning.OffRoadAndCrashShakerIntensity = 1.5f;
+        cfg.Tuning.DriftBuffetShakerIntensity = 1.5f;
+        cfg.Tuning.EngineRpmIntensity = 1.5f;
+        AppConfig.ApplyGenreSafetyDefaults(cfg.Tuning, GameGenre.ArcadeMotorcycle);
+
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+        engine.EngageOutput();
+
+        using var mame = new MameTcpBridgeSource(() => new HookSettings());
+        DateTime now = DateTime.UtcNow;
+
+        // First settle at cruise speed without turbo so turbo rising edge fires cleanly
+        Assert.True(mame.IngestJsonLine(
+            """{"adapter":"superhangon","genre":"bike","rom":"shangon","in_game":true,"speed_norm":0.80,"lean":0.75,"throttle":0.95,"turbo":false}""",
+            now));
+        for (int i = 0; i < 20; i++)
+            engine.ProcessFrame(mame.Sample(Dt), Dt);
+
+        // Engage supercharger turbo + heavy lean + skid + offroad + crash to test both effects AND mono headroom ceiling (<= 2.80f)
+        Assert.True(mame.IngestJsonLine(
+            """{"adapter":"superhangon","genre":"bike","rom":"shangon","in_game":true,"speed_norm":1.05,"lean":0.90,"throttle":1.0,"turbo":true,"boost":true,"skid":0.85,"offroad":0.75,"crash":0.60}""",
+            now));
+
+        bool sawRoadRumble = false;
+        bool sawTurboKick = false;
+        float maxLeanRoll = 0f;
+        float maxGroundSpeedPacket = 0f;
+
+        for (int i = 0; i < 25; i++)
+        {
+            var raw = mame.Sample(Dt);
+            var processed = engine.ProcessFrame(raw, Dt);
+
+            // Exact SingleUnderSeat mono symmetry & anti-clipping headroom safety ceiling
+            Assert.Equal(processed.SuspVelFL, processed.SuspVelFR, 5);
+            Assert.Equal(processed.SuspVelFL, processed.SuspVelRL, 5);
+            Assert.Equal(processed.SuspVelFL, processed.SuspVelRR, 5);
+            Assert.InRange(processed.SuspVelFL, 0f, 2.80f);
+
+            if (processed.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerRoadRumble))
+                sawRoadRumble = true;
+            if (processed.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerBoostShaker))
+                sawTurboKick = true;
+            if (processed.RollDegrees > maxLeanRoll)
+                maxLeanRoll = processed.RollDegrees;
+
+            var pkt = SimHubTelemetryPacket.FromFrame(processed, cfg.SimHub, 1, 1, (ulong)(i + 1), i * Dt, 0);
+            if (pkt.GroundSpeedKmh > maxGroundSpeedPacket)
+                maxGroundSpeedPacket = pkt.GroundSpeedKmh;
+        }
+
+        Assert.True(sawRoadRumble, "ArcadeMotorcycle must produce ground speed ButtKickerRoadRumble");
+        Assert.True(sawTurboKick, "ArcadeMotorcycle supercharger turbo must fire ButtKickerBoostShaker");
+        Assert.True(maxLeanRoll > 8f, $"ArcadeMotorcycle right lean should produce positive RollDegrees, got {maxLeanRoll}");
+        Assert.True(maxGroundSpeedPacket > 250f, $"ArcadeMotorcycle SimHub packet must populate GroundSpeedKmh, got {maxGroundSpeedPacket}");
+    }
+
+    [Theory]
+    [InlineData("aburner2", "afterburner", "flight", GameGenre.CombatJet)]
+    [InlineData("gforce2",  "galaxyforce", "space",  GameGenre.SpaceFlight)]
+    public void TelemetryEngine_AndStickFfb_MameCombatJetAndSpaceFlight_ZeroGroundSpeed_FullWeaponsMissileAfterburnerAndHitFusion(
+        string rom, string adapter, string genreTag, GameGenre expectedGenre)
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.ButtKickerLayout = ButtKickerLayoutMode.SingleUnderSeat;
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+        cfg.Tuning.HapticsStrength = 1.0f;
+        cfg.Tuning.EnableSpeedRoadRumble = true; // Even if enabled, Flight/Space MUST produce ZERO road rumble & ZERO GroundSpeedKmh!
+        cfg.Tuning.RoadRumbleStrength = 1.5f;
+        cfg.Tuning.EngineRpmIntensity = 1.0f;
+        cfg.Tuning.EngineRpmMotionStrength = 0.6f;
+        cfg.Tuning.WeaponShakerIntensity = 1.0f;
+        cfg.Tuning.WeaponRecoilMotionStrength = 0.8f;
+        cfg.Tuning.MissileShakerIntensity = 1.0f;
+        cfg.Tuning.MissileLaunchStrength = 1.0f;
+        cfg.Tuning.BoostShakerIntensity = 1.0f;
+        cfg.Tuning.BoostMotionStrength = 0.8f;
+        cfg.Tuning.BoostSustainShakerIntensity = 1.0f;
+        cfg.Tuning.BoostSustainMotionStrength = 0.8f;
+        cfg.Impact.MotionHitStrength = 1.2f;
+        cfg.Impact.ButtKickerHitStrength = 1.2f;
+        cfg.Impact.StickFfbHitStrength = 1.2f;
+        cfg.StickFfb.Enabled = true;
+        cfg.StickFfb.MasterGain = 0.85f;
+        AppConfig.ApplyGenreSafetyDefaults(cfg.Tuning, expectedGenre);
+
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+        engine.EngageOutput();
+        var ffb = new StickFfbSynthesizer();
+
+        using var mame = new MameTcpBridgeSource(() => new HookSettings());
+        DateTime now = DateTime.UtcNow;
+
+        // 1. Baseline cruise (no boost/weapons/missile/hit) -> settle soft-start + engine RPM vibration
+        Assert.True(mame.IngestJsonLine(
+            $$"""{"adapter":"{{adapter}}","genre":"{{genreTag}}","rom":"{{rom}}","in_game":true,"speed_norm":0.75,"pitch":-0.25,"roll":0.20,"throttle":0.75,"boost":false,"weapons":false,"missile":false,"hit":0.0}""",
+            now));
+
+        bool sawEngineBk = false;
+        bool sawEngineMotion = false;
+        for (int i = 0; i < 45; i++)
+        {
+            var raw = mame.Sample(Dt);
+            var proc = engine.ProcessFrame(raw, Dt);
+            var pkt = SimHubTelemetryPacket.FromFrame(proc, cfg.SimHub, 1, 1, (ulong)(i + 1), i * Dt, 0);
+
+            Assert.Equal(expectedGenre, proc.Genre);
+            Assert.Equal(0f, pkt.GroundSpeedKmh, 5); // ZERO hidden car speed rumble!
+            Assert.False(proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerRoadRumble));
+
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerEngineRpm)) sawEngineBk = true;
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionEngineRumble)) sawEngineMotion = true;
+            ffb.Synthesize(raw, proc, cfg.StickFfb, isEmergencyParked: false, Dt, cfg.Impact.StickFfbHitStrength, motionEnabled: true);
+        }
+        Assert.True(sawEngineBk, $"{rom} must produce active ButtKickerEngineRpm");
+        Assert.True(sawEngineMotion, $"{rom} must produce active MotionEngineRumble");
+
+        // 2. Engage guns + missile + afterburner kick & sustain (run 35 frames = 0.35s across Phase 1 kick + Phase 2 sustain)
+        Assert.True(mame.IngestJsonLine(
+            $$"""{"adapter":"{{adapter}}","genre":"{{genreTag}}","rom":"{{rom}}","in_game":true,"speed_norm":1.05,"pitch":-0.55,"roll":0.45,"throttle":1.0,"boost":true,"weapons":true,"missile":true,"hit":0.0}""",
+            now));
+
+        bool sawGunBk = false, sawGunMotion = false;
+        bool sawMissileBk = false, sawMissileMotion = false;
+        bool sawBoostKickBk = false, sawBoostSustainBk = false;
+        bool sawBoostKickMotion = false, sawBoostSustainMotion = false;
+        bool sawStickGuns = false, sawStickMissile = false, sawStickBoostSustain = false;
+
+        for (int i = 0; i < 35; i++)
+        {
+            var raw = mame.Sample(Dt);
+            var proc = engine.ProcessFrame(raw, Dt);
+            var pkt = SimHubTelemetryPacket.FromFrame(proc, cfg.SimHub, 1, 1, (ulong)(100 + i), i * Dt, 0);
+            Assert.Equal(0f, pkt.GroundSpeedKmh, 5);
+            Assert.False(proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerRoadRumble));
+
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerGunShaker)) sawGunBk = true;
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionGunRecoil)) sawGunMotion = true;
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerMissileShaker)) sawMissileBk = true;
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionMissileKick)) sawMissileMotion = true;
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerBoostShaker)) sawBoostKickBk = true;
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerBoostSustain)) sawBoostSustainBk = true;
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionBoostKick)) sawBoostKickMotion = true;
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionBoostSustain)) sawBoostSustainMotion = true;
+
+            var cmd = ffb.Synthesize(raw, proc, cfg.StickFfb, isEmergencyParked: false, Dt, cfg.Impact.StickFfbHitStrength, motionEnabled: true);
+            if (cmd.ActiveEffects.HasFlag(ActiveStickFfbEffects.GunRecoil)) sawStickGuns = true;
+            if (cmd.ActiveEffects.HasFlag(ActiveStickFfbEffects.MissileKick)) sawStickMissile = true;
+            if (cmd.ActiveEffects.HasFlag(ActiveStickFfbEffects.BoostSustain)) sawStickBoostSustain = true;
+        }
+
+        Assert.True(sawGunBk && sawGunMotion && sawStickGuns, $"{rom} must fire Gun Recoil across Motion, ButtKicker, and Stick FFB");
+        Assert.True(sawMissileBk && sawMissileMotion && sawStickMissile, $"{rom} must fire Missile Kick across Motion, ButtKicker, and Stick FFB");
+        Assert.True(sawBoostKickBk && sawBoostKickMotion, $"{rom} must fire Afterburner Kick on Motion & ButtKicker");
+        Assert.True(sawBoostSustainBk && sawBoostSustainMotion && sawStickBoostSustain, $"{rom} must fire Afterburner Sustain across Motion, ButtKicker, and Stick FFB");
+
+        // 3. Direct MAME v3 "hit" impact fusion (without audio/screen detector firing!) on Motion + ButtKicker + Stick FFB
+        Assert.True(mame.IngestJsonLine(
+            $$"""{"adapter":"{{adapter}}","genre":"{{genreTag}}","rom":"{{rom}}","in_game":true,"speed_norm":0.85,"pitch":0.0,"roll":0.0,"throttle":0.80,"boost":false,"weapons":false,"missile":false,"hit":0.88}""",
+            now));
+
+        bool sawHitMotion = false, sawHitBk = false, sawHitStick = false;
+        for (int i = 0; i < 10; i++)
+        {
+            var raw = mame.Sample(Dt);
+            var proc = engine.ProcessFrame(raw, Dt);
+            Assert.True(proc.HitImpactIntensity >= 0.85f);
+
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.MotionHitImpact)) sawHitMotion = true;
+            if (proc.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerHitImpact)) sawHitBk = true;
+
+            var cmd = ffb.Synthesize(raw, proc, cfg.StickFfb, isEmergencyParked: false, Dt, cfg.Impact.StickFfbHitStrength, motionEnabled: true);
+            if (cmd.ActiveEffects.HasFlag(ActiveStickFfbEffects.HitImpact)) sawHitStick = true;
+        }
+
+        Assert.True(sawHitMotion, $"{rom} direct MAME hit must drive MotionHitImpact");
+        Assert.True(sawHitBk, $"{rom} direct MAME hit must drive ButtKickerHitImpact");
+        Assert.True(sawHitStick, $"{rom} direct MAME hit must drive StickHitImpact");
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // 4. Per-ROM Tuning Persistence (AppConfig)
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public void AppConfig_PerRomMameTuningKeysSwitchingSafetyInheritance_AndSaveLoadRoundTrip()
+    {
+        // Key building & parsing (BuildMameRomProfileKey normalizes case/whitespace & is idempotent)
+        Assert.Equal("mame_arcade_racing", AppConfig.BuildMameRomProfileKey(null));
+        Assert.Equal("mame_arcade_racing", AppConfig.BuildMameRomProfileKey("   "));
+        Assert.Equal("mame_arcade_racing::outrun", AppConfig.BuildMameRomProfileKey("OutRun"));
+        Assert.Equal("mame_arcade_racing::outrun", AppConfig.BuildMameRomProfileKey("mame_arcade_racing::outrun"));
+        Assert.Equal("mame_arcade_racing::aburner", AppConfig.BuildMameRomProfileKey(MameRomCatalog.NormalizeRomFamily("aburner2")));
+        Assert.Equal("mame_arcade_racing::gforce", AppConfig.BuildMameRomProfileKey(MameRomCatalog.NormalizeRomFamily("gforce2")));
+        Assert.Equal("mame_arcade_racing::shangon", AppConfig.BuildMameRomProfileKey(MameRomCatalog.NormalizeRomFamily("shangon1")));
+
+        Assert.True(AppConfig.TryParseMameRomProfileKey("mame_arcade_racing::outrun", out string p1) && p1 == "outrun");
+        Assert.True(AppConfig.TryParseMameRomProfileKey("MAME_ARCADE_RACING::ABURNER", out string p2) && p2 == "aburner");
+        Assert.False(AppConfig.TryParseMameRomProfileKey("mame_arcade_racing", out _));
+        Assert.False(AppConfig.TryParseMameRomProfileKey("mame_arcade_racing::", out _));
+        Assert.False(AppConfig.TryParseMameRomProfileKey("ace_combat_7", out _));
+
+        // Base MAME defaults saved first
+        var cfg = new AppConfig { ActiveGameId = AppConfig.MameGameId };
+        cfg.Tuning.MasterGain = 0.62f;
+        cfg.Tuning.HapticsStrength = 0.88f;
+        cfg.StickFfb.MasterGain = 0.72f;
+        cfg.SaveActiveGameTuningProfile(AppConfig.MameGameId, "MAME Base");
+
+        // Switch across 5 ROMs across all 4 genres: outrun -> chasehq -> aburner2 -> gforce2 -> shangon
+        // First visit to each inherits base MAME defaults (0.62 / 0.88 / 0.72) + genre-appropriate safety limits!
+        string activeKey = AppConfig.MameGameId;
+
+        // 1) outrun (ArcadeRacing)
+        Assert.False(cfg.SwitchMameRomTuningProfile(activeKey, "outrun"));
+        activeKey = AppConfig.BuildMameRomProfileKey("outrun");
+        Assert.Equal(0.62f, cfg.Tuning.MasterGain, 3);
+        Assert.Equal(0.88f, cfg.Tuning.HapticsStrength, 3);
+        Assert.False(cfg.Tuning.UseSpaceRollFolding);
+        Assert.Equal(14f, cfg.Tuning.MaxPitchAngleDeg);
+        Assert.Equal(16f, cfg.Tuning.MaxRollAngleDeg);
+        cfg.Tuning.MasterGain = 0.41f;
+        cfg.Tuning.RoadRumbleStrength = 1.35f;
+
+        // 2) chasehq (ArcadeRacing)
+        Assert.False(cfg.SwitchMameRomTuningProfile(activeKey, "chasehq"));
+        activeKey = AppConfig.BuildMameRomProfileKey("chasehq");
+        Assert.Equal(0.62f, cfg.Tuning.MasterGain, 3); // Inherited from base MAME, NOT outrun!
+        cfg.Tuning.MasterGain = 0.55f;
+        cfg.Tuning.BoostShakerIntensity = 1.65f;
+
+        // 3) aburner2 (CombatJet)
+        Assert.False(cfg.SwitchMameRomTuningProfile(activeKey, "aburner2", GameGenre.CombatJet));
+        activeKey = AppConfig.BuildMameRomProfileKey("aburner2");
+        Assert.Equal("mame_arcade_racing::aburner2", activeKey);
+        Assert.Equal(0.62f, cfg.Tuning.MasterGain, 3);
+        Assert.True(cfg.Tuning.UseSpaceRollFolding);
+        Assert.Equal(28f, cfg.Tuning.MaxPitchAngleDeg);
+        Assert.Equal(30f, cfg.Tuning.MaxRollAngleDeg);
+        Assert.Equal(2.6f, cfg.Tuning.MaxGForceClamp);
+        cfg.Tuning.MasterGain = 0.78f;
+        cfg.StickFfb.GunRecoilGain = 1.45f;
+
+        // 4) gforce2 (SpaceFlight)
+        Assert.False(cfg.SwitchMameRomTuningProfile(activeKey, "gforce2", GameGenre.SpaceFlight));
+        activeKey = AppConfig.BuildMameRomProfileKey("gforce2");
+        Assert.Equal("mame_arcade_racing::gforce2", activeKey);
+        Assert.Equal(0.62f, cfg.Tuning.MasterGain, 3);
+        Assert.True(cfg.Tuning.UseSpaceRollFolding);
+        Assert.Equal(25f, cfg.Tuning.MaxPitchAngleDeg);
+        Assert.Equal(26f, cfg.Tuning.MaxRollAngleDeg);
+        cfg.Tuning.MasterGain = 0.68f;
+        cfg.Impact.ButtKickerHitStrength = 1.55f;
+
+        // 5) shangon (ArcadeMotorcycle)
+        Assert.False(cfg.SwitchMameRomTuningProfile(activeKey, "shangon", GameGenre.ArcadeMotorcycle));
+        activeKey = AppConfig.BuildMameRomProfileKey("shangon");
+        Assert.Equal(0.62f, cfg.Tuning.MasterGain, 3);
+        Assert.False(cfg.Tuning.UseSpaceRollFolding);
+        Assert.Equal(16f, cfg.Tuning.MaxPitchAngleDeg);
+        Assert.Equal(28f, cfg.Tuning.MaxRollAngleDeg);
+        cfg.Tuning.MasterGain = 0.51f;
+        cfg.Tuning.RollGain = 1.25f;
+        cfg.SaveActiveGameTuningProfile(activeKey);
+
+        // Round-trip through AppConfig.Save / AppConfig.Load
+        string tempFile = Path.Combine(Path.GetTempPath(), $"mf_per_rom_test_{Guid.NewGuid():N}.json");
+        try
+        {
+            cfg.Save(tempFile);
+            var loaded = AppConfig.Load(tempFile);
+
+            // Switch back through all 5 ROMs and verify every independent slider survived intact!
+            Assert.True(loaded.SwitchMameRomTuningProfile(activeKey, "outrun", saveOutgoing: false));
+            Assert.Equal(0.41f, loaded.Tuning.MasterGain, 3);
+            Assert.Equal(1.35f, loaded.Tuning.RoadRumbleStrength, 3);
+
+            Assert.True(loaded.SwitchMameRomTuningProfile("mame_arcade_racing::outrun", "chasehq", saveOutgoing: false));
+            Assert.Equal(0.55f, loaded.Tuning.MasterGain, 3);
+            Assert.Equal(1.65f, loaded.Tuning.BoostShakerIntensity, 3);
+
+            Assert.True(loaded.SwitchMameRomTuningProfile("mame_arcade_racing::chasehq", "aburner2", saveOutgoing: false));
+            Assert.Equal(0.78f, loaded.Tuning.MasterGain, 3);
+            Assert.Equal(1.45f, loaded.StickFfb.GunRecoilGain, 3);
+            Assert.Equal(30f, loaded.Tuning.MaxRollAngleDeg, 3);
+
+            Assert.True(loaded.SwitchMameRomTuningProfile("mame_arcade_racing::aburner2", "gforce2", saveOutgoing: false));
+            Assert.Equal(0.68f, loaded.Tuning.MasterGain, 3);
+            Assert.Equal(1.55f, loaded.Impact.ButtKickerHitStrength, 3);
+
+            Assert.True(loaded.SwitchMameRomTuningProfile("mame_arcade_racing::gforce2", "shangon", saveOutgoing: false));
+            Assert.Equal(0.51f, loaded.Tuning.MasterGain, 3);
+            Assert.Equal(1.25f, loaded.Tuning.RollGain, 3);
+            Assert.Equal(28f, loaded.Tuning.MaxRollAngleDeg, 3);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // 5. Recursive MAME Plugin Installer (MamePluginInstallerService)
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public void MamePluginInstallerService_RecursiveInstallStalePruningIniEnableAndAdapterCount()
+    {
+        string repoRoot = ResolveRepoRoot();
+        string hooksRoot = Path.Combine(repoRoot, "hooks");
+
+        // Locate built SquadronsTelemetry.Windows.dll (matches current config first, then fallback)
+        bool isRelease = AppContext.BaseDirectory.Contains($"{Path.DirectorySeparatorChar}Release{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase);
+        string[] dllCandidates = isRelease
+            ? [
+                Path.Combine(repoRoot, "src", "SquadronsTelemetry.Windows", "bin", "Release", "net8.0-windows", "SquadronsTelemetry.Windows.dll"),
+                Path.Combine(repoRoot, "src", "SquadronsTelemetry.Windows", "bin", "Debug", "net8.0-windows", "SquadronsTelemetry.Windows.dll")
+              ]
+            : [
+                Path.Combine(repoRoot, "src", "SquadronsTelemetry.Windows", "bin", "Debug", "net8.0-windows", "SquadronsTelemetry.Windows.dll"),
+                Path.Combine(repoRoot, "src", "SquadronsTelemetry.Windows", "bin", "Release", "net8.0-windows", "SquadronsTelemetry.Windows.dll")
+              ];
+
+        string? windowsDll = dllCandidates.FirstOrDefault(File.Exists);
+        Assert.True(windowsDll != null, "SquadronsTelemetry.Windows.dll not found — build solution before running tests.");
+
+        Assembly winAsm = Assembly.LoadFrom(windowsDll);
+        Type? installerType = winAsm.GetType("SquadronsTelemetry.Windows.SimHub.MamePluginInstallerService");
+        Assert.NotNull(installerType);
+
+        // 1. CountBundledAdapters(hooksRoot) == 9 & GetBundledAdapterNames(hooksRoot)
+        MethodInfo countMethod = installerType.GetMethod("CountBundledAdapters", [typeof(string)])!;
+        MethodInfo namesMethod = installerType.GetMethod("GetBundledAdapterNames", [typeof(string)])!;
+        MethodInfo installMethod = installerType.GetMethod("InstallMamePlugin", [typeof(string), typeof(string)])!;
+        Assert.NotNull(countMethod);
+        Assert.NotNull(namesMethod);
+        Assert.NotNull(installMethod);
+
+        int adapterCount = (int)countMethod.Invoke(null, [hooksRoot])!;
+        Assert.Equal(9, adapterCount);
+
+        var adapterNames = ((IReadOnlyList<string>)namesMethod.Invoke(null, [hooksRoot])!).ToArray();
+        Assert.Equal(
+            new[] { "afterburner", "chasehq", "galaxyforce", "model2_racers", "outrun", "powerdrift", "spaceharrier", "starwars", "superhangon" },
+            adapterNames);
+
+        // 2. Full recursive install + stale .lua pruning + non-.lua & sibling plugin preservation + plugin.ini auto-enable
+        string tempMame = Path.Combine(Path.GetTempPath(), $"mf_mame_install_test_{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(tempMame);
+
+            // Seed pre-existing stale .lua adapter, non-.lua user note inside games/, sibling plugin, and disabled plugin.ini
+            string existingGamesDir = Path.Combine(tempMame, "plugins", "simhub_bridge", "games");
+            string siblingDir = Path.Combine(tempMame, "plugins", "hiscore");
+            Directory.CreateDirectory(existingGamesDir);
+            Directory.CreateDirectory(siblingDir);
+
+            string staleLua = Path.Combine(existingGamesDir, "obsolete_adapter.lua");
+            string userNote = Path.Combine(existingGamesDir, "README.txt");
+            string siblingLua = Path.Combine(siblingDir, "init.lua");
+            string pluginIni = Path.Combine(tempMame, "plugin.ini");
+
+            File.WriteAllText(staleLua, "-- stale");
+            File.WriteAllText(userNote, "keep me");
+            File.WriteAllText(siblingLua, "-- sibling plugin");
+            File.WriteAllText(pluginIni, "# MAME plugins\nhiscore 1\nsimhub_bridge 0\ncheat 1\n");
+
+            object result = installMethod.Invoke(null, [tempMame, hooksRoot])!;
+            bool success = (bool)result.GetType().GetProperty("Success")!.GetValue(result)!;
+            string message = (string)result.GetType().GetProperty("Message")!.GetValue(result)!;
+
+            Assert.True(success, $"InstallMamePlugin failed: {message}");
+            Assert.Contains("9 game adapters", message);
+            Assert.Contains("Removed 1 stale game adapter", message);
+
+            string dstPlugin = Path.Combine(tempMame, "plugins", "simhub_bridge");
+            Assert.True(File.Exists(Path.Combine(dstPlugin, "init.lua")));
+            Assert.True(File.Exists(Path.Combine(dstPlugin, "plugin.json")));
+
+            foreach (string name in adapterNames)
+                Assert.True(File.Exists(Path.Combine(existingGamesDir, $"{name}.lua")), $"Missing copied adapter {name}.lua");
+
+            // Stale .lua pruned; non-.lua & sibling plugin untouched!
+            Assert.False(File.Exists(staleLua), "Stale *.lua in simhub_bridge/games must be pruned");
+            Assert.True(File.Exists(userNote), "Non-.lua files in simhub_bridge/games must be preserved");
+            Assert.True(File.Exists(siblingLua), "Sibling plugins must NEVER be touched");
+
+            // plugin.ini updated cleanly
+            string iniAfter = File.ReadAllText(pluginIni);
+            Assert.Contains("simhub_bridge             1", iniAfter);
+            Assert.DoesNotContain("simhub_bridge 0", iniAfter);
+            Assert.Contains("hiscore 1", iniAfter);
+            Assert.Contains("cheat 1", iniAfter);
+
+            // Missing MAME folder rejected safely
+            object badResult = installMethod.Invoke(null, [Path.Combine(tempMame, "nonexistent_dir"), hooksRoot])!;
+            Assert.False((bool)badResult.GetType().GetProperty("Success")!.GetValue(badResult)!);
+        }
+        finally
+        {
+            if (Directory.Exists(tempMame))
+                Directory.Delete(tempMame, recursive: true);
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // 6. Modular MAME Lua Adapter Audit Test
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public void ModularMameLuaPlugin_ManifestAndAllNineAdapters_ExistWithVerifiedTagsAndZeroCpuRamReads()
+    {
+        string repoRoot = ResolveRepoRoot();
+        string pluginRoot = Path.Combine(repoRoot, "hooks", "mame", "simhub_bridge");
+        string initPath = Path.Combine(pluginRoot, "init.lua");
+        string manifestPath = Path.Combine(pluginRoot, "plugin.json");
+        string gamesDir = Path.Combine(pluginRoot, "games");
+
+        Assert.True(File.Exists(initPath));
+        Assert.True(File.Exists(manifestPath));
+        Assert.True(Directory.Exists(gamesDir));
+
+        // Verify plugin.json version == "3.0.0"
+        using (var doc = JsonDocument.Parse(File.ReadAllText(manifestPath)))
+        {
+            var plugin = doc.RootElement.GetProperty("plugin");
+            Assert.Equal("simhub_bridge", plugin.GetProperty("name").GetString());
+            Assert.Equal("3.0.0", plugin.GetProperty("version").GetString());
+        }
+
+        // Verify exact 9 modular adapters exist and have verified MAME driver tags/outputs
+        var expectedAdapters = new Dictionary<string, string[]>
+        {
+            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp"],
+            ["chasehq.lua"]       = [":DSWA", ":STEER", ":STICKX", ":STICKY", "genout5", "genout6", "genout7", "nightstr"],
+            ["afterburner.lua"]   = [":mainpcb:ADC0", ":ADC.5", "left_motor_position_nor", "right_motor_position_nor", "crash_lamp", "P1_Gun_Recoil"],
+            ["galaxyforce.lua"]   = [":ADC.0", ":ADC.1", ":ADC.2", ":GENERAL", "gforce2"],
+            ["spaceharrier.lua"]  = [":ADC0", ":ADC1", ":SERVICE", "sharrier"],
+            ["superhangon.lua"]   = [":ADC.0", ":ADC0", ":SERVICE", ":UNKNOWN", "shangon", "enduror", "gprider", "abcop"],
+            ["powerdrift.lua"]    = ["bank_motor_position", "vibration_motor", "upright_wheel_motor", "MA_Steering_Wheel_motor", "pdrift", "smgp"],
+            ["starwars.lua"]      = [":STICKX", ":STICKY", ":IN0", ":IN1", "led0", "starwars", "esb"],
+            ["model2_racers.lua"] = [":STEER", ":ACCEL", ":BRAKE", ":IN1", ":IN2", "daytona", "srally", "indy500", "stcc", "sgt24h", "overrev"]
+        };
+
+        string[] actualLuaFiles = Directory.GetFiles(gamesDir, "*.lua").Select(Path.GetFileName).OrderBy(n => n).ToArray()!;
+        Assert.Equal(expectedAdapters.Keys.OrderBy(n => n).ToArray(), actualLuaFiles);
+
+        string[] forbiddenRamTokens = ["0x6080D", "0x60A00", "0x60A16", "0x60A18", "read_u8", "read_u16", "read_i8", "read_i16", "read_u32", "spaces["];
+
+        // Audit init.lua + all 9 games/*.lua for zero unverified CPU RAM reads
+        string initContent = File.ReadAllText(initPath);
+        Assert.Contains("3.0.0", initContent);
+        Assert.Contains("universal", initContent);
+        foreach (string bad in forbiddenRamTokens)
+            Assert.DoesNotContain(bad, initContent, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var (fileName, requiredTokens) in expectedAdapters)
+        {
+            string fullPath = Path.Combine(gamesDir, fileName);
+            string content = File.ReadAllText(fullPath);
+
+            foreach (string bad in forbiddenRamTokens)
+                Assert.DoesNotContain(bad, content, StringComparison.OrdinalIgnoreCase);
+
+            foreach (string token in requiredTokens)
+                Assert.Contains(token, content);
+
+            Assert.Contains("return adapter", content);
+        }
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static void AssertAllFinite(TelemetryFrame f)
+    {
+        Assert.True(float.IsFinite(f.YawDegrees));
+        Assert.True(float.IsFinite(f.PitchDegrees));
+        Assert.True(float.IsFinite(f.RollDegrees));
+        Assert.True(float.IsFinite(f.YawRateDegPerSec));
+        Assert.True(float.IsFinite(f.PitchRateDegPerSec));
+        Assert.True(float.IsFinite(f.RollRateDegPerSec));
+        Assert.True(float.IsFinite(f.LocalSurgeMs2));
+        Assert.True(float.IsFinite(f.LocalSwayMs2));
+        Assert.True(float.IsFinite(f.LocalHeaveMs2));
+        Assert.True(double.IsFinite(f.PositionNorth));
+        Assert.True(double.IsFinite(f.PositionEast));
+        Assert.True(double.IsFinite(f.PositionUp));
+        Assert.True(float.IsFinite(f.SpeedKmh));
+        Assert.True(float.IsFinite(f.EngineRpm));
+    }
+
+    private static async Task<bool> WaitUntilAsync(Func<bool> predicate, int timeoutMs)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (predicate())
+                return true;
+            await Task.Delay(25);
+        }
+        return predicate();
+    }
+}
