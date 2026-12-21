@@ -406,4 +406,89 @@ public sealed class HookAndSourceProtocolTests
             }
         }
     }
+
+    [Fact]
+    public void MameTcpBridgeSource_TracksRawPayload_PacketCount_AndParseErrors()
+    {
+        using var src = new MameTcpBridgeSource(() => new HookSettings());
+        DateTime t0 = DateTime.UtcNow;
+
+        string validJson = """{"rom":"outrun","inputs":"steer+gas+brake+gear(tog)+bank_pos","in_game":true,"speed_kmh":-1.0,"speed_norm":0.78,"steer":0.45,"throttle":0.95,"brake":0.0,"road_curve":-0.35,"gear":"2","skid":0.25,"offroad":0.40,"crash":0.0,"ffb":0.40,"vib_motor":1.00,"bank_dir":1,"bank_spd":4,"bank_pos":-0.30,"brake_lamp":0}""";
+        Assert.True(src.IngestJsonLine(validJson, t0));
+        Assert.Equal(validJson, src.LastRawPayload);
+        Assert.Equal(1, src.PacketsReceived);
+        Assert.Equal(0, src.ParseErrorCount);
+
+        var frame = src.Sample(0.016f);
+        Assert.True(frame.IsDataValid);
+        Assert.True(frame.IsSessionRunning);
+        Assert.InRange(frame.SpeedKmh, 220f, 235f);
+        Assert.Equal("2", frame.Gear);
+        Assert.Equal("steer+gas+brake+gear(tog)+bank_pos", src.DetectedInputsSummary);
+
+        // Malformed payload increments ParseErrorCount without clobbering PacketsReceived
+        Assert.False(src.IngestJsonLine("{not-valid-json", t0.AddMilliseconds(20)));
+        Assert.Equal(1, src.PacketsReceived);
+        Assert.Equal(1, src.ParseErrorCount);
+        Assert.Equal("{not-valid-json", src.LastRawPayload);
+
+        src.Stop();
+        Assert.Equal(string.Empty, src.LastRawPayload);
+        Assert.Equal(0, src.PacketsReceived);
+        Assert.Equal(0, src.ParseErrorCount);
+    }
+
+    [Fact]
+    public void ExternalHookUdpSource_TracksRawPayload_PacketCount_AndParseErrors()
+    {
+        var ac7 = GameProfileCatalog.GetById("ace_combat_7");
+        using var src = new ExternalHookUdpSource(() => new HookSettings(), () => ac7);
+        DateTime t0 = DateTime.UtcNow;
+
+        string validJson = """{"game":"Ace Combat 7","vehicle":"F-22A Raptor","in_game":true,"paused":false,"pitch":-12.5,"roll":35.0,"yaw":180.0,"speed_kmh":920.0,"throttle":0.88,"boost":true}""";
+        Assert.True(src.IngestJsonPacket(validJson, t0));
+        Assert.Equal(validJson, src.LastRawPayload);
+        Assert.Equal(1, src.PacketsReceived);
+        Assert.Equal(0, src.ParseErrorCount);
+
+        Assert.False(src.IngestJsonPacket("[1,2,3]", t0.AddMilliseconds(16)));
+        Assert.Equal(1, src.PacketsReceived);
+        Assert.Equal(1, src.ParseErrorCount);
+        Assert.Equal("[1,2,3]", src.LastRawPayload);
+
+        src.Stop();
+        Assert.Equal(string.Empty, src.LastRawPayload);
+        Assert.Equal(0, src.PacketsReceived);
+        Assert.Equal(0, src.ParseErrorCount);
+    }
+
+    [Fact]
+    public void MameOutRunLuaPlugin_UsesVerifiedSegaOrunPortsAndOutputs_WithNoUnverifiedRamAddresses()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string luaPath = Path.Combine(repoRoot, "hooks", "mame", "simhub_bridge", "init.lua");
+        Assert.True(File.Exists(luaPath), $"Missing MAME Lua script at {luaPath}");
+        string lua = File.ReadAllText(luaPath);
+
+        // Must NOT contain unverified 68000 RAM addresses that could freeze in_game=false
+        Assert.DoesNotContain("0x6080D", lua, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("0x60A00", lua, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("0x60A16", lua, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("0x60A18", lua, StringComparison.OrdinalIgnoreCase);
+
+        // Must bind verified MAME segaorun.cpp ports & outputs
+        Assert.Contains(":ADC.0", lua);
+        Assert.Contains(":ADC.1", lua);
+        Assert.Contains(":ADC.2", lua);
+        Assert.Contains(":ADC.3", lua);
+        Assert.Contains(":SERVICE", lua);
+        Assert.Contains("Vibration_motor", lua);
+        Assert.Contains("Bank_Motor_Direction", lua);
+        Assert.Contains("Bank_Motor_Speed", lua);
+        Assert.Contains("Brake_lamp", lua);
+
+        // Must distinguish Bank_Motor_Direction 1 (left) vs 2 (right) rather than treating all non-zero as +1
+        Assert.Contains("bank_dir == 2", lua);
+        Assert.Contains("gear_is_toggle", lua);
+    }
 }

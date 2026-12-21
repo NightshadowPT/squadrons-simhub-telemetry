@@ -414,12 +414,13 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- RIGHT COLUMN: 6DOF Readouts + Waveforms + Test Rig Panel -->
+            <!-- RIGHT COLUMN: 6DOF Readouts + Waveforms + Incoming Hook Monitor + Test Rig Panel -->
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
@@ -480,7 +481,7 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" Text="LIVE G-FORCE TELEMETRY STREAM (SURGE / SWAY / HEAVE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
-                        <controls:TelemetryWaveformControl x:Name="ForcesWaveform" Grid.Row="1" Mode="Forces" MinHeight="100"/>
+                        <controls:TelemetryWaveformControl x:Name="ForcesWaveform" Grid.Row="1" Mode="Forces" MinHeight="85"/>
                     </Grid>
                 </Border>
 
@@ -492,12 +493,147 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" Text="LIVE ORIENTATION TELEMETRY STREAM (PITCH / ROLL / YAW RATE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
-                        <controls:TelemetryWaveformControl x:Name="AnglesWaveform" Grid.Row="1" Mode="Angles" MinHeight="100"/>
+                        <controls:TelemetryWaveformControl x:Name="AnglesWaveform" Grid.Row="1" Mode="Angles" MinHeight="85"/>
                     </Grid>
                 </Border>
 
+                <!-- Incoming Hook Monitor (Shows raw pre-filter values arriving at TelemetryEngine even during Safe Standby!) -->
+                <Border Grid.Row="3" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="10,8">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="INCOMING HOOK MONITOR (RAW ENGINE INPUT)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center"/>
+                                <Border CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="#7C2D12"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HookRxStateLevel}" Value="Receiving">
+                                                    <Setter Property="Background" Value="#14532D"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding HookRxStateLevel}" Value="Paused">
+                                                    <Setter Property="Background" Value="#78350F"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding HookRxBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="{Binding HookMonitorFreezeButtonText}"
+                                        Command="{Binding ToggleHookMonitorFreezeCommand}"
+                                        Padding="8,2" FontSize="10" Margin="0,0,6,0"
+                                        ToolTip="Pause live updates on this monitor so you can read or copy raw incoming packets.">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsHookMonitorFrozen}" Value="True">
+                                                    <Setter Property="Background" Value="#B45309"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Content="Copy Raw"
+                                        Command="{Binding CopyHookRawPayloadCommand}"
+                                        Padding="8,2" FontSize="10"
+                                        ToolTip="Copy the latest raw incoming hook packet/sample to the clipboard."/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock Text="{Binding HookRxTransportSummary}"
+                                       FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentAmberBrush}"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock DockPanel.Dock="Right"
+                                       Text="{Binding RawSessionFlagsText}"
+                                       FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"
+                                       Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+
+                        <!-- Raw Pre-Filter Channels Grid -->
+                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="8,5" Margin="0,0,0,6">
+                            <StackPanel>
+                                <UniformGrid Columns="6">
+                                    <StackPanel>
+                                        <TextBlock Text="RAW PITCH" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawPitchDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="RAW ROLL" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawRollDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="RAW YAW" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawYawDeg, StringFormat='{}{0:000.0}°'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentGreenBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="RAW SURGE" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawSurgeG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="RAW SWAY" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawSwayG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="RAW HEAVE" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawHeaveG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentGreenBrush}"/>
+                                    </StackPanel>
+                                </UniformGrid>
+
+                                <UniformGrid Columns="5" Margin="0,5,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="RAW SPEED" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawSpeedKmh, StringFormat='{}{0:F1} km/h'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="THR / BRK" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding RawThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentGreenBrush}"/>
+                                            <TextBlock Text=" / " Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
+                                            <TextBlock Text="{Binding RawBrakePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentRedBrush}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="RAW RPM / GEAR" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding RawEngineRpm, StringFormat='{}{0:F0}'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentOrangeBrush}"/>
+                                            <TextBlock Text="{Binding RawGearText, StringFormat=' [G{0}]'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="RAW YAW RATE" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawYawRate, StringFormat='{}{0:+0.0;-0.0;0.0} °/s'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="RAW EVENTS" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawEventsSummaryText}" Style="{StaticResource MonoValue}" FontSize="10" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Raw Wire / Hook Payload Stream -->
+                        <TextBox Text="{Binding HookRawPayloadText, Mode=OneWay}"
+                                 IsReadOnly="True"
+                                 FontFamily="{StaticResource MonoFont}"
+                                 FontSize="10"
+                                 Background="#070B11"
+                                 Foreground="{StaticResource AccentCyanBrush}"
+                                 BorderBrush="{StaticResource BorderBrushSubtle}"
+                                 Padding="6,4"
+                                 HorizontalScrollBarVisibility="Auto"
+                                 VerticalScrollBarVisibility="Disabled"
+                                 ToolTip="Exact raw incoming JSON line (MAME/UDP) or raw sampled hook state arriving at TelemetryEngine before filters/standby."/>
+                    </StackPanel>
+                </Border>
+
                 <!-- Test Rig Controls (visible ONLY when Test Rig Mode is toggled ON) -->
-                <Border Grid.Row="3" Style="{StaticResource HudCard}" BorderBrush="{StaticResource AccentAmberBrush}" Visibility="{Binding IsTestRigMode, Converter={StaticResource BoolToVis}}">
+                <Border Grid.Row="4" Style="{StaticResource HudCard}" BorderBrush="{StaticResource AccentAmberBrush}" Visibility="{Binding IsTestRigMode, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,6">
                             <TextBlock Text="TEST RIG MODE MANEUVER" Foreground="{StaticResource AccentAmberBrush}" FontWeight="Bold" FontSize="11" VerticalAlignment="Center"/>

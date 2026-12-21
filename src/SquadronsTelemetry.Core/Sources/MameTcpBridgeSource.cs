@@ -29,6 +29,9 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private bool _clientConnected;
     private string _activeRom = string.Empty;
     private string _detectedInputs = string.Empty;
+    private string _lastRawPayload = string.Empty;
+    private long _packetsReceived;
+    private long _parseErrorCount;
     private readonly Queue<DateTime> _packetTimestamps = new();
     private float _prevSpeedMps;
     private float _headingDeg;
@@ -116,6 +119,39 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         }
     }
 
+    public string LastRawPayload
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _lastRawPayload;
+            }
+        }
+    }
+
+    public long PacketsReceived
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _packetsReceived;
+            }
+        }
+    }
+
+    public long ParseErrorCount
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _parseErrorCount;
+            }
+        }
+    }
+
     public void Start()
     {
         Stop();
@@ -155,6 +191,9 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             _lastPacketUtc = DateTime.MinValue;
             _activeRom = string.Empty;
             _detectedInputs = string.Empty;
+            _lastRawPayload = string.Empty;
+            _packetsReceived = 0;
+            _parseErrorCount = 0;
             _latest = new MamePacket();
             _packetTimestamps.Clear();
         }
@@ -177,12 +216,22 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         if (string.IsNullOrWhiteSpace(line))
             return false;
 
+        string trimmed = line.Trim();
+        string capturedRaw = trimmed.Length > 1024 ? trimmed[..1024] + "..." : trimmed;
+
         try
         {
-            using var doc = JsonDocument.Parse(line);
+            using var doc = JsonDocument.Parse(trimmed);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
+            {
+                lock (_sync)
+                {
+                    _lastRawPayload = capturedRaw;
+                    _parseErrorCount++;
+                }
                 return false;
+            }
 
             string currentRom;
             string currentInputs;
@@ -224,6 +273,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 _latest = pkt;
                 _activeRom = pkt.Rom;
                 _detectedInputs = pkt.Inputs;
+                _lastRawPayload = capturedRaw;
+                _packetsReceived++;
                 _lastPacketUtc = timestampUtc;
                 _clientConnected = true;
                 _packetTimestamps.Enqueue(timestampUtc);
@@ -233,6 +284,11 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         }
         catch
         {
+            lock (_sync)
+            {
+                _lastRawPayload = capturedRaw;
+                _parseErrorCount++;
+            }
             return false;
         }
     }

@@ -34,6 +34,9 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
     private DateTime _prevPacketUtc;
     private string _lastGameName = string.Empty;
     private string _lastVehicleName = string.Empty;
+    private string _lastRawPayload = string.Empty;
+    private long _packetsReceived;
+    private long _parseErrorCount;
     private readonly Queue<DateTime> _packetTimestamps = new();
 
     public ExternalHookUdpSource(
@@ -116,6 +119,39 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
         }
     }
 
+    public string LastRawPayload
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _lastRawPayload;
+            }
+        }
+    }
+
+    public long PacketsReceived
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _packetsReceived;
+            }
+        }
+    }
+
+    public long ParseErrorCount
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _parseErrorCount;
+            }
+        }
+    }
+
     public void Start()
     {
         Stop();
@@ -159,6 +195,9 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
         {
             _hasPreviousVel = false;
             _lastPacketUtc = DateTime.MinValue;
+            _lastRawPayload = string.Empty;
+            _packetsReceived = 0;
+            _parseErrorCount = 0;
             _packetTimestamps.Clear();
         }
     }
@@ -228,12 +267,22 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
         if (string.IsNullOrWhiteSpace(json))
             return false;
 
+        string trimmed = json.Trim();
+        string capturedRaw = trimmed.Length > 1024 ? trimmed[..1024] + "..." : trimmed;
+
         try
         {
-            using var doc = JsonDocument.Parse(json);
+            using var doc = JsonDocument.Parse(trimmed);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
+            {
+                lock (_sync)
+                {
+                    _lastRawPayload = capturedRaw;
+                    _parseErrorCount++;
+                }
                 return false;
+            }
 
             var profile = _getGameProfile();
 
@@ -393,6 +442,8 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
                 _lastPacketUtc = timestampUtc;
                 _lastGameName = gameLabel;
                 _lastVehicleName = vehicleName;
+                _lastRawPayload = capturedRaw;
+                _packetsReceived++;
                 _packetTimestamps.Enqueue(timestampUtc);
                 PrunePacketTimestampsLocked(timestampUtc);
 
@@ -416,6 +467,11 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
         }
         catch
         {
+            lock (_sync)
+            {
+                _lastRawPayload = capturedRaw;
+                _parseErrorCount++;
+            }
             return false;
         }
     }

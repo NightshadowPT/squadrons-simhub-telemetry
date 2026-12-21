@@ -457,4 +457,168 @@ public sealed partial class MainViewModel
         _engine.TriggerTestStickMissileKick();
         SaveBanner = "Testing MOZA AB9 / Stick FFB — Missile Ejection & Rocket Whoosh!";
     }
+
+    // ── Live Incoming Hook Receiver Monitor (Pre-Filter Raw Telemetry) ───────
+    public bool IsHookMonitorFrozen => _isHookMonitorFrozen;
+    public string HookMonitorFreezeButtonText => _isHookMonitorFrozen ? "Frozen (Resume)" : "Live (Freeze)";
+
+    public string HookRxStateLevel
+    {
+        get
+        {
+            if (!_liveRawFrame.IsDataValid)
+                return "Waiting";
+            if (_liveRawFrame.IsSessionPaused || !_liveRawFrame.IsSessionRunning)
+                return "Paused";
+            return "Receiving";
+        }
+    }
+
+    public string HookRxBadgeText => HookRxStateLevel switch
+    {
+        "Receiving" => "RECEIVING",
+        "Paused" => "PAUSED / MENU",
+        _ => "WAITING"
+    };
+
+    public string HookRxTransportSummary
+    {
+        get
+        {
+            return _liveRawFrame.SourceMode switch
+            {
+                TelemetrySourceMode.MameTcpHook => _mameSource.IsHookConnected
+                    ? $"MAME TCP :{Config.Hooks.MameTcpPort}  •  ROM: {_mameSource.ActiveRomName}  •  {_mameSource.PacketRateHz:F1} Hz  •  {_mameSource.PacketsReceived:N0} pkts  •  Inputs: {_mameSource.DetectedInputsSummary}" +
+                      (_mameSource.ParseErrorCount > 0 ? $"  •  Err: {_mameSource.ParseErrorCount}" : string.Empty)
+                    : $"MAME TCP 127.0.0.1:{Config.Hooks.MameTcpPort}  •  Waiting for MAME plugin  •  {_mameSource.PacketsReceived:N0} pkts",
+                TelemetrySourceMode.ExternalHookUdp => _externalUdpSource.IsHookConnected
+                    ? $"External UDP :{Config.Hooks.ExternalUdpPort}  •  {_externalUdpSource.LastGameName} ({_externalUdpSource.LastVehicleName})  •  {_externalUdpSource.PacketRateHz:F1} Hz  •  {_externalUdpSource.PacketsReceived:N0} pkts" +
+                      (_externalUdpSource.ParseErrorCount > 0 ? $"  •  Err: {_externalUdpSource.ParseErrorCount}" : string.Empty)
+                    : $"External UDP 127.0.0.1:{Config.Hooks.ExternalUdpPort}  •  Waiting for game hook  •  {_externalUdpSource.PacketsReceived:N0} pkts",
+                TelemetrySourceMode.MemoryReader => $"Direct Memory Reader  •  {(_liveRawFrame.IsDataValid ? "Locked" : "Searching")}  •  {MemoryAttachedInfo}",
+                TelemetrySourceMode.ControllerPhysics => $"Controller Physics  •  {RawInputDeviceName}  •  {_selectedGameProfile.DisplayName}",
+                TelemetrySourceMode.TestSimulator => $"Test Rig Simulator  •  Maneuver: {ActiveManeuver}",
+                _ => _liveRawFrame.SourceMode.ToString()
+            };
+        }
+    }
+
+    public double RawPitchDeg => _liveRawFrame.PitchDegrees;
+    public double RawRollDeg => _liveRawFrame.RollDegrees;
+    public double RawYawDeg => _liveRawFrame.YawDegrees;
+    public double RawPitchRate => _liveRawFrame.PitchRateDegPerSec;
+    public double RawRollRate => _liveRawFrame.RollRateDegPerSec;
+    public double RawYawRate => _liveRawFrame.YawRateDegPerSec;
+    public double RawSurgeG => _liveRawFrame.LocalSurgeMs2 / 9.80665;
+    public double RawSwayG => _liveRawFrame.LocalSwayMs2 / 9.80665;
+    public double RawHeaveG => _liveRawFrame.LocalHeaveMs2 / 9.80665;
+    public double RawSpeedKmh => _liveRawFrame.SpeedKmh;
+    public double RawThrottlePct => _liveRawFrame.Throttle * 100.0;
+    public double RawBrakePct => _liveRawFrame.Brake * 100.0;
+    public double RawEngineRpm => _liveRawFrame.EngineRpm;
+    public string RawGearText => string.IsNullOrWhiteSpace(_liveRawFrame.Gear) ? "1" : _liveRawFrame.Gear;
+
+    public string RawSessionFlagsText =>
+        $"Valid: {(_liveRawFrame.IsDataValid ? "YES" : "NO")}  •  Running: {(_liveRawFrame.IsSessionRunning ? "YES" : "NO")}  •  Paused: {(_liveRawFrame.IsSessionPaused ? "YES" : "NO")}  •  Vehicle: {_liveRawFrame.VehicleName}";
+
+    public string RawEventsSummaryText
+    {
+        get
+        {
+            var flags = new List<string>(6);
+            if (_liveRawFrame.BoostActive) flags.Add("BOOST");
+            if (_liveRawFrame.SkidIntensity > 0.05f) flags.Add($"SKID {_liveRawFrame.SkidIntensity * 100f:F0}%");
+            else if (_liveRawFrame.DriftActive) flags.Add("DRIFT");
+            if (_liveRawFrame.OffRoadIntensity > 0.05f) flags.Add($"OFF-ROAD {_liveRawFrame.OffRoadIntensity * 100f:F0}%");
+            if (_liveRawFrame.CrashImpact > 0.05f) flags.Add($"CRASH {_liveRawFrame.CrashImpact * 100f:F0}%");
+            if (_liveRawFrame.WeaponsFiring) flags.Add("GUNS");
+            if (_liveRawFrame.MissileFired) flags.Add("MISSILE");
+            if (_liveRawFrame.HitImpactIntensity > 0.05f) flags.Add($"HIT {_liveRawFrame.HitImpactIntensity * 100f:F0}%");
+            return flags.Count > 0 ? string.Join(" · ", flags) : "None";
+        }
+    }
+
+    public string HookRawPayloadText
+    {
+        get
+        {
+            if (_isHookMonitorFrozen)
+                return _frozenRawPayload;
+
+            return BuildCurrentHookRawPayloadText();
+        }
+    }
+
+    public string MameLatestRawJsonText => string.IsNullOrWhiteSpace(_mameSource.LastRawPayload)
+        ? $"Waiting for JSON lines on TCP 127.0.0.1:{Config.Hooks.MameTcpPort}..."
+        : _mameSource.LastRawPayload;
+
+    public string ExternalHookLatestRawJsonText => string.IsNullOrWhiteSpace(_externalUdpSource.LastRawPayload)
+        ? $"Waiting for JSON packets on UDP 127.0.0.1:{Config.Hooks.ExternalUdpPort}..."
+        : _externalUdpSource.LastRawPayload;
+
+    private string BuildCurrentHookRawPayloadText()
+    {
+        switch (_liveRawFrame.SourceMode)
+        {
+            case TelemetrySourceMode.MameTcpHook:
+                return MameLatestRawJsonText;
+
+            case TelemetrySourceMode.ExternalHookUdp:
+                return ExternalHookLatestRawJsonText;
+
+            case TelemetrySourceMode.MemoryReader:
+                return $"[Memory] Valid={_liveRawFrame.IsDataValid} Running={_liveRawFrame.IsSessionRunning} | " +
+                       $"Pitch={_liveRawFrame.PitchDegrees:+0.0;-0.0;0.0}° Roll={_liveRawFrame.RollDegrees:+0.0;-0.0;0.0}° Yaw={_liveRawFrame.YawDegrees:000.0}° | " +
+                       $"G=({_liveRawFrame.LocalSurgeMs2 / 9.80665f:+0.00;-0.00;0.00}, {_liveRawFrame.LocalSwayMs2 / 9.80665f:+0.00;-0.00;0.00}, {_liveRawFrame.LocalHeaveMs2 / 9.80665f:+0.00;-0.00;0.00}) | " +
+                       $"Speed={_liveRawFrame.SpeedKmh:F1} km/h | {_liveRawFrame.StatusMessage}";
+
+            case TelemetrySourceMode.ControllerPhysics:
+                return $"[Controls: {RawInputDeviceName}] Pitch={_liveInput.Pitch:+0.00;-0.00;0.00} Roll={_liveInput.Roll:+0.00;-0.00;0.00} Yaw={_liveInput.Yaw:+0.00;-0.00;0.00} " +
+                       $"Thr={_liveInput.Throttle * 100f:F0}% Brk={_liveInput.Brake * 100f:F0}% | " +
+                       $"Fire={(_liveInput.PrimaryFireHeld ? 1 : 0)} Aux={(_liveInput.AuxFireHeld ? 1 : 0)} Boost={(_liveInput.BoostHeld ? 1 : 0)} Drift={(_liveInput.DriftHeld ? 1 : 0)} | " +
+                       $"Btns: {RawPressedButtonsText}";
+
+            default:
+                return $"[{_liveRawFrame.SourceMode}] Pitch={_liveRawFrame.PitchDegrees:+0.0;-0.0;0.0}° Roll={_liveRawFrame.RollDegrees:+0.0;-0.0;0.0}° Yaw={_liveRawFrame.YawDegrees:000.0}° | " +
+                       $"G=({_liveRawFrame.LocalSurgeMs2 / 9.80665f:+0.00;-0.00;0.00}, {_liveRawFrame.LocalSwayMs2 / 9.80665f:+0.00;-0.00;0.00}, {_liveRawFrame.LocalHeaveMs2 / 9.80665f:+0.00;-0.00;0.00}) | " +
+                       $"Speed={_liveRawFrame.SpeedKmh:F1} km/h | {_liveRawFrame.StatusMessage}";
+        }
+    }
+
+    private void ToggleHookMonitorFreeze()
+    {
+        if (!_isHookMonitorFrozen)
+        {
+            _frozenRawPayload = BuildCurrentHookRawPayloadText();
+            _isHookMonitorFrozen = true;
+            SaveBanner = "Hook monitor frozen — inspect or copy raw incoming telemetry.";
+        }
+        else
+        {
+            _isHookMonitorFrozen = false;
+            SaveBanner = "Hook monitor resumed live updates.";
+        }
+
+        OnPropertyChanged(nameof(IsHookMonitorFrozen));
+        OnPropertyChanged(nameof(HookMonitorFreezeButtonText));
+        OnPropertyChanged(nameof(HookRawPayloadText));
+    }
+
+    private void CopyHookRawPayload()
+    {
+        try
+        {
+            string text = HookRawPayloadText;
+            if (!string.IsNullOrEmpty(text))
+            {
+                Clipboard.SetText(text);
+                SaveBanner = "Copied raw incoming hook payload to clipboard.";
+            }
+        }
+        catch
+        {
+            SaveBanner = "Could not access clipboard — select and press Ctrl+C in the payload box.";
+        }
+    }
 }

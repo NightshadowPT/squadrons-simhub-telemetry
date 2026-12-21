@@ -183,6 +183,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         ExportProfileCommand = new RelayCommand(ExportProfileToJsonFile);
         ImportProfileCommand = new RelayCommand(ImportProfileFromJsonFile);
         ExportDiagnosticTraceCommand = new RelayCommand(ExportDiagnosticTrace);
+        ToggleHookMonitorFreezeCommand = new RelayCommand(ToggleHookMonitorFreeze);
+        CopyHookRawPayloadCommand = new RelayCommand(CopyHookRawPayload);
         TestEngineSweepCommand = new RelayCommand(TriggerTestEngineSweep);
         TestGunBurstCommand = new RelayCommand(TriggerTestGunBurst);
         TestMissileLaunchCommand = new RelayCommand(TriggerTestMissileLaunch);
@@ -608,6 +610,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand ExportProfileCommand { get; }
     public RelayCommand ImportProfileCommand { get; }
     public RelayCommand ExportDiagnosticTraceCommand { get; }
+    public RelayCommand ToggleHookMonitorFreezeCommand { get; }
+    public RelayCommand CopyHookRawPayloadCommand { get; }
     public RelayCommand TestEngineSweepCommand { get; }
     public RelayCommand TestGunBurstCommand { get; }
     public RelayCommand TestMissileLaunchCommand { get; }
@@ -642,6 +646,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand OpenHooksFolderCommand { get; }
 
     // ── Live Telemetry Snapshot Properties (Refreshed by UI Timer) ────────────
+    private TelemetryFrame _liveRawFrame = new();
+    private bool _isHookMonitorFrozen;
+    private string _frozenRawPayload = string.Empty;
     private TelemetryFrame _liveFrame = new();
     private UdpSenderStats _udpStats = new();
     private FlightControlInput _liveInput = new();
@@ -799,7 +806,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         // Refresh 10 Hz cached foreground window state on UI thread (keeps Win32 completely off the 100 Hz telemetry loop)
         UpdateForegroundFocusCache();
 
-        var (_, processed, stats) = _engine.GetSnapshot();
+        var (raw, processed, stats) = _engine.GetSnapshot();
+        if (!_isHookMonitorFrozen)
+            _liveRawFrame = raw;
         _liveFrame = processed;
         _udpStats = stats;
         _liveInput = _flightModelSource.LastInput;
@@ -907,17 +916,43 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(ImpactLastHitReason));
         OnPropertyChanged(nameof(ImpactShieldRegionSummary));
 
-        // Live Hook Diagnostics
+        // Live Hook Diagnostics & Incoming Hook Receiver Monitor
         OnPropertyChanged(nameof(IsMameHookConnected));
         OnPropertyChanged(nameof(MameActiveRomName));
         OnPropertyChanged(nameof(MamePacketRateText));
         OnPropertyChanged(nameof(MameDetectedInputsSummary));
         OnPropertyChanged(nameof(MameHookStatusText));
+        OnPropertyChanged(nameof(MameLatestRawJsonText));
         OnPropertyChanged(nameof(IsExternalHookConnected));
         OnPropertyChanged(nameof(ExternalHookLastGameName));
         OnPropertyChanged(nameof(ExternalHookLastVehicleName));
         OnPropertyChanged(nameof(ExternalHookPacketRateText));
         OnPropertyChanged(nameof(ExternalHookStatusText));
+        OnPropertyChanged(nameof(ExternalHookLatestRawJsonText));
+
+        if (!_isHookMonitorFrozen)
+        {
+            OnPropertyChanged(nameof(HookRxStateLevel));
+            OnPropertyChanged(nameof(HookRxBadgeText));
+            OnPropertyChanged(nameof(HookRxTransportSummary));
+            OnPropertyChanged(nameof(RawPitchDeg));
+            OnPropertyChanged(nameof(RawRollDeg));
+            OnPropertyChanged(nameof(RawYawDeg));
+            OnPropertyChanged(nameof(RawPitchRate));
+            OnPropertyChanged(nameof(RawRollRate));
+            OnPropertyChanged(nameof(RawYawRate));
+            OnPropertyChanged(nameof(RawSurgeG));
+            OnPropertyChanged(nameof(RawSwayG));
+            OnPropertyChanged(nameof(RawHeaveG));
+            OnPropertyChanged(nameof(RawSpeedKmh));
+            OnPropertyChanged(nameof(RawThrottlePct));
+            OnPropertyChanged(nameof(RawBrakePct));
+            OnPropertyChanged(nameof(RawEngineRpm));
+            OnPropertyChanged(nameof(RawGearText));
+            OnPropertyChanged(nameof(RawSessionFlagsText));
+            OnPropertyChanged(nameof(RawEventsSummaryText));
+            OnPropertyChanged(nameof(HookRawPayloadText));
+        }
 
         // Readiness Pills, Output Gate & Diagnostics
         OnPropertyChanged(nameof(SimHubPillState));
