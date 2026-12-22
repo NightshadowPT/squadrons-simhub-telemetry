@@ -24,10 +24,14 @@ public sealed class HybridImpactDetector
     private const float HitDurationSec = 0.28f;
     private const float MinRefractorySec = 0.16f;
     private const float FusionWindowSec = 0.22f;
+    public const float FocusTransitionBlankSec = 0.40f;
 
     private readonly object _lock = new();
     private float _selfFireSuppressTimer;
     private bool _prevBoost;
+    private bool _hasFocusState;
+    private bool _prevGameFocused;
+    private float _focusChangeBlankTimer;
     private float _hitTimer;
     private float _refractoryTimer;
     private float _hitMagnitude;
@@ -61,6 +65,9 @@ public sealed class HybridImpactDetector
             Screen.Reset();
             _selfFireSuppressTimer = 0f;
             _prevBoost = false;
+            _hasFocusState = false;
+            _prevGameFocused = false;
+            _focusChangeBlankTimer = 0f;
             _hitTimer = 0f;
             _refractoryTimer = 0f;
             _hitMagnitude = 0f;
@@ -92,6 +99,8 @@ public sealed class HybridImpactDetector
                 _refractoryTimer = System.Math.Max(0f, _refractoryTimer - dt);
             if (_selfFireSuppressTimer > 0f)
                 _selfFireSuppressTimer = System.Math.Max(0f, _selfFireSuppressTimer - dt);
+            if (_focusChangeBlankTimer > 0f)
+                _focusChangeBlankTimer = System.Math.Max(0f, _focusChangeBlankTimer - dt);
             if (_recentAudioWindow > 0f)
                 _recentAudioWindow = System.Math.Max(0f, _recentAudioWindow - dt);
             if (_recentScreenWindow > 0f)
@@ -116,6 +125,17 @@ public sealed class HybridImpactDetector
             if (!settings.Enabled)
                 return BuildStateLocked(audioReading, screenReading, suppressed: false);
 
+            // Detect foreground focus transitions (e.g. Alt+Tab out/in) and blank automatic triggers for 400 ms
+            // so window switch flashes or OS notification chimes can never fire a false rig impact!
+            if (_hasFocusState && isGameFocused != _prevGameFocused)
+            {
+                _focusChangeBlankTimer = FocusTransitionBlankSec;
+                _recentAudioWindow = 0f;
+                _recentScreenWindow = 0f;
+            }
+            _prevGameFocused = isGameFocused;
+            _hasFocusState = true;
+
             // 2. Self-Fire Sidechain Ducking (prevents your own guns, missiles & boost from false-triggering audio hits!)
             bool boostRising = raw.BoostActive && !_prevBoost;
             _prevBoost = raw.BoostActive;
@@ -132,8 +152,8 @@ public sealed class HybridImpactDetector
 
             bool suppressed = settings.SuppressDuringSelfFire && _selfFireSuppressTimer > 0.001f;
 
-            // 3. Focus Gate (keeps desktop audio/YouTube/notifications from ever jolting the rig)
-            if (settings.RequireGameFocus && !isGameFocused)
+            // 3. Focus Gate + Focus-Transition Blanking (keeps Alt+Tab / desktop flashes from ever jolting the rig)
+            if ((settings.RequireGameFocus && !isGameFocused) || _focusChangeBlankTimer > 0.001f)
                 return BuildStateLocked(audioReading, screenReading, suppressed);
 
             // Convert user 0.1..1.0 sensitivity sliders into detection thresholds (higher sensitivity -> lower threshold)

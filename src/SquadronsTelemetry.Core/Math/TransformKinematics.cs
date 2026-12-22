@@ -181,9 +181,11 @@ public sealed class TransformKinematics
 
         Vector3 posDelta = worldPos - _prevPos;
         float jumpDist = posDelta.Length();
-        bool isSpike = jumpDist > spikeThresholdMeters;
+        float pitchJump = MathF.Abs(AngleMath.ShortestAngleDeltaDeg(pitchDeg, _prevPitchDeg));
+        float rollJump = MathF.Abs(AngleMath.ShortestAngleDeltaDeg(rollDeg, _prevRollDeg));
+        bool isSpike = jumpDist > spikeThresholdMeters || pitchJump > 45.0f || rollJump > 60.0f;
 
-        if (jumpDist < 1e-5f)
+        if (jumpDist < 1e-5f && pitchJump < 1e-3f && rollJump < 1e-3f)
             _stationaryFrames++;
         else
             _stationaryFrames = 0;

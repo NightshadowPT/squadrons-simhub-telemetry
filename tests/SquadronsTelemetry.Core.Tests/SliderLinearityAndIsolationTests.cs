@@ -41,10 +41,10 @@ public sealed class SliderLinearityAndIsolationTests
         {
             float val = SliderSteps[k];
             var cfg = CreateIsolatedZeroConfig();
-            cfg.Tuning.MasterGain = 0.30f; // Keeps soft-clamp strictly in linear region across 0.50x..2.00x
-            cfg.Tuning.MaxGForceClamp = 4.0f;
-            cfg.Tuning.MaxAccelSlewGPerSec = 30.0f;
-            cfg.Tuning.SmoothingHz = 50.0f;
+            cfg.Tuning.MasterGain = 0.22f; // Keeps soft-clamp & 15 G/s hard slew strictly in linear region across 0.50x..2.00x
+            cfg.Tuning.MaxGForceClamp = 3.0f;
+            cfg.Tuning.MaxAccelSlewGPerSec = 15.0f;
+            cfg.Tuning.SmoothingHz = 30.0f;
 
             switch (sliderName)
             {
@@ -298,7 +298,7 @@ public sealed class SliderLinearityAndIsolationTests
             var s = new StickFfbSettings
             {
                 Enabled = true,
-                MasterGain = 0.40f, // Keeps even 2.00x well below 0.85 hardware safety cap for exact 1:1 linearity
+                MasterGain = 0.32f, // Keeps even 2.00x MissileKick below the 0.85 composite 3-slot torque ceiling for exact 1:1 linearity
                 GunRecoilGain = 0f,
                 MissileKickGain = 0f,
                 BoostRumbleGain = 0f,

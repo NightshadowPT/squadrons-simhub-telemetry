@@ -266,7 +266,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.18.0-alpha.3";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.19.0-alpha.1";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)

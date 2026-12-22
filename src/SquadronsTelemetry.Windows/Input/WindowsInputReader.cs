@@ -362,31 +362,40 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         {
             try
             {
-                float pitch = (IsKeyDown(0x28) ? 1f : 0f) - (IsKeyDown(0x26) ? 1f : 0f); // Down/Up arrows
-                float roll = (IsKeyDown(0x44) || IsKeyDown(0x27) ? 1f : 0f) - (IsKeyDown(0x41) || IsKeyDown(0x25) ? 1f : 0f);  // D/Right - A/Left
-                float yaw = (IsKeyDown(0x45) ? 1f : 0f) - (IsKeyDown(0x51) ? 1f : 0f);   // E/Q
+                bool anySystemShortcutHeld = IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5) ||
+                                             IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3) ||
+                                             IsKeyDown(0x5B) || IsKeyDown(0x5C);
 
-                if (IsKeyDown(0x57) || IsKeyDown(0x26)) _keyboardThrottle = System.Math.Min(1f, _keyboardThrottle + 0.025f); // W / Up
+                float pitch = anySystemShortcutHeld ? 0f : (IsKeyDown(0x28) ? 1f : 0f) - (IsKeyDown(0x26) ? 1f : 0f); // Down/Up arrows
+                float roll = anySystemShortcutHeld ? 0f : (IsKeyDown(0x44) || IsKeyDown(0x27) ? 1f : 0f) - (IsKeyDown(0x41) || IsKeyDown(0x25) ? 1f : 0f);  // D/Right - A/Left
+                float yaw = anySystemShortcutHeld ? 0f : (IsKeyDown(0x45) ? 1f : 0f) - (IsKeyDown(0x51) ? 1f : 0f);   // E/Q
+
+                if (!anySystemShortcutHeld && (IsKeyDown(0x57) || IsKeyDown(0x26))) _keyboardThrottle = System.Math.Min(1f, _keyboardThrottle + 0.025f); // W / Up
                 else _keyboardThrottle = System.Math.Max(0f, _keyboardThrottle - 0.015f);
 
-                float brake = (IsKeyDown(0x53) || IsKeyDown(0x28)) ? 1f : 0f; // S / Down
+                float brake = (!anySystemShortcutHeld && (IsKeyDown(0x53) || IsKeyDown(0x28))) ? 1f : 0f; // S / Down
 
                 int fireVk = bindings.PrimaryFireKeyVk > 0 ? bindings.PrimaryFireKeyVk : 0x20;
                 int boostVk = bindings.BoostKeyVk > 0 ? bindings.BoostKeyVk : 0x10;
                 int driftVk = bindings.DriftKeyVk > 0 ? bindings.DriftKeyVk : 0x43;
                 int auxVk = bindings.AuxFireKeyVk > 0 ? bindings.AuxFireKeyVk : 0x46;
 
-                bool boost = IsVirtualKeyDown(boostVk) || _diHub.IsButtonDown(bindings.BoostDeviceId, bindings.BoostDeviceName, bindings.BoostButton);
-                bool drift = IsVirtualKeyDown(driftVk) || _diHub.IsButtonDown(bindings.DriftDeviceId, bindings.DriftDeviceName, bindings.DriftButton);
-                bool fire = IsVirtualKeyDown(fireVk) || (fireVk == 0x20 && IsKeyDown(0x01)) || _diHub.IsButtonDown(bindings.PrimaryFireDeviceId, bindings.PrimaryFireDeviceName, bindings.PrimaryFireButton);
-                bool aux = IsVirtualKeyDown(auxVk) || (auxVk == 0x46 && IsKeyDown(0x02)) || _diHub.IsButtonDown(bindings.AuxFireDeviceId, bindings.AuxFireDeviceName, bindings.AuxFireButton);
+                bool boostKey = !IsSystemShortcutModifierDown(boostVk) && IsVirtualKeyDown(boostVk);
+                bool driftKey = !IsSystemShortcutModifierDown(driftVk) && IsVirtualKeyDown(driftVk);
+                bool fireKey = !IsSystemShortcutModifierDown(fireVk) && IsVirtualKeyDown(fireVk);
+                bool auxKey = !IsSystemShortcutModifierDown(auxVk) && IsVirtualKeyDown(auxVk);
+
+                bool boost = boostKey || _diHub.IsButtonDown(bindings.BoostDeviceId, bindings.BoostDeviceName, bindings.BoostButton);
+                bool drift = driftKey || _diHub.IsButtonDown(bindings.DriftDeviceId, bindings.DriftDeviceName, bindings.DriftButton);
+                bool fire = fireKey || (!anySystemShortcutHeld && fireVk == 0x20 && IsKeyDown(0x01)) || _diHub.IsButtonDown(bindings.PrimaryFireDeviceId, bindings.PrimaryFireDeviceName, bindings.PrimaryFireButton);
+                bool aux = auxKey || (!anySystemShortcutHeld && auxVk == 0x46 && IsKeyDown(0x02)) || _diHub.IsButtonDown(bindings.AuxFireDeviceId, bindings.AuxFireDeviceName, bindings.AuxFireButton);
 
                 var keys = new List<string>();
                 _diHub.AppendAllPressedButtons(keys, maxToAdd: 6);
-                if (IsVirtualKeyDown(fireVk)) keys.Add($"Fire({HotasBindingSettings.FormatVirtualKeyName(fireVk)})");
-                if (IsVirtualKeyDown(boostVk)) keys.Add($"Boost({HotasBindingSettings.FormatVirtualKeyName(boostVk)})");
-                if (IsVirtualKeyDown(driftVk)) keys.Add($"Drift({HotasBindingSettings.FormatVirtualKeyName(driftVk)})");
-                if (IsVirtualKeyDown(auxVk)) keys.Add($"Aux({HotasBindingSettings.FormatVirtualKeyName(auxVk)})");
+                if (fireKey) keys.Add($"Fire({HotasBindingSettings.FormatVirtualKeyName(fireVk)})");
+                if (boostKey) keys.Add($"Boost({HotasBindingSettings.FormatVirtualKeyName(boostVk)})");
+                if (driftKey) keys.Add($"Drift({HotasBindingSettings.FormatVirtualKeyName(driftVk)})");
+                if (auxKey) keys.Add($"Aux({HotasBindingSettings.FormatVirtualKeyName(auxVk)})");
 
                 float throttleVal = _keyboardThrottle;
                 if (bindings.ThrottleDirectInputAxisIndex >= 0 &&
@@ -695,7 +704,25 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
             return false;
         if (!allowKeyboardFallback && joyButton > 0)
             return false;
+        if (IsSystemShortcutModifierDown(keyVk))
+            return false;
         return IsVirtualKeyDown(keyVk);
+    }
+
+    /// <summary>
+    /// Suppresses keyboard game-action triggers while OS shortcut modifiers (Alt, Ctrl, Win) are held,
+    /// unless the action is explicitly bound to that exact modifier key. Prevents Alt+Tab, Alt+Shift+Tab,
+    /// Ctrl+C, Ctrl+F, and Win+D from accidentally firing Boost, Drift, Missiles, or Guns on the rig.
+    /// </summary>
+    private static bool IsSystemShortcutModifierDown(int targetVk)
+    {
+        bool targetIsAlt = targetVk is 0x12 or 0xA4 or 0xA5;
+        bool targetIsCtrl = targetVk is 0x11 or 0xA2 or 0xA3;
+        bool altDown = IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5);
+        bool ctrlDown = IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3);
+        bool winDown = IsKeyDown(0x5B) || IsKeyDown(0x5C);
+
+        return winDown || (!targetIsAlt && altDown) || (!targetIsCtrl && ctrlDown);
     }
 
     private static bool IsVirtualKeyDown(int vKey)

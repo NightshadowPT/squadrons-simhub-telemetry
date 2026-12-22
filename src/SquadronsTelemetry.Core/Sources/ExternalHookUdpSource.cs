@@ -481,14 +481,22 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
         }
     }
 
-    public TelemetryFrame Sample(float dt)
+    public TelemetryFrame Sample(float dt) => Sample(dt, DateTime.UtcNow);
+
+    /// <summary>
+    /// Samples the latest external UDP hook frame at an explicit UTC timestamp (public for deterministic stale-hook testing).
+    /// </summary>
+    public TelemetryFrame Sample(float dt, DateTime nowUtc)
     {
         lock (_sync)
         {
-            if (_lastPacketUtc != DateTime.MinValue &&
-                (DateTime.UtcNow - _lastPacketUtc).TotalSeconds < TimeoutSeconds)
+            if (_lastPacketUtc != DateTime.MinValue)
             {
-                return _latest;
+                double packetAgeSec = System.Math.Max(0.0, (nowUtc - _lastPacketUtc).TotalSeconds);
+                if (packetAgeSec < TimeoutSeconds)
+                {
+                    return _latest with { PacketAgeSeconds = packetAgeSec };
+                }
             }
 
             _hasPreviousVel = false;

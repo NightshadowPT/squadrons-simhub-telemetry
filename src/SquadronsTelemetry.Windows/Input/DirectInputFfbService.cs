@@ -1,4 +1,5 @@
 using SharpDX.DirectInput;
+using SquadronsTelemetry.Core;
 using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Core.Output;
 
@@ -131,6 +132,10 @@ public sealed class DirectInputFfbService : IStickFfbService
                     return;
             }
 
+            // Always run hardware-boundary NaN/Infinity sanitization + 0.85 composite torque ceiling
+            // and 18-60 Hz periodic frequency clamp before touching DirectInput actuators.
+            command = StickFfbSynthesizer.EnforceHardwareSafety(command);
+
             // If command is completely idle, stop any active effects immediately (don't wait for rate limit!)
             if (!command.IsActive)
             {
@@ -162,6 +167,19 @@ public sealed class DirectInputFfbService : IStickFfbService
                 ReleaseDeviceLocked();
                 _lastConnectAttemptUtc = DateTime.UtcNow;
             }
+        }
+    }
+
+    public void PauseEffects()
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+                return;
+
+            // Stop active DirectInput effects immediately while keeping _joystick acquired
+            // so returning focus / unpausing resumes with zero reconnect latency or USB thrashing.
+            StopPlayingEffectsLocked();
         }
     }
 
@@ -282,9 +300,15 @@ public sealed class DirectInputFfbService : IStickFfbService
         return new Effect(stick, EffectGuid.ConstantForce, effParams);
     }
 
+    private static float SanitizeFinite(float v, float fallback = 0f) => float.IsFinite(v) ? v : fallback;
+
     private static Effect CreatePeriodicSineEffect(Joystick stick, float initialFreqHz)
     {
-        int periodMicros = (int)(1_000_000f / System.Math.Clamp(initialFreqHz, 8f, 60f));
+        float safeFreq = System.Math.Clamp(
+            SanitizeFinite(initialFreqHz, StickFfbSynthesizer.MinSafePeriodicFreqHz),
+            StickFfbSynthesizer.MinSafePeriodicFreqHz,
+            StickFfbSynthesizer.MaxSafePeriodicFreqHz);
+        int periodMicros = (int)(1_000_000f / safeFreq);
         var effParams = new EffectParameters
         {
             Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
@@ -311,10 +335,14 @@ public sealed class DirectInputFfbService : IStickFfbService
         if (_constantEffect == null)
             return;
 
-        int ix = (int)MathF.Round(System.Math.Clamp(fx, -1f, 1f) * DiMaxForce);
-        int iy = (int)MathF.Round(System.Math.Clamp(fy, -1f, 1f) * DiMaxForce);
+        float safeX = System.Math.Clamp(SanitizeFinite(fx), -StickFfbSynthesizer.HardSafetyCeiling, StickFfbSynthesizer.HardSafetyCeiling);
+        float safeY = System.Math.Clamp(SanitizeFinite(fy), -StickFfbSynthesizer.HardSafetyCeiling, StickFfbSynthesizer.HardSafetyCeiling);
+
+        int ix = (int)MathF.Round(safeX * DiMaxForce);
+        int iy = (int)MathF.Round(safeY * DiMaxForce);
         int mag = (int)MathF.Round(MathF.Sqrt((float)ix * ix + (float)iy * iy));
-        mag = System.Math.Min(mag, DiMaxForce);
+        int maxAllowedDi = (int)MathF.Round(StickFfbSynthesizer.HardSafetyCeiling * DiMaxForce);
+        mag = System.Math.Min(mag, maxAllowedDi);
 
         if (mag < ActiveThreshold)
         {
@@ -350,8 +378,14 @@ public sealed class DirectInputFfbService : IStickFfbService
         if (_weaponPeriodicEffect == null)
             return;
 
-        int mag = (int)MathF.Round(System.Math.Clamp(magnitude, 0f, 1f) * DiMaxForce);
-        int period = (int)MathF.Round(1_000_000f / System.Math.Clamp(freqHz, 8f, 60f));
+        float safeMag = System.Math.Clamp(SanitizeFinite(magnitude), 0f, StickFfbSynthesizer.HardSafetyCeiling);
+        float safeFreq = System.Math.Clamp(
+            SanitizeFinite(freqHz, StickFfbSynthesizer.MinSafePeriodicFreqHz),
+            StickFfbSynthesizer.MinSafePeriodicFreqHz,
+            StickFfbSynthesizer.MaxSafePeriodicFreqHz);
+
+        int mag = (int)MathF.Round(safeMag * DiMaxForce);
+        int period = (int)MathF.Round(1_000_000f / safeFreq);
 
         if (mag < ActiveThreshold)
         {
@@ -364,14 +398,14 @@ public sealed class DirectInputFfbService : IStickFfbService
             return;
         }
 
-        if (_weaponPlaying && System.Math.Abs(mag - _lastWMag) < 140 && System.Math.Abs(period - _lastWPeriod) < 1500)
+        if (_weaponPlaying && System.Math.Abs(mag - _lastWMag) < 140 && System.Math.Abs(period - _lastWPeriod) < 3000)
             return;
 
         _lastWMag = mag;
         _lastWPeriod = period;
 
-        int dx = (int)MathF.Round(dirX * DiMaxForce);
-        int dy = (int)MathF.Round(dirY * DiMaxForce);
+        int dx = (int)MathF.Round(System.Math.Clamp(SanitizeFinite(dirX), -1f, 1f) * DiMaxForce);
+        int dy = (int)MathF.Round(System.Math.Clamp(SanitizeFinite(dirY, -1f), -1f, 1f) * DiMaxForce);
         if (dx == 0 && dy == 0)
             dy = DiMaxForce;
 
@@ -397,8 +431,14 @@ public sealed class DirectInputFfbService : IStickFfbService
         if (_enginePeriodicEffect == null)
             return;
 
-        int mag = (int)MathF.Round(System.Math.Clamp(magnitude, 0f, 1f) * DiMaxForce);
-        int period = (int)MathF.Round(1_000_000f / System.Math.Clamp(freqHz, 8f, 60f));
+        float safeMag = System.Math.Clamp(SanitizeFinite(magnitude), 0f, StickFfbSynthesizer.HardSafetyCeiling);
+        float safeFreq = System.Math.Clamp(
+            SanitizeFinite(freqHz, StickFfbSynthesizer.MinSafePeriodicFreqHz),
+            StickFfbSynthesizer.MinSafePeriodicFreqHz,
+            StickFfbSynthesizer.MaxSafePeriodicFreqHz);
+
+        int mag = (int)MathF.Round(safeMag * DiMaxForce);
+        int period = (int)MathF.Round(1_000_000f / safeFreq);
 
         if (mag < ActiveThreshold)
         {
@@ -411,7 +451,7 @@ public sealed class DirectInputFfbService : IStickFfbService
             return;
         }
 
-        if (_enginePlaying && System.Math.Abs(mag - _lastEMag) < 140 && System.Math.Abs(period - _lastEPeriod) < 2000)
+        if (_enginePlaying && System.Math.Abs(mag - _lastEMag) < 140 && System.Math.Abs(period - _lastEPeriod) < 3500)
             return;
 
         _lastEMag = mag;

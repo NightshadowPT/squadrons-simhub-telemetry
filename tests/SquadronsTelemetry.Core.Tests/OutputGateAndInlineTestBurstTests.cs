@@ -129,9 +129,9 @@ public sealed class OutputGateAndInlineTestBurstTests
         Assert.True(firstUnfocused.SuspVelFL < activePeakSusp, "Focus loss must begin decaying tactile output smoothly.");
         Assert.Equal(0f, firstUnfocused.EngineRpm, 5);
         Assert.Equal(0f, firstUnfocused.SimHubEngineRpm ?? 0f, 5);
-        Assert.False(firstUnfocusedFfb.IsActive);
-        Assert.Equal(0f, firstUnfocusedFfb.WeaponVibMagnitude, 5);
-        Assert.Equal(0f, firstUnfocusedFfb.ConstantForceY, 5);
+        // AB9 #3: smooth exponential release fade on focus loss (strictly smaller than active force, never snaps in 1 frame)
+        Assert.True(firstUnfocusedFfb.VisualIntensity < activeFfb.VisualIntensity,
+            "Focus loss must begin decaying Stick FFB smoothly without snapping to 0 in 1 frame.");
 
         // Must NOT snap straight to 0 on frame 1
         Assert.True(firstUnfocused.PitchDegrees > activeFrame.PitchDegrees * 0.7f,
@@ -142,22 +142,30 @@ public sealed class OutputGateAndInlineTestBurstTests
         prev = firstUnfocused;
 
         TelemetryFrame parked = firstUnfocused;
+        StickFfbCommand lastFfb = firstUnfocusedFfb;
         float prevSusp = firstUnfocused.SuspVelFL;
+        float prevFfbInt = firstUnfocusedFfb.VisualIntensity;
         for (int i = 0; i < 160; i++)
         {
             parked = engine.ProcessFrame(flying, Dt);
-            var ffb = synth.Synthesize(flying, parked, cfg.StickFfb, false, Dt, 1.0f, motionEnabled: true);
+            lastFfb = synth.Synthesize(flying, parked, cfg.StickFfb, false, Dt, 1.0f, motionEnabled: true);
             maxPitchStep = System.Math.Max(maxPitchStep, MathF.Abs(parked.PitchDegrees - prev.PitchDegrees));
             maxSurgeGStep = System.Math.Max(maxSurgeGStep, MathF.Abs(parked.SurgeG - prev.SurgeG));
             Assert.True(parked.IsOutputGatedPaused);
             Assert.True(parked.IsSessionPaused);
             Assert.True(parked.SuspVelFL <= prevSusp + 0.0001f, "ButtKicker must decay monotonically toward 0.0 on focus loss.");
+            Assert.True(lastFfb.VisualIntensity <= prevFfbInt + 0.0001f, "Stick FFB must decay monotonically toward 0.0 on focus loss.");
             prevSusp = parked.SuspVelFL;
+            prevFfbInt = lastFfb.VisualIntensity;
             Assert.Equal(0f, parked.EngineRpm, 5);
             Assert.Equal(0f, parked.SimHubEngineRpm ?? 0f, 5);
-            Assert.False(ffb.IsActive);
+            if (i >= 30)
+                Assert.False(lastFfb.IsActive, "Stick FFB must finish smooth release fade within ~300 ms.");
             prev = parked;
         }
+        Assert.False(lastFfb.IsActive);
+        Assert.Equal(0f, lastFfb.WeaponVibMagnitude, 5);
+        Assert.Equal(0f, lastFfb.ConstantForceY, 5);
         Assert.Equal(0f, parked.SuspVelFL, 5);
         Assert.Equal(0f, parked.SuspVelFR, 5);
         Assert.Equal(0f, parked.SuspVelRL, 5);
@@ -630,19 +638,26 @@ public sealed class OutputGateAndInlineTestBurstTests
         Assert.True(p1.PitchDegrees > 8f, "Pause Sync should ramp smoothly rather than snapping instantly.");
         Assert.Equal(0f, p1.EngineRpm, 5);
         Assert.Equal(0f, p1.SimHubEngineRpm ?? 0f, 5);
-        Assert.False(p1Ffb.IsActive);
+        Assert.True(p1Ffb.VisualIntensity < liveFfb.VisualIntensity,
+            "Pause Sync must begin decaying Stick FFB smoothly without snapping to 0 in 1 frame.");
 
         TelemetryFrame parked = p1;
+        StickFfbCommand lastFfb = p1Ffb;
         float prevSusp = p1.SuspVelFL;
+        float prevFfbInt = p1Ffb.VisualIntensity;
         for (int i = 0; i < 150; i++)
         {
             parked = engine.ProcessFrame(flying, Dt);
-            var ffb = synth.Synthesize(flying, parked, cfg.StickFfb, false, Dt, 1.0f, motionEnabled: true);
+            lastFfb = synth.Synthesize(flying, parked, cfg.StickFfb, false, Dt, 1.0f, motionEnabled: true);
             Assert.True(parked.IsOutputGatedPaused);
             Assert.True(parked.SuspVelFL <= prevSusp + 0.0001f, "ButtKicker must decay monotonically toward 0.0 while paused.");
+            Assert.True(lastFfb.VisualIntensity <= prevFfbInt + 0.0001f, "Stick FFB must decay monotonically toward 0.0 while paused.");
             prevSusp = parked.SuspVelFL;
-            Assert.False(ffb.IsActive);
+            prevFfbInt = lastFfb.VisualIntensity;
+            if (i >= 30)
+                Assert.False(lastFfb.IsActive, "Stick FFB must finish smooth release fade within ~300 ms.");
         }
+        Assert.False(lastFfb.IsActive);
         Assert.Equal(0f, parked.SuspVelFL, 5);
         Assert.Equal(0f, parked.SuspVelRL, 5);
 

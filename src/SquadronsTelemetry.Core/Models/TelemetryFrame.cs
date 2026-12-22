@@ -134,6 +134,7 @@ public sealed record TelemetryFrame
     public bool IsEmergencyParked { get; init; }
     public string OutputGateStatus { get; init; } = "Active";
     public bool IsOutputGatedPaused { get; init; }
+    public double PacketAgeSeconds { get; init; }
     public float SurgeG => LocalSurgeMs2 / 9.80665f;
     public float SwayG => LocalSwayMs2 / 9.80665f;
     public float HeaveG => LocalHeaveMs2 / 9.80665f;

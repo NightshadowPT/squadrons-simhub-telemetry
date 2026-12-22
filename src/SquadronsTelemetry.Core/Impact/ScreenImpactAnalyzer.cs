@@ -100,8 +100,10 @@ public sealed class ScreenImpactAnalyzer
                 float r = bgra[o + 2] / 255f;
 
                 float luma = (r + g + b) / 3f;
-                // Damage redness highlights red/orange/amber vignette flashes strongly
-                float redness = System.Math.Max(0f, r - System.Math.Max(g, b) * 0.82f);
+                // Damage redness highlights true red/orange/amber vignette flashes while scoring strictly 0 on neutral gray/white
+                float redness = r > System.Math.Max(g, b)
+                    ? System.Math.Max(0f, r - (g * 0.65f + b * 0.35f))
+                    : 0f;
 
                 if (isLeft)   { redL += redness; lumL += luma; cntL++; }
                 if (isRight)  { redR += redness; lumR += luma; cntR++; }
@@ -132,8 +134,10 @@ public sealed class ScreenImpactAnalyzer
             float dT = System.Math.Max(0f, redT - _baseRedT) * 4.2f + System.Math.Max(0f, lumT - _baseLumaT) * 1.45f;
             float dB = System.Math.Max(0f, redB - _baseRedB) * 4.2f + System.Math.Max(0f, lumB - _baseLumaB) * 1.45f;
 
-            // Reject uniform whole-screen scene cuts where brightness jumps identically everywhere without red vignette
+            // Reject uniform whole-screen scene cuts (e.g. Alt+Tab to a bright desktop/browser window)
+            // where brightness jumps identically across all 4 edges without a red damage vignette.
             float maxDelta = System.Math.Max(System.Math.Max(dL, dR), System.Math.Max(dT, dB));
+            float minDelta = System.Math.Min(System.Math.Min(dL, dR), System.Math.Min(dT, dB));
             float meanDelta = 0.25f * (dL + dR + dT + dB);
             float redMean = 0.25f * (
                 System.Math.Max(0f, redL - _baseRedL) +
@@ -141,10 +145,14 @@ public sealed class ScreenImpactAnalyzer
                 System.Math.Max(0f, redT - _baseRedT) +
                 System.Math.Max(0f, redB - _baseRedB));
 
-            // Strong red vignette can be uniform all around the border; non-red flashes require high brightness spike
-            float score = redMean > 0.045f
-                ? System.Math.Clamp(meanDelta * 0.75f + maxDelta * 0.55f, 0f, 1f)
-                : System.Math.Clamp(maxDelta * 0.72f, 0f, 1f);
+            bool isUniformBrightCut = minDelta > 0.35f && (maxDelta - minDelta) < 0.28f && redMean <= 0.045f;
+
+            // Strong red vignette can be uniform all around the border; non-red flashes require directional spike
+            float score = isUniformBrightCut
+                ? 0f
+                : (redMean > 0.045f
+                    ? System.Math.Clamp(meanDelta * 0.75f + maxDelta * 0.55f, 0f, 1f)
+                    : System.Math.Clamp(maxDelta * 0.72f, 0f, 1f));
 
             // Slowly adapt baselines (~0.8s at 25 Hz) so persistent red nebulae/cockpits settle cleanly
             const float baseAlpha = 0.08f;

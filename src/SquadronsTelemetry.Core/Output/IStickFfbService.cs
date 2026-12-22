@@ -15,5 +15,10 @@ public interface IStickFfbService : IDisposable
     IReadOnlyList<string> EnumerateFfbDevices();
     void SetWindowHandle(IntPtr hwnd);
     void ApplyCommand(StickFfbCommand command, StickFfbSettings settings);
+    /// <summary>
+    /// Stops all playing FFB effects immediately while keeping the DirectInput device acquired
+    /// so focus return / unpause resumes with zero reconnect latency.
+    /// </summary>
+    void PauseEffects() => StopAll();
     void StopAll();
 }

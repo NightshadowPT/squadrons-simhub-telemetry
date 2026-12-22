@@ -7,6 +7,7 @@ using SquadronsTelemetry.Core.Math;
 using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Core.Output;
 using SquadronsTelemetry.Core.Protocol;
+using SquadronsTelemetry.Core.Safety;
 using SquadronsTelemetry.Core.Sources;
 
 namespace SquadronsTelemetry.Core;
@@ -30,18 +31,26 @@ public enum InlineTestBurstKind
 }
 
 /// <summary>
-/// High-frequency (60-120 Hz) telemetry orchestrator with a 6-layer motion rig safety pipeline:
-///   1) Watchdog &amp; teleport/discontinuity rejection
+/// High-frequency (60-120 Hz) telemetry orchestrator with an always-active universal hardware safety layer:
+///   1) UniversalMotionSafetyGuard (9-channel NaN watchdog, 1-frame attitude jump guard, stale-hook smooth decay, crash cooldown)
 ///   2) Space-flight roll folding (eliminates +/-180 deg barrel-roll snaps) + angle washout
-///   3) Low-pass EMA smoothing
-///   4) Asymptotic soft-knee tanh clamping (angles, angular rates, linear G-forces)
-///   5) Hard per-axis slew-rate limiters (deg/s and G/s) preventing violent kicks
-///   6) Safe Standby (held strictly flat), Soft-Start ramp-in, Graceful Park-to-Flat on Stop, &amp; Soft E-STOP
+///   3) Low-pass EMA smoothing (hard-capped <= 30 Hz)
+///   4) Asymptotic soft-knee tanh clamping (angles <= 35 deg, linear G-forces <= 3.0 G, axis gains <= 2.0x)
+///   5) Hard per-axis slew-rate limiters on ALL 6DOF axes (including Yaw + dedicated vibration slew limiters)
+///   6) Safe Standby (held strictly flat), Soft-Start ramp-in, Dynamic Park-to-Flat on Stop, &amp; Soft E-STOP
 /// </summary>
 public sealed class TelemetryEngine : IDisposable
 {
     public const int HistoryCapacity = 300;
     public const int DiagnosticTraceCapacity = 1000;
+    public const float MaxAllowedPitchRollDeg = 35.0f;
+    public const float MaxAllowedGForce = 3.0f;
+    public const float MaxAllowedAngleSlewDegPerSec = 180.0f;
+    public const float MaxAllowedAccelSlewGPerSec = 15.0f;
+    public const float MaxAllowedSmoothingHz = 30.0f;
+    public const float MaxAllowedAxisGain = 2.0f;
+    public const float MaxCombinedVibHeaveMs2 = 3.8f;
+    public const float MaxCombinedVibSwayMs2 = 2.2f;
     private const float GravityMs2 = 9.80665f;
     private const float FlatSettleHoldSeconds = 0.35f;
 
@@ -53,6 +62,7 @@ public sealed class TelemetryEngine : IDisposable
     private readonly Dictionary<TelemetrySourceMode, ITelemetrySource> _sources = new();
     private readonly SimHubUdpSender _udpSender = new();
     private readonly ButtKickerTactileSynthesizer _tactileSynthesizer = new();
+    private readonly UniversalMotionSafetyGuard _universalSafetyGuard = new();
     private readonly object _stateLock = new();
     private readonly object _traceLock = new();
 
@@ -68,7 +78,7 @@ public sealed class TelemetryEngine : IDisposable
     private readonly WashoutFilter _pitchWashout = new();
     private readonly WashoutFilter _rollWashout = new();
 
-    // Layer 5: Hard slew-rate limiters on every motion axis
+    // Layer 5: Hard slew-rate limiters on every motion axis + dedicated micro-vibration slew limiters
     private readonly SlewRateLimiter _pitchSlew = new();
     private readonly SlewRateLimiter _rollSlew = new();
     private readonly SlewRateLimiter _pitchRateSlew = new();
@@ -77,6 +87,9 @@ public sealed class TelemetryEngine : IDisposable
     private readonly SlewRateLimiter _surgeSlew = new();
     private readonly SlewRateLimiter _swaySlew = new();
     private readonly SlewRateLimiter _heaveSlew = new();
+    private readonly SlewRateLimiter _vibHeaveSlew = new();
+    private readonly SlewRateLimiter _vibSwaySlew = new();
+    private float _yawOutDeg;
 
     private readonly TelemetryFrame[] _history = new TelemetryFrame[HistoryCapacity];
     private int _historyHead;
@@ -93,6 +106,8 @@ public sealed class TelemetryEngine : IDisposable
     private TelemetryFrame _latestRaw = new();
     private TelemetryFrame _lastEffectiveRaw = new();
     private TelemetryFrame _latestProcessed = new();
+    private bool _stickFfbStoppedForStandby;
+    private bool _stickFfbPausedForGate;
 
     private float _weaponPulseTimer;
     private float _hapticClock;
@@ -346,6 +361,26 @@ public sealed class TelemetryEngine : IDisposable
         _workerThread.Start();
     }
 
+    /// <summary>
+    /// Computes the dynamic park-to-flat shutdown deadline (1500..4500 ms) from the current platform tilt,
+    /// configured angle slew cap, and settle hold time so low slew rates never cut UDP off mid-return.
+    /// </summary>
+    public int ComputeSafeStopTimeoutMs()
+    {
+        float maxTilt;
+        lock (_stateLock)
+        {
+            float yawDist = MathF.Abs(AngleMath.ShortestAngleDeltaDeg(_latestProcessed.YawDegrees, 0f));
+            maxTilt = System.Math.Max(
+                System.Math.Max(MathF.Abs(_latestProcessed.PitchDegrees), MathF.Abs(_latestProcessed.RollDegrees)),
+                yawDist);
+        }
+
+        float angleSlew = System.Math.Clamp(Config.Tuning.MaxAngleSlewDegPerSec, 10f, MaxAllowedAngleSlewDegPerSec);
+        float estimatedSeconds = 0.85f + (maxTilt / angleSlew) + FlatSettleHoldSeconds + 0.50f;
+        return (int)System.Math.Clamp(MathF.Ceiling(estimatedSeconds * 1000f), 1500f, 4500f);
+    }
+
     public void Stop()
     {
         if (_cts == null)
@@ -355,7 +390,7 @@ public sealed class TelemetryEngine : IDisposable
         if (_outputState == TelemetryOutputState.Transmitting)
         {
             BeginStopToFlat();
-            var deadline = DateTime.UtcNow.AddMilliseconds(1300);
+            var deadline = DateTime.UtcNow.AddMilliseconds(ComputeSafeStopTimeoutMs());
             while (_outputState != TelemetryOutputState.Standby && DateTime.UtcNow < deadline)
             {
                 Thread.Sleep(25);
@@ -462,6 +497,17 @@ public sealed class TelemetryEngine : IDisposable
             testBurstActive = activeTestKind != InlineTestBurstKind.None;
         }
 
+        // Layer 1 (Always-Active Universal Safety Guard): protects ALL current & future games/hooks against:
+        // - NaN/Infinity on ALL 9 motion channels (angles, angular rates, linear accelerations) & auxiliary inputs
+        // - 1-frame attitude discontinuities (>45 deg pitch or >60 deg roll jumps)
+        // - Stale external hook streams (>0.45 s packet age -> smooth decay to flat)
+        // - Sustained crash/flip slamming (650 ms rising-edge cooldown + 220 ms damped impulse window)
+        UniversalSafetyEvaluation safetyEval = _universalSafetyGuard.Evaluate(
+            raw,
+            dt,
+            isActiveContext: !stoppingToFlat && !_emergencyParked);
+        raw = safetyEval.SanitizedFrame;
+
         // Always step Hybrid Impact Detector (Audio + Screen) so live meters & MOZA AB9 test hits stay responsive
         ImpactTelemetryState impactState = _impactDetector.Step(raw, Config.Impact, gameFocused || testBurstActive, _emergencyParked, dt);
         lock (_stateLock)
@@ -470,16 +516,8 @@ public sealed class TelemetryEngine : IDisposable
             _lastEffectiveRaw = raw;
         }
 
-        // Layer 1: Watchdog check for non-finite inputs or E-STOP
-        bool finiteInputs =
-            float.IsFinite(raw.PitchDegrees) &&
-            float.IsFinite(raw.RollDegrees) &&
-            float.IsFinite(raw.YawDegrees) &&
-            float.IsFinite(raw.LocalSurgeMs2) &&
-            float.IsFinite(raw.LocalSwayMs2) &&
-            float.IsFinite(raw.LocalHeaveMs2);
-
-        if (!finiteInputs)
+        bool finiteInputs = !safetyEval.HasNonFiniteInput;
+        if (safetyEval.SafetyEngaged)
             safetyEngaged = true;
 
         // Track recent pilot activity (stick movement, throttle/brake change, boost, fire, missiles) for idle standby & rumble gating
@@ -531,6 +569,11 @@ public sealed class TelemetryEngine : IDisposable
         {
             isOutputGatedPaused = true;
             outputGateStatus = "Paused — Pause Sync";
+        }
+        else if (safetyEval.IsStaleStream)
+        {
+            isOutputGatedPaused = true;
+            outputGateStatus = "Paused — Hook Stream Stale (Decaying Flat)";
         }
         else if (raw.SourceMode == TelemetrySourceMode.TestSimulator)
         {
@@ -596,21 +639,24 @@ public sealed class TelemetryEngine : IDisposable
 
         float smoothFade = _activeFade * _activeFade * (3f - 2f * _activeFade);
 
-        if (raw.DiscontinuityTriggered || !finiteInputs)
+        if (safetyEval.DiscontinuityDetected || !finiteInputs)
         {
             _surgeLp.Reset(0f);
             _swayLp.Reset(0f);
             _heaveLp.Reset(0f);
+            _pitchRateLp.Reset(0f);
+            _rollRateLp.Reset(0f);
+            _yawRateLp.Reset(0f);
             safetyEngaged = true;
         }
 
-        float cutoff = System.Math.Clamp(tuning.SmoothingHz, 1.0f, 50.0f);
-        float gain = System.Math.Clamp(tuning.MasterGain, 0f, 2.0f) * smoothFade;
+        float cutoff = System.Math.Clamp(tuning.SmoothingHz, 1.0f, MaxAllowedSmoothingHz);
+        float gain = System.Math.Clamp(tuning.MasterGain, 0f, MaxAllowedAxisGain) * smoothFade;
 
         // Layer 2: Space-flight roll folding (eliminates +/-180 deg wrap snaps during 360° barrel rolls).
         // Bypassed automatically in Direct Stick Cueing where angles are already bounded linearly to stick deflection!
-        float maxPitchDeg = System.Math.Clamp(tuning.MaxPitchAngleDeg, 5f, 60f);
-        float maxRollDeg = System.Math.Clamp(tuning.MaxRollAngleDeg, 5f, 60f);
+        float maxPitchDeg = System.Math.Clamp(tuning.MaxPitchAngleDeg, 5f, MaxAllowedPitchRollDeg);
+        float maxRollDeg = System.Math.Clamp(tuning.MaxRollAngleDeg, 5f, MaxAllowedPitchRollDeg);
         bool applyRollFold = tuning.UseSpaceRollFolding && !raw.DirectStickAngles;
 
         float rawPitch = finiteInputs ? raw.PitchDegrees : 0f;
@@ -796,22 +842,31 @@ public sealed class TelemetryEngine : IDisposable
                 activeEffects |= ActiveOutputEffects.MotionBoostKick;
         }
 
+        // Clamped axis gains (always-active hardware ceiling <= 2.0x per axis)
+        float pitchGain = System.Math.Clamp(tuning.PitchGain, 0f, MaxAllowedAxisGain);
+        float rollGain = System.Math.Clamp(tuning.RollGain, 0f, MaxAllowedAxisGain);
+        float yawGain = System.Math.Clamp(tuning.YawGain, 0f, MaxAllowedAxisGain);
+        float surgeGain = System.Math.Clamp(tuning.SurgeGain, 0f, MaxAllowedAxisGain);
+        float swayGain = System.Math.Clamp(tuning.SwayGain, 0f, MaxAllowedAxisGain);
+        float heaveGain = System.Math.Clamp(tuning.HeaveGain, 0f, MaxAllowedAxisGain);
+
         // Phase 2: Motion Rig Afterburner Sustain Vibration (starts smoothly at 0.08s; 0.00x = ZERO vibration!)
+        // Scales continuously with boostSustainSmooth & gain (smoothFade) so pausing mid-afterburner fades out smoothly instead of dropping in 1 frame.
         float boostSustainMotionStr = System.Math.Clamp(tuning.BoostSustainMotionStrength, 0f, 2f);
         float boostSustainSurgeMs2 = 0f;
         float boostSustainHeaveMs2 = 0f;
         float boostSustainSwayMs2 = 0f;
-        if (active && boostSustainMotionStr > 0.005f && boostSustainSmooth > 0.02f && gain > 0.005f)
+        if (!_emergencyParked && boostSustainMotionStr > 0.005f && boostSustainSmooth > 0.02f && gain > 0.005f)
         {
             float sustainAmp = boostSustainMotionStr * boostSustainSmooth * gain;
             boostSustainSurgeMs2 = 1.60f * boostSustainMotionStr * boostSustainSmooth;
             boostSustainHeaveMs2 = System.Math.Clamp(
-                (MathF.Sin(_boostVibPhase) * 0.72f + MathF.Sin(_boostVibPhase * 1.48f) * 0.28f) * sustainAmp * 3.60f * tuning.HeaveGain,
-                -4.8f, 4.8f);
+                (MathF.Sin(_boostVibPhase) * 0.72f + MathF.Sin(_boostVibPhase * 1.48f) * 0.28f) * sustainAmp * 3.60f * heaveGain,
+                -MaxCombinedVibHeaveMs2, MaxCombinedVibHeaveMs2);
             boostSustainSwayMs2 = System.Math.Clamp(
-                MathF.Cos(_boostVibPhase * 0.83f) * sustainAmp * 2.00f * tuning.SwayGain,
-                -2.6f, 2.6f);
-            if (tuning.SurgeGain > 0.01f || tuning.HeaveGain > 0.01f || tuning.SwayGain > 0.01f)
+                MathF.Cos(_boostVibPhase * 0.83f) * sustainAmp * 2.00f * swayGain,
+                -MaxCombinedVibSwayMs2, MaxCombinedVibSwayMs2);
+            if (active && (surgeGain > 0.01f || heaveGain > 0.01f || swayGain > 0.01f))
                 activeEffects |= ActiveOutputEffects.MotionBoostSustain;
         }
 
@@ -827,22 +882,22 @@ public sealed class TelemetryEngine : IDisposable
             {
                 buffetSwayMs2 = MathF.Sin(_hapticClock * 38f) * motionBuffetLvl * 1.35f * skidMotionStr;
                 buffetHeaveMs2 = MathF.Cos(_hapticClock * 29f) * motionBuffetLvl * 0.85f * skidMotionStr;
-                if (gain > 0.005f && (tuning.SwayGain > 0.01f || tuning.HeaveGain > 0.01f))
+                if (gain > 0.005f && (swayGain > 0.01f || heaveGain > 0.01f))
                     activeEffects |= ActiveOutputEffects.MotionDriftSkidBuffet;
             }
         }
 
         float freqComp = MathF.Pow(turbineFreqHz / 7.2f, 1.50f); // Keeps physical actuator travel climbing smoothly all the way to 100% throttle
-        float rigRumbleStr = active && gain > 0.005f
+        float rigRumbleStr = !_emergencyParked && gain > 0.005f && rumbleSmooth > 0.002f
             ? System.Math.Clamp(tuning.EngineRpmMotionStrength, 0f, 2.0f) * rumbleSmooth * engineRumbleScale * gain * freqComp
             : 0f;
         float rumbleHeaveMs2 = rigRumbleStr > 0.001f
-            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.72f + MathF.Sin(_turbinePhaseHarmonic) * 0.28f) * rigRumbleStr * 2.80f * tuning.HeaveGain, -4.8f, 4.8f)
+            ? System.Math.Clamp((MathF.Sin(_turbinePhasePrimary) * 0.72f + MathF.Sin(_turbinePhaseHarmonic) * 0.28f) * rigRumbleStr * 2.80f * heaveGain, -MaxCombinedVibHeaveMs2, MaxCombinedVibHeaveMs2)
             : 0f;
         float rumbleSwayMs2 = rigRumbleStr > 0.001f
-            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 1.48f * tuning.SwayGain, -2.5f, 2.5f)
+            ? System.Math.Clamp(MathF.Cos(_turbinePhaseLateral) * rigRumbleStr * 1.48f * swayGain, -MaxCombinedVibSwayMs2, MaxCombinedVibSwayMs2)
             : 0f;
-        if (rigRumbleStr > 0.005f && (tuning.HeaveGain > 0.01f || tuning.SwayGain > 0.01f))
+        if (active && rigRumbleStr > 0.005f && (heaveGain > 0.01f || swayGain > 0.01f))
             activeEffects |= ActiveOutputEffects.MotionEngineRumble;
 
         // Hybrid Incoming Hit Impact (directional safety-bounded jolt on Surge, Sway, Heave)
@@ -867,37 +922,44 @@ public sealed class TelemetryEngine : IDisposable
                 activeEffects |= ActiveOutputEffects.MotionHitImpact;
         }
 
-        // Layer 4: Asymptotic soft-knee tanh clamps (angles, angular rates, linear G-forces)
-        float pitchTarget = SlewRateLimiter.SoftClamp(pitchSmoothed * tuning.PitchGain * gain, maxPitchDeg, out bool pClamp);
-        float rollTarget = SlewRateLimiter.SoftClamp(rollSmoothed * tuning.RollGain * gain, maxRollDeg, out bool rClamp);
+        // Layer 4: Asymptotic soft-knee tanh clamps (angles <= 35 deg, angular rates, linear G-forces <= 3.0 G)
+        float pitchTarget = SlewRateLimiter.SoftClamp(pitchSmoothed * pitchGain * gain, maxPitchDeg, out bool pClamp);
+        float rollTarget = SlewRateLimiter.SoftClamp(rollSmoothed * rollGain * gain, maxRollDeg, out bool rClamp);
         safetyEngaged |= pClamp || rClamp;
 
         float maxAngRate = System.Math.Clamp(tuning.MaxAngularRateDegPerSec, 20f, 360f);
         float pitchRateTarget = SlewRateLimiter.SoftClamp(
-            _pitchRateLp.Update(raw.PitchRateDegPerSec, dt, cutoff) * tuning.PitchGain * gain, maxAngRate, out bool prClamp);
+            _pitchRateLp.Update(raw.PitchRateDegPerSec, dt, cutoff) * pitchGain * gain, maxAngRate, out bool prClamp);
         float rollRateTarget = SlewRateLimiter.SoftClamp(
-            _rollRateLp.Update(raw.RollRateDegPerSec, dt, cutoff) * tuning.RollGain * gain, maxAngRate, out bool rrClamp);
+            _rollRateLp.Update(raw.RollRateDegPerSec, dt, cutoff) * rollGain * gain, maxAngRate, out bool rrClamp);
         float yawRateTarget = SlewRateLimiter.SoftClamp(
-            _yawRateLp.Update(raw.YawRateDegPerSec, dt, cutoff) * tuning.YawGain * gain, maxAngRate, out bool yrClamp);
+            _yawRateLp.Update(raw.YawRateDegPerSec, dt, cutoff) * yawGain * gain, maxAngRate, out bool yrClamp);
         safetyEngaged |= prClamp || rrClamp || yrClamp;
 
-        float maxAccelMs2 = System.Math.Clamp(tuning.MaxGForceClamp, 0.3f, 6.0f) * GravityMs2;
+        float maxAccelMs2 = System.Math.Clamp(tuning.MaxGForceClamp, 0.3f, MaxAllowedGForce) * GravityMs2;
         float surgeTarget = SlewRateLimiter.SoftClamp(
-            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2 + missileSurgeMs2 + boostKickSurgeMs2 + boostSustainSurgeMs2 + hitSurgeMs2) * tuning.SurgeGain * gain, maxAccelMs2, out bool sClamp);
+            (_surgeLp.Update(raw.LocalSurgeMs2, dt, cutoff) + gunRecoilSurgeMs2 + missileSurgeMs2 + boostKickSurgeMs2 + boostSustainSurgeMs2 + hitSurgeMs2) * surgeGain * gain, maxAccelMs2, out bool sClamp);
         float swayTarget = SlewRateLimiter.SoftClamp(
-            (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + buffetSwayMs2 + hitSwayMs2) * tuning.SwayGain * gain, maxAccelMs2, out bool wClamp);
+            (_swayLp.Update(raw.LocalSwayMs2, dt, cutoff) + buffetSwayMs2 + hitSwayMs2) * swayGain * gain, maxAccelMs2, out bool wClamp);
         float heaveTarget = SlewRateLimiter.SoftClamp(
-            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + missileHeaveMs2 + buffetHeaveMs2 + hitHeaveMs2) * tuning.HeaveGain * gain, maxAccelMs2, out bool hClamp);
+            (_heaveLp.Update(raw.LocalHeaveMs2, dt, cutoff) + missileHeaveMs2 + buffetHeaveMs2 + hitHeaveMs2) * heaveGain * gain, maxAccelMs2, out bool hClamp);
         safetyEngaged |= sClamp || wClamp || hClamp;
 
-        // Layer 5: Hard per-axis slew-rate limiters (mathematically prevents violent kicks!)
-        float maxAngleSlew = System.Math.Clamp(tuning.MaxAngleSlewDegPerSec, 10f, 300f);
+        // Layer 5: Hard per-axis slew-rate limiters across ALL 6DOF axes (mathematically prevents violent kicks!)
+        float maxAngleSlew = System.Math.Clamp(tuning.MaxAngleSlewDegPerSec, 10f, MaxAllowedAngleSlewDegPerSec);
         float maxRateSlew = maxAngleSlew * 4.0f;
-        float maxAccelSlewMs3 = System.Math.Clamp(tuning.MaxAccelSlewGPerSec, 0.5f, 30f) * GravityMs2;
+        float maxAccelSlewMs3 = System.Math.Clamp(tuning.MaxAccelSlewGPerSec, 0.5f, MaxAllowedAccelSlewGPerSec) * GravityMs2;
 
         float pitchOut = _pitchSlew.Update(pitchTarget, dt, maxAngleSlew);
         float rollOut = _rollSlew.Update(rollTarget, dt, maxAngleSlew);
-        float yawOut = AngleMath.Wrap360(finiteInputs ? raw.YawDegrees : 0f);
+
+        // Continuous shortest-arc slew-limited Yaw (protects yaw/traction-loss rigs from heading jumps & Standby snaps)
+        float yawTargetDeg = (active && finiteInputs) ? AngleMath.Wrap360(raw.YawDegrees) : 0f;
+        float yawDeltaDeg = AngleMath.ShortestAngleDeltaDeg(yawTargetDeg, _yawOutDeg);
+        float maxYawStepDeg = maxAngleSlew * dt;
+        bool yawSlewClamped = MathF.Abs(yawDeltaDeg) > maxYawStepDeg + 1e-4f;
+        _yawOutDeg = AngleMath.Wrap360(_yawOutDeg + System.Math.Clamp(yawDeltaDeg, -maxYawStepDeg, maxYawStepDeg));
+        float yawOut = _yawOutDeg;
 
         float pitchRateOut = _pitchRateSlew.Update(pitchRateTarget, dt, maxRateSlew);
         float rollRateOut = _rollRateSlew.Update(rollRateTarget, dt, maxRateSlew);
@@ -907,10 +969,14 @@ public sealed class TelemetryEngine : IDisposable
         float swayOut = _swaySlew.Update(swayTarget, dt, maxAccelSlewMs3);
         float heaveOut = _heaveSlew.Update(heaveTarget, dt, maxAccelSlewMs3);
 
-        // Layer crisp, safety-capped Engine RPM + Afterburner Sustain micro-vibration post-slew so actuator texture
-        // stays sharp without tripping the low-frequency slew limiter (always 0 on Standby/Stop/E-Stop/0.00x).
-        float postHeaveVib = rumbleHeaveMs2 + boostSustainHeaveMs2;
-        float postSwayVib = rumbleSwayMs2 + boostSustainSwayMs2;
+        // Layer 5b: Combined safety-capped & slew-bounded Engine RPM + Afterburner Sustain micro-vibration
+        // Hard-capped to ±3.8 m/s² Heave and ±2.2 m/s² Sway combined, and routed through dedicated slew limiters
+        // so high-frequency actuator texture stays crisp yet NEVER jumps or drops in a single frame on pause/E-Stop.
+        float combinedHeaveVibTarget = System.Math.Clamp(rumbleHeaveMs2 + boostSustainHeaveMs2, -MaxCombinedVibHeaveMs2, MaxCombinedVibHeaveMs2);
+        float combinedSwayVibTarget = System.Math.Clamp(rumbleSwayMs2 + boostSustainSwayMs2, -MaxCombinedVibSwayMs2, MaxCombinedVibSwayMs2);
+        float maxVibSlewMs3 = System.Math.Clamp(maxAccelSlewMs3 * 2.5f, 90f, 240f);
+        float postHeaveVib = _vibHeaveSlew.Update(combinedHeaveVibTarget, dt, maxVibSlewMs3);
+        float postSwayVib = _vibSwaySlew.Update(combinedSwayVibTarget, dt, maxVibSlewMs3);
         if (postHeaveVib != 0f || postSwayVib != 0f)
         {
             heaveOut = System.Math.Clamp(heaveOut + postHeaveVib, -maxAccelMs2, maxAccelMs2);
@@ -918,8 +984,9 @@ public sealed class TelemetryEngine : IDisposable
         }
 
         bool slewEngaged =
-            _pitchSlew.WasClamped || _rollSlew.WasClamped ||
-            _surgeSlew.WasClamped || _swaySlew.WasClamped || _heaveSlew.WasClamped;
+            _pitchSlew.WasClamped || _rollSlew.WasClamped || yawSlewClamped ||
+            _surgeSlew.WasClamped || _swaySlew.WasClamped || _heaveSlew.WasClamped ||
+            _vibHeaveSlew.WasClamped || _vibSwaySlew.WasClamped;
 
         if (safetyEngaged || slewEngaged)
         {
@@ -927,13 +994,14 @@ public sealed class TelemetryEngine : IDisposable
             Interlocked.Increment(ref _safetyInterventionCount);
         }
 
-        // Complete graceful StoppingToFlat once every axis has reached flat 0.0 and settled
+        // Complete graceful StoppingToFlat once every axis (including Yaw and micro-vibrations) has reached flat 0.0 and settled
         if (stoppingToFlat)
         {
             bool isFlat =
                 _activeFade <= 0.0001f &&
                 MathF.Abs(pitchOut) < 0.05f &&
                 MathF.Abs(rollOut) < 0.05f &&
+                MathF.Abs(AngleMath.ShortestAngleDeltaDeg(yawOut, 0f)) < 0.25f &&
                 MathF.Abs(surgeOut) < 0.05f &&
                 MathF.Abs(swayOut) < 0.05f &&
                 MathF.Abs(heaveOut) < 0.05f;
@@ -1447,15 +1515,7 @@ public sealed class TelemetryEngine : IDisposable
                 motionEnabled);
 
             UpdateLatestTraceStickFfb(ffbCmd);
-
-            if ((!motionEnabled || processed.IsOutputGatedPaused) && !ffbCmd.IsActive)
-            {
-                _stickFfbService?.StopAll();
-            }
-            else
-            {
-                _stickFfbService?.ApplyCommand(ffbCmd, Config.StickFfb);
-            }
+            DispatchStickFfbOutput(ffbCmd, motionEnabled, processed.IsOutputGatedPaused);
 
             // Transmit during Transmitting AND StoppingToFlat (including the final flat frame)
             if (stateBefore != TelemetryOutputState.Standby)
@@ -1487,6 +1547,44 @@ public sealed class TelemetryEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Transition-guarded DirectInput FFB output dispatcher (public for deterministic testing):
+    /// - Calls ApplyCommand whenever forces are actively playing (including smooth release fade &amp; UI test bursts).
+    /// - Calls PauseEffects() ONCE when output-gated paused and release fade finishes (keeps AB9 acquired for 0 ms resume).
+    /// - Calls StopAll() ONCE when entering Standby/E-Stop/Disabled (eliminates 100 Hz USB/DirectInput Unacquire thrashing).
+    /// </summary>
+    public void DispatchStickFfbOutput(StickFfbCommand ffbCmd, bool motionEnabled, bool isOutputGatedPaused)
+    {
+        if (_stickFfbService == null)
+            return;
+
+        if (!motionEnabled && !ffbCmd.IsActive)
+        {
+            if (!_stickFfbStoppedForStandby)
+            {
+                _stickFfbService.StopAll();
+                _stickFfbStoppedForStandby = true;
+                _stickFfbPausedForGate = false;
+            }
+            return;
+        }
+
+        if (isOutputGatedPaused && !ffbCmd.IsActive)
+        {
+            if (!_stickFfbPausedForGate)
+            {
+                _stickFfbService.PauseEffects();
+                _stickFfbPausedForGate = true;
+                _stickFfbStoppedForStandby = false;
+            }
+            return;
+        }
+
+        _stickFfbStoppedForStandby = false;
+        _stickFfbPausedForGate = false;
+        _stickFfbService.ApplyCommand(ffbCmd, Config.StickFfb);
+    }
+
     private void ResetFiltersToZeroInternal()
     {
         _pitchLp.Reset(0f);
@@ -1507,6 +1605,9 @@ public sealed class TelemetryEngine : IDisposable
         _surgeSlew.Reset(0f);
         _swaySlew.Reset(0f);
         _heaveSlew.Reset(0f);
+        _vibHeaveSlew.Reset(0f);
+        _vibSwaySlew.Reset(0f);
+        _yawOutDeg = 0f;
         _prevBoostActive = false;
         _boostKickTimer = 0f;
         _boostElapsedSec = 0f;
@@ -1520,6 +1621,7 @@ public sealed class TelemetryEngine : IDisposable
         _throttleDynamicMod = 0f;
         _hasPrevThrottleForRumble = false;
         _tactileSynthesizer.Reset();
+        _universalSafetyGuard.Reset();
     }
 
     private void ResetDynamicFiltersKeepingSlewInternal()
@@ -1531,6 +1633,7 @@ public sealed class TelemetryEngine : IDisposable
         _boostElapsedSec = 0f;
         _boostSustainFade = 0f;
         _missileLaunchTimer = 0f;
+        _universalSafetyGuard.ResetAttitudeBaseline();
     }
 
     public void Dispose()

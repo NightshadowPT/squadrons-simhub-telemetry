@@ -568,12 +568,13 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             };
         }
 
-        return romInfo.Genre switch
+        var frame = romInfo.Genre switch
         {
             GameGenre.ArcadeMotorcycle => SampleArcadeMotorcycle(dt, pkt, romInfo),
             GameGenre.CombatJet or GameGenre.SpaceFlight => SampleFlightOrSpace(dt, pkt, romInfo),
             _ => SampleArcadeRacing(dt, pkt, romInfo)
         };
+        return frame with { PacketAgeSeconds = double.IsFinite(packetAgeSec) ? packetAgeSec : 0.0 };
     }
 
     private TelemetryFrame SampleOutRunMvp(
@@ -671,7 +672,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             EngineMaxRpm = rom.MaxRpm,
             Gear = conditioned.Gear,
             VehicleName = rom.DisplayName,
-            VehicleId = rom.VehicleId
+            VehicleId = rom.VehicleId,
+            PacketAgeSeconds = double.IsFinite(packetAgeSec) ? packetAgeSec : 0.0
         };
     }
 

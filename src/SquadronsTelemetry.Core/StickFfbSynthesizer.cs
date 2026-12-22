@@ -10,7 +10,12 @@ namespace SquadronsTelemetry.Core;
 /// </summary>
 public sealed class StickFfbSynthesizer
 {
-    private const float HardSafetyCeiling = 0.75f; // Protects wrists on 12 Nm bases like MOZA AB9
+    public const float HardSafetyCeiling = 0.75f; // Per-channel wrist protection ceiling on 12 Nm bases like MOZA AB9
+    public const float CompositeTorqueCeiling = 0.85f; // Universal 3-slot additive ceiling: |CF| + WeaponVib + EngineVib <= 85%
+    public const float MinSafePeriodicFreqHz = 18.0f; // Above ~14 Hz desk/chair structural resonance
+    public const float MaxSafePeriodicFreqHz = 60.0f;
+    private const float PauseReleaseDecayRate = 16.0f; // ~180-200 ms smooth exponential release on pause/focus-loss
+    private const float ReleaseZeroThreshold = 0.014f; // Matches DirectInput ActiveThreshold (1.4%)
     private const float MissileDurationSec = 0.45f;
     private const float MissileCooldownSec = 0.75f;
 
@@ -27,6 +32,17 @@ public sealed class StickFfbSynthesizer
     private float _boostSustainFade;
     private float _smoothLoadX;
     private float _smoothLoadY;
+
+    // Track last active output so Pause / Focus-Loss / Stop smoothly fades out in hand (~180-200 ms)
+    // instead of snapping from high load to 0 in a single frame. E-Stop remains instant zero.
+    private float _lastOutCfX;
+    private float _lastOutCfY;
+    private float _lastOutWVib;
+    private float _lastOutEVib;
+    private float _lastOutWFreq = MinSafePeriodicFreqHz;
+    private float _lastOutEFreq = MinSafePeriodicFreqHz;
+    private float _lastOutWDirX;
+    private float _lastOutWDirY = -1f;
 
     // One-shot UI test triggers (safe short bursts so user can test their MOZA AB9 right from the app)
     private volatile float _testGunRemaining;
@@ -49,6 +65,78 @@ public sealed class StickFfbSynthesizer
         _smoothLoadY = 0f;
         _testGunRemaining = 0f;
         _testMissileRequested = false;
+        ClearLastOutput();
+    }
+
+    private void ClearLastOutput()
+    {
+        _lastOutCfX = 0f;
+        _lastOutCfY = 0f;
+        _lastOutWVib = 0f;
+        _lastOutEVib = 0f;
+        _lastOutWFreq = MinSafePeriodicFreqHz;
+        _lastOutEFreq = MinSafePeriodicFreqHz;
+        _lastOutWDirX = 0f;
+        _lastOutWDirY = -1f;
+    }
+
+    private static float SanitizeFinite(float value, float fallback = 0f)
+        => float.IsFinite(value) ? value : fallback;
+
+    /// <summary>
+    /// Always-active hardware boundary sanitizer and composite torque limiter.
+    /// Ensures NaN/Infinity never reaches DirectInput, 2D ConstantForce stays &lt;= HardSafetyCeiling (0.75),
+    /// periodic frequencies stay inside [18, 60] Hz, and the sum of all 3 additive DirectInput slots
+    /// (|ConstantForce| + WeaponVib + EngineVib) strictly never exceeds CompositeTorqueCeiling (0.85).
+    /// </summary>
+    public static StickFfbCommand EnforceHardwareSafety(StickFfbCommand cmd)
+    {
+        float cfX = SanitizeFinite(cmd.ConstantForceX);
+        float cfY = SanitizeFinite(cmd.ConstantForceY);
+        float wVib = System.Math.Clamp(SanitizeFinite(cmd.WeaponVibMagnitude), 0f, HardSafetyCeiling);
+        float eVib = System.Math.Clamp(SanitizeFinite(cmd.EngineVibMagnitude), 0f, HardSafetyCeiling);
+
+        // Preserve exact 2D ConstantForce direction while bounding vector magnitude <= HardSafetyCeiling (0.75)
+        float cfMag = MathF.Sqrt(cfX * cfX + cfY * cfY);
+        if (cfMag > HardSafetyCeiling && cfMag > 1e-6f)
+        {
+            float cfScale = HardSafetyCeiling / cfMag;
+            cfX *= cfScale;
+            cfY *= cfScale;
+            cfMag = HardSafetyCeiling;
+        }
+
+        // Enforce 3-slot additive composite torque ceiling (strictly < 100% of 12 Nm motor capacity)
+        float composite = cfMag + wVib + eVib;
+        if (composite > CompositeTorqueCeiling && composite > 1e-6f)
+        {
+            float scale = CompositeTorqueCeiling / composite;
+            cfX *= scale;
+            cfY *= scale;
+            wVib *= scale;
+            eVib *= scale;
+        }
+
+        float wFreq = System.Math.Clamp(SanitizeFinite(cmd.WeaponVibFreqHz, MinSafePeriodicFreqHz), MinSafePeriodicFreqHz, MaxSafePeriodicFreqHz);
+        float eFreq = System.Math.Clamp(SanitizeFinite(cmd.EngineVibFreqHz, MinSafePeriodicFreqHz), MinSafePeriodicFreqHz, MaxSafePeriodicFreqHz);
+        float wDirX = System.Math.Clamp(SanitizeFinite(cmd.WeaponVibDirX), -1f, 1f);
+        float wDirY = System.Math.Clamp(SanitizeFinite(cmd.WeaponVibDirY, -1f), -1f, 1f);
+        if (MathF.Abs(wDirX) + MathF.Abs(wDirY) < 0.01f)
+            wDirY = -1f;
+
+        return new StickFfbCommand
+        {
+            ConstantForceX = cfX,
+            ConstantForceY = cfY,
+            WeaponVibMagnitude = wVib,
+            WeaponVibFreqHz = wFreq,
+            WeaponVibDirX = wDirX,
+            WeaponVibDirY = wDirY,
+            EngineVibMagnitude = eVib,
+            EngineVibFreqHz = eFreq,
+            ActiveCueSummary = cmd.ActiveCueSummary,
+            ActiveEffects = cmd.ActiveEffects
+        };
     }
 
     public StickFfbCommand Synthesize(
@@ -60,18 +148,22 @@ public sealed class StickFfbSynthesizer
         float hitImpactStrength = 1.0f,
         bool motionEnabled = true)
     {
-        dt = System.Math.Clamp(dt, 0.001f, 0.1f);
+        dt = System.Math.Clamp(SanitizeFinite(dt, 0.01f), 0.001f, 0.1f);
         _clock += dt;
 
-        if (!settings.Enabled || isEmergencyParked || settings.MasterGain <= 0.005f)
+        float safeMasterGain = System.Math.Clamp(SanitizeFinite(settings.MasterGain), 0f, 1.0f);
+        if (!settings.Enabled || isEmergencyParked || safeMasterGain <= 0.005f)
         {
             _softEnableFade = 0f;
             _missileTimer = 0f;
             _boostKickTimer = 0f;
             _boostElapsedSec = 0f;
             _boostSustainFade = 0f;
+            _smoothLoadX = 0f;
+            _smoothLoadY = 0f;
             _testGunRemaining = 0f;
             _testMissileRequested = false;
+            ClearLastOutput();
             return StickFfbCommand.Zero;
         }
 
@@ -88,8 +180,8 @@ public sealed class StickFfbSynthesizer
             _testMissileRequested = false;
 
         // When Motion is NOT enabled (Standby / Stopping) OR Output Gate is paused (unfocused / game menu / idle standby),
-        // send ZERO gameplay/joystick/impact signals to the AB9!
-        // Only allow explicit short UI test clicks (Test Gun Burst / Test Missile Kick) to play out and immediately stop.
+        // stop generating gameplay signals. If the stick was previously carrying load, fade it smoothly to 0 over ~180-200 ms
+        // so it never snaps violently in the pilot's hand; if already idle (e.g. initial Standby), stay strictly 0 from frame 0.
         bool effectiveMotionEnabled = motionEnabled && !processed.IsOutputGatedPaused;
         if (!effectiveMotionEnabled && !testGuns && !testMissile && _missileTimer <= 0.001f)
         {
@@ -101,13 +193,51 @@ public sealed class StickFfbSynthesizer
             _boostSustainFade = 0f;
             _smoothLoadX = 0f;
             _smoothLoadY = 0f;
-            return StickFfbCommand.Zero;
+
+            bool hadActiveForce =
+                MathF.Abs(_lastOutCfX) > 0.001f ||
+                MathF.Abs(_lastOutCfY) > 0.001f ||
+                _lastOutWVib > 0.001f ||
+                _lastOutEVib > 0.001f;
+
+            if (!hadActiveForce)
+            {
+                ClearLastOutput();
+                return StickFfbCommand.Zero;
+            }
+
+            float decay = MathF.Exp(-PauseReleaseDecayRate * dt);
+            _lastOutCfX *= decay;
+            _lastOutCfY *= decay;
+            _lastOutWVib *= decay;
+            _lastOutEVib *= decay;
+
+            float remCfMag = MathF.Sqrt(_lastOutCfX * _lastOutCfX + _lastOutCfY * _lastOutCfY);
+            if (remCfMag < ReleaseZeroThreshold && _lastOutWVib < ReleaseZeroThreshold && _lastOutEVib < ReleaseZeroThreshold)
+            {
+                ClearLastOutput();
+                return StickFfbCommand.Zero;
+            }
+
+            return EnforceHardwareSafety(new StickFfbCommand
+            {
+                ConstantForceX = _lastOutCfX,
+                ConstantForceY = _lastOutCfY,
+                WeaponVibMagnitude = _lastOutWVib,
+                WeaponVibFreqHz = _lastOutWFreq,
+                WeaponVibDirX = _lastOutWDirX,
+                WeaponVibDirY = _lastOutWDirY,
+                EngineVibMagnitude = _lastOutEVib,
+                EngineVibFreqHz = _lastOutEFreq,
+                ActiveCueSummary = "RELEASING",
+                ActiveEffects = ActiveStickFfbEffects.None
+            });
         }
 
         // Smooth 0.35s fade-in when enabling or clearing E-Stop so the stick never snaps unexpectedly
         _softEnableFade = System.Math.Min(1f, _softEnableFade + dt / 0.35f);
 
-        float master = System.Math.Clamp(settings.MasterGain, 0f, 1.0f) * HardSafetyCeiling * _softEnableFade;
+        float master = safeMasterGain * HardSafetyCeiling * _softEnableFade;
         float pitchSign = settings.InvertPitchForce ? -1f : 1f;
         bool isRacing = raw.Genre.IsGroundVehicle();
 
@@ -118,17 +248,17 @@ public sealed class StickFfbSynthesizer
         float cfX = 0f;
         float cfY = 0f;
         float wVibMag = 0f;
-        float wVibFreq = 16f;
+        float wVibFreq = MinSafePeriodicFreqHz;
         float wDirX = 0f;
         float wDirY = -1f;
         float eVibMag = 0f;
-        float eVibFreq = 18f;
+        float eVibFreq = MinSafePeriodicFreqHz;
 
         var cues = new List<string>(6);
         var activeEffects = ActiveStickFfbEffects.None;
 
         // 1) Primary Guns (Fire 1 — Machine Gun / Autocannon / Laser Recoil)
-        float gunGain = System.Math.Clamp(settings.GunRecoilGain, 0f, 2f);
+        float gunGain = System.Math.Clamp(SanitizeFinite(settings.GunRecoilGain), 0f, 2f);
         if (gunsActive && gunGain > 0.01f)
         {
             _gunPulseTimer += dt;
@@ -139,9 +269,9 @@ public sealed class StickFfbSynthesizer
             }
 
             bool kickWindow = _gunPulseTimer < 0.042f;
-            // Crisp periodic cannon percussion (~17 Hz) + alternating wing lateral bite
+            // Crisp periodic cannon percussion (~18 Hz) + alternating wing lateral bite
             wVibMag = System.Math.Max(wVibMag, 0.56f * gunGain);
-            wVibFreq = 17.5f;
+            wVibFreq = 18.0f;
             wDirX = _gunSide * 0.38f;
             wDirY = -1.0f * pitchSign;
 
@@ -177,7 +307,7 @@ public sealed class StickFfbSynthesizer
             _missileWingSide = -_missileWingSide;
         }
 
-        float missileGain = System.Math.Clamp(settings.MissileKickGain, 0f, 2f);
+        float missileGain = System.Math.Clamp(SanitizeFinite(settings.MissileKickGain), 0f, 2f);
         if (_missileTimer > 0.001f && missileGain > 0.01f)
         {
             float elapsed = MissileDurationSec - _missileTimer;
@@ -212,11 +342,11 @@ public sealed class StickFfbSynthesizer
         }
 
         // 2b) Incoming Hit Impact (Hybrid Audio + Screen Shield/Flash Detector)
-        float hitEnv = effectiveMotionEnabled ? System.Math.Clamp(processed.HitImpactIntensity, 0f, 1f) : 0f;
-        float hitGain = System.Math.Clamp(hitImpactStrength, 0f, 2f);
+        float hitEnv = effectiveMotionEnabled ? System.Math.Clamp(SanitizeFinite(processed.HitImpactIntensity), 0f, 1f) : 0f;
+        float hitGain = System.Math.Clamp(SanitizeFinite(hitImpactStrength, 1.0f), 0f, 2f);
         if (hitEnv > 0.02f && hitGain > 0.01f)
         {
-            float hitDirX = System.Math.Clamp(processed.HitDirectionX, -1f, 1f);
+            float hitDirX = System.Math.Clamp(SanitizeFinite(processed.HitDirectionX), -1f, 1f);
             cfX += hitDirX * 0.68f * hitEnv * hitGain;
             cfY += -0.58f * hitEnv * hitGain * pitchSign;
             float hitVib = 0.84f * hitEnv * hitGain;
@@ -259,7 +389,7 @@ public sealed class StickFfbSynthesizer
         float boostSustainSmooth = _boostSustainFade * _boostSustainFade * (3f - 2f * _boostSustainFade);
 
         // Phase 1: Initial Boost / Afterburner Ignition Kick
-        float boostKickGain = System.Math.Clamp(settings.BoostRumbleGain, 0f, 2f);
+        float boostKickGain = System.Math.Clamp(SanitizeFinite(settings.BoostRumbleGain), 0f, 2f);
         if (_boostKickTimer > 0.001f && boostKickGain > 0.01f)
         {
             float kickEnv = _boostKickTimer / boostKickDuration;
@@ -275,7 +405,7 @@ public sealed class StickFfbSynthesizer
         }
 
         // Phase 2: Sustained Afterburner Vibration (independent slider; 0.00x = OFF!)
-        float boostSustainGain = System.Math.Clamp(settings.BoostSustainGain, 0f, 2f);
+        float boostSustainGain = System.Math.Clamp(SanitizeFinite(settings.BoostSustainGain), 0f, 2f);
         if (boostSustainSmooth > 0.02f && boostSustainGain > 0.01f)
         {
             cfY += -(0.10f * boostSustainSmooth) * boostSustainGain * pitchSign;
@@ -290,18 +420,22 @@ public sealed class StickFfbSynthesizer
         }
 
         // 4a) Engine RPM Vibration (works in both Flight & Racing; strictly monotonic 0..100% throttle/RPM; 0.00x = OFF)
-        float engGain = System.Math.Clamp(settings.EngineAndBuffetGain, 0f, 2f);
+        float engGain = System.Math.Clamp(SanitizeFinite(settings.EngineAndBuffetGain), 0f, 2f);
         if (effectiveMotionEnabled && engGain > 0.01f)
         {
-            float rpmNorm = raw.EngineMaxRpm > 0f && raw.EngineRpm > 50f
-                ? System.Math.Clamp(raw.EngineRpm / raw.EngineMaxRpm, 0f, 1f)
+            float rawRpm = SanitizeFinite(raw.EngineRpm);
+            float rawMaxRpm = SanitizeFinite(raw.EngineMaxRpm);
+            float rawThrottle = SanitizeFinite(raw.Throttle);
+
+            float rpmNorm = rawMaxRpm > 0f && rawRpm > 50f
+                ? System.Math.Clamp(rawRpm / rawMaxRpm, 0f, 1f)
                 : 0f;
-            float throttleNorm = raw.Throttle <= 0.015f
+            float throttleNorm = rawThrottle <= 0.015f
                 ? 0f
-                : System.Math.Clamp((raw.Throttle - 0.015f) / 0.985f, 0f, 1f);
+                : System.Math.Clamp((rawThrottle - 0.015f) / 0.985f, 0f, 1f);
             float engineLevel = isRacing
                 ? rpmNorm
-                : (raw.EngineRpm > 50f ? (throttleNorm > 0f ? throttleNorm : rpmNorm) : 0f);
+                : (rawRpm > 50f ? (throttleNorm > 0f ? throttleNorm : rpmNorm) : 0f);
 
             if (engineLevel > 0.01f)
             {
@@ -318,28 +452,31 @@ public sealed class StickFfbSynthesizer
         }
 
         // 4b) High-G / Drift / Skid Buffet (independently tunable via BuffetGain; 0 = OFF)
-        float buffetGain = System.Math.Clamp(settings.BuffetGain, 0f, 2f);
+        // Frequency floor raised to >= 18 Hz (18-28 Hz flight / 18-30 Hz racing) to avoid ~14 Hz desk/chair resonance.
+        float buffetGain = System.Math.Clamp(SanitizeFinite(settings.BuffetGain), 0f, 2f);
         if (effectiveMotionEnabled && buffetGain > 0.01f)
         {
-            float turnRateSum = MathF.Abs(processed.RollRateDegPerSec) + MathF.Abs(processed.PitchRateDegPerSec);
+            float rawSkid = System.Math.Clamp(SanitizeFinite(raw.SkidIntensity), 0f, 1f);
+            float rawOffRoad = System.Math.Clamp(SanitizeFinite(raw.OffRoadIntensity), 0f, 1f);
+            float turnRateSum = MathF.Abs(SanitizeFinite(processed.RollRateDegPerSec)) + MathF.Abs(SanitizeFinite(processed.PitchRateDegPerSec));
             float highGRateBuffet = turnRateSum > 140f
                 ? System.Math.Clamp((turnRateSum - 140f) / 220f, 0f, 0.45f)
                 : 0f;
             float buffetLevel = isRacing
-                ? System.Math.Clamp(raw.SkidIntensity * 0.75f + raw.OffRoadIntensity * 0.65f, 0f, 1f)
+                ? System.Math.Clamp(rawSkid * 0.75f + rawOffRoad * 0.65f, 0f, 1f)
                 : System.Math.Clamp(
                     (raw.DriftActive ? 0.55f : 0f) +
-                    raw.OffRoadIntensity * 0.50f +
+                    rawOffRoad * 0.50f +
                     highGRateBuffet,
                     0f, 1f);
 
-            if (buffetLevel > 0.12f && (processed.IsFlightRumbleActive || raw.DriftActive || raw.SkidIntensity > 0.15f || (isRacing && raw.OffRoadIntensity > 0.15f)))
+            if (buffetLevel > 0.12f && (processed.IsFlightRumbleActive || raw.DriftActive || rawSkid > 0.15f || (isRacing && rawOffRoad > 0.15f)))
             {
                 float buffetMag = buffetLevel * 0.42f * buffetGain;
                 if (buffetMag > eVibMag)
                 {
                     eVibMag = buffetMag;
-                    eVibFreq = isRacing ? 18f + buffetLevel * 12f : 14f + buffetLevel * 10f;
+                    eVibFreq = isRacing ? 18f + buffetLevel * 12f : 18f + buffetLevel * 10f;
                 }
                 cues.Add(isRacing ? "SKID" : "BUFFET");
                 activeEffects |= ActiveStickFfbEffects.DriftSkidBuffet;
@@ -347,14 +484,16 @@ public sealed class StickFfbSynthesizer
         }
 
         // 5) Optional Subtle Dynamic G-Load Stick Weight (light resistance proportional to turn/pitch Gs)
-        float gLoadGain = System.Math.Clamp(settings.DynamicGLoadGain, 0f, 2f);
-        if (effectiveMotionEnabled && !isRacing && gLoadGain > 0.01f && processed.IsSessionRunning && (processed.IsFlightRumbleActive || boostActive || MathF.Abs(raw.PitchDegrees) > 3f || MathF.Abs(raw.RollDegrees) > 3f))
+        float gLoadGain = System.Math.Clamp(SanitizeFinite(settings.DynamicGLoadGain), 0f, 2f);
+        float rawPitchDeg = SanitizeFinite(raw.PitchDegrees);
+        float rawRollDeg = SanitizeFinite(raw.RollDegrees);
+        if (effectiveMotionEnabled && !isRacing && gLoadGain > 0.01f && processed.IsSessionRunning && (processed.IsFlightRumbleActive || boostActive || MathF.Abs(rawPitchDeg) > 3f || MathF.Abs(rawRollDeg) > 3f))
         {
-            float targetLoadX = System.Math.Clamp(processed.SwayG * 0.14f, -0.30f, 0.30f) * gLoadGain;
-            float targetLoadY = System.Math.Clamp(-processed.HeaveG * 0.12f - processed.SurgeG * 0.08f, -0.32f, 0.32f) * gLoadGain * pitchSign;
+            float targetLoadX = System.Math.Clamp(SanitizeFinite(processed.SwayG) * 0.14f, -0.30f, 0.30f) * gLoadGain;
+            float targetLoadY = System.Math.Clamp(-SanitizeFinite(processed.HeaveG) * 0.12f - SanitizeFinite(processed.SurgeG) * 0.08f, -0.32f, 0.32f) * gLoadGain * pitchSign;
             float alpha = 1f - MathF.Exp(-8f * dt);
-            _smoothLoadX += (targetLoadX - _smoothLoadX) * alpha;
-            _smoothLoadY += (targetLoadY - _smoothLoadY) * alpha;
+            _smoothLoadX = SanitizeFinite(_smoothLoadX) + (targetLoadX - SanitizeFinite(_smoothLoadX)) * alpha;
+            _smoothLoadY = SanitizeFinite(_smoothLoadY) + (targetLoadY - SanitizeFinite(_smoothLoadY)) * alpha;
             cfX += _smoothLoadX;
             cfY += _smoothLoadY;
             if (MathF.Abs(_smoothLoadX) + MathF.Abs(_smoothLoadY) > 0.015f)
@@ -363,28 +502,36 @@ public sealed class StickFfbSynthesizer
         else
         {
             float alpha = 1f - MathF.Exp(-10f * dt);
-            _smoothLoadX *= (1f - alpha);
-            _smoothLoadY *= (1f - alpha);
+            _smoothLoadX = SanitizeFinite(_smoothLoadX) * (1f - alpha);
+            _smoothLoadY = SanitizeFinite(_smoothLoadY) * (1f - alpha);
         }
 
-        // Apply master gain & strict final hardware safety clamp
-        float finalCfX = System.Math.Clamp(cfX * master, -0.85f, 0.85f);
-        float finalCfY = System.Math.Clamp(cfY * master, -0.85f, 0.85f);
-        float finalWVib = System.Math.Clamp(wVibMag * master, 0f, 0.85f);
-        float finalEVib = System.Math.Clamp(eVibMag * master, 0f, 0.85f);
-
-        return new StickFfbCommand
+        // Apply master gain & strict always-active composite hardware torque ceiling (<= 0.85 across all 3 slots)
+        var rawCmd = new StickFfbCommand
         {
-            ConstantForceX = finalCfX,
-            ConstantForceY = finalCfY,
-            WeaponVibMagnitude = finalWVib,
-            WeaponVibFreqHz = System.Math.Clamp(wVibFreq, 8f, 60f),
+            ConstantForceX = SanitizeFinite(cfX) * master,
+            ConstantForceY = SanitizeFinite(cfY) * master,
+            WeaponVibMagnitude = System.Math.Max(0f, SanitizeFinite(wVibMag) * master),
+            WeaponVibFreqHz = wVibFreq,
             WeaponVibDirX = wDirX,
-            WeaponVibDirY = MathF.Abs(wDirX) + MathF.Abs(wDirY) < 0.01f ? -1f : wDirY,
-            EngineVibMagnitude = finalEVib,
-            EngineVibFreqHz = System.Math.Clamp(eVibFreq, 8f, 60f),
+            WeaponVibDirY = wDirY,
+            EngineVibMagnitude = System.Math.Max(0f, SanitizeFinite(eVibMag) * master),
+            EngineVibFreqHz = eVibFreq,
             ActiveCueSummary = cues.Count > 0 ? string.Join(" + ", cues) : "IDLE",
             ActiveEffects = activeEffects
         };
+
+        var safeCmd = EnforceHardwareSafety(rawCmd);
+
+        _lastOutCfX = safeCmd.ConstantForceX;
+        _lastOutCfY = safeCmd.ConstantForceY;
+        _lastOutWVib = safeCmd.WeaponVibMagnitude;
+        _lastOutEVib = safeCmd.EngineVibMagnitude;
+        _lastOutWFreq = safeCmd.WeaponVibFreqHz;
+        _lastOutEFreq = safeCmd.EngineVibFreqHz;
+        _lastOutWDirX = safeCmd.WeaponVibDirX;
+        _lastOutWDirY = safeCmd.WeaponVibDirY;
+
+        return safeCmd;
     }
 }

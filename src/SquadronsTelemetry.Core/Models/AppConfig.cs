@@ -87,7 +87,7 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
 {
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
-    // Safe yet responsive defaults: 50% gain, 2.0G max, 25° max tilt, snappy 16 Hz filter & 135°/s slew cap.
+    // Safe yet responsive defaults: 50% gain, 2.0G max, 25° max tilt, snappy 16 Hz filter, 105°/s angle slew & 7.5 G/s accel slew.
     private float _masterGain = 0.50f;
     private float _pitchGain = 1.0f;
     private float _rollGain = 1.0f;
@@ -101,9 +101,9 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
     private float _maxPitchAngleDeg = 25.0f;
     private float _maxRollAngleDeg = 25.0f;
     private float _maxAngularRateDegPerSec = 160.0f;
-    private float _maxAngleSlewDegPerSec = 135.0f;
+    private float _maxAngleSlewDegPerSec = 105.0f;
     private float _maxGForceClamp = 2.0f;
-    private float _maxAccelSlewGPerSec = 9.0f;
+    private float _maxAccelSlewGPerSec = 7.5f;
     private float _softStartSeconds = 1.2f;
     private float _positionSpikeThresholdMeters = 35.0f;
 
