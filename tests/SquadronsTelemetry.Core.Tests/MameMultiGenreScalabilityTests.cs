@@ -890,18 +890,18 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.True(File.Exists(manifestPath));
         Assert.True(Directory.Exists(gamesDir));
 
-        // Verify plugin.json version == "3.0.0"
+        // Verify plugin.json version == "3.1.0"
         using (var doc = JsonDocument.Parse(File.ReadAllText(manifestPath)))
         {
             var plugin = doc.RootElement.GetProperty("plugin");
             Assert.Equal("simhub_bridge", plugin.GetProperty("name").GetString());
-            Assert.Equal("3.0.0", plugin.GetProperty("version").GetString());
+            Assert.Equal("3.1.0", plugin.GetProperty("version").GetString());
         }
 
         // Verify exact 9 modular adapters exist and have verified MAME driver tags/outputs
         var expectedAdapters = new Dictionary<string, string[]>
         {
-            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp"],
+            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp", "offroad_flag", "crash_flag", "curvature", "slope", "gear_high"],
             ["chasehq.lua"]       = [":DSWA", ":STEER", ":STICKX", ":STICKY", "genout5", "genout6", "genout7", "nightstr"],
             ["afterburner.lua"]   = [":mainpcb:ADC0", ":ADC.5", "left_motor_position_nor", "right_motor_position_nor", "crash_lamp", "P1_Gun_Recoil"],
             ["galaxyforce.lua"]   = [":ADC.0", ":ADC.1", ":ADC.2", ":GENERAL", "gforce2"],
@@ -917,10 +917,14 @@ public sealed class MameMultiGenreScalabilityTests
 
         string[] forbiddenRamTokens = ["0x6080D", "0x60A00", "0x60A16", "0x60A18", "read_u8", "read_u16", "read_i8", "read_i16", "read_u32", "spaces["];
 
-        // Audit init.lua + all 9 games/*.lua for zero unverified CPU RAM reads
+        // Audit init.lua + all 9 games/*.lua for zero unverified CPU RAM reads & MAME 0.251 compatibility
         string initContent = File.ReadAllText(initPath);
-        Assert.Contains("3.0.0", initContent);
+        Assert.Contains("3.1.0", initContent);
         Assert.Contains("universal", initContent);
+        Assert.Contains("register_start", initContent);
+        Assert.Contains("register_stop", initContent);
+        Assert.Contains("register_frame", initContent);
+        Assert.Contains("set_folder", initContent);
         foreach (string bad in forbiddenRamTokens)
             Assert.DoesNotContain(bad, initContent, StringComparison.OrdinalIgnoreCase);
 

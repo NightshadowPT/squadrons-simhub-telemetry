@@ -1005,6 +1005,8 @@ public sealed class TelemetryEngine : IDisposable
                 transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(weaponShakerEnv * weaponShakerScale, 0f, 1f));
             if (isRacing && raw.CrashImpact > 0.05f && offRoadScale > 0.001f)
                 transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(raw.CrashImpact * offRoadScale, 0f, 1f));
+            if (isRacing && raw.ShiftKickImpulse > 0.02f)
+                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(raw.ShiftKickImpulse * 0.75f, 0f, 1f));
         }
 
         float targetDuck = isSingleUnderSeat && active ? transientPriority : 0f;
@@ -1123,6 +1125,28 @@ public sealed class TelemetryEngine : IDisposable
                     suspRR += turboKick;
                     suspFL += turboKick * 0.45f;
                     suspFR += turboKick * 0.45f;
+                }
+                activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
+            }
+
+            // 5. Gear-shift tactile thump (OutRun Low <-> High toggle and arcade gear shifts)
+            if (tuning.EnableSuspensionHaptics && raw.ShiftKickImpulse > 0.02f && hScale > 0.001f)
+            {
+                float shiftGain = System.Math.Max(0.35f, boostKickShakerScale);
+                float shiftThump = System.Math.Clamp(raw.ShiftKickImpulse, 0f, 1f) * 0.85f * shiftGain * hScale;
+                if (isSingleUnderSeat)
+                {
+                    suspFL += shiftThump;
+                    suspFR += shiftThump;
+                    suspRL += shiftThump;
+                    suspRR += shiftThump;
+                }
+                else
+                {
+                    suspRL += shiftThump;
+                    suspRR += shiftThump;
+                    suspFL += shiftThump * 0.35f;
+                    suspFR += shiftThump * 0.35f;
                 }
                 activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
             }

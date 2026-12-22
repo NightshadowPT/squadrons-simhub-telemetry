@@ -17,7 +17,7 @@
 
 local exports = {
     name = "simhub_bridge",
-    version = "3.0.0",
+    version = "3.1.0",
     description = "Streams MAME multi-genre arcade telemetry to Motion Forge",
     license = "MIT",
     author = "Motion Forge",
@@ -25,6 +25,13 @@ local exports = {
 }
 
 local simhub_bridge = exports
+local plugin_folder = nil
+
+function simhub_bridge.set_folder(path)
+    if type(path) == "string" and path ~= "" then
+        plugin_folder = path
+    end
+end
 
 local ADAPTER_MODULES = {
     "outrun",
@@ -53,6 +60,9 @@ local UNIVERSAL_VIBRATION_OUTPUTS = {
 }
 
 local function resolve_plugin_dir()
+    if type(plugin_folder) == "string" and plugin_folder ~= "" then
+        return plugin_folder
+    end
     local ok, info = pcall(function() return debug.getinfo(1, "S") end)
     if ok and info and type(info.source) == "string" then
         local src = info.source
@@ -674,8 +684,21 @@ function simhub_bridge.startplugin()
         local in_game = (t.in_game == nil) and true or (t.in_game == true)
         local paused = (t.paused == true)
 
+        local speed_mvp = clamp((t.speed ~= nil) and t.speed or (t.speed_norm or 0.0), 0.0, 1.0)
+        local curvature_mvp = clamp((t.curvature ~= nil) and t.curvature or (t.road_curve or 0.0), -1.0, 1.0)
+        local slope_mvp = clamp(t.slope or 0.0, -1.0, 1.0)
+        local offroad_flag = ((t.offroad_flag == 1) or (t.offroad_flag == true) or ((t.offroad or 0.0) > 0.12)) and 1 or 0
+        local crash_flag = ((t.crash_flag == 1) or (t.crash_flag == true) or ((t.crash or 0.0) > 0.10)) and 1 or 0
+        local gear_high = 0
+        if t.gear_high ~= nil then
+            gear_high = ((t.gear_high == 1) or (t.gear_high == true)) and 1 or 0
+        else
+            gear_high = (gear ~= "1" and gear ~= "0" and gear ~= "N") and 1 or 0
+        end
+
         return string.format(
             '{"adapter":"%s","genre":"%s","rom":"%s","inputs":"%s","in_game":%s,"paused":%s,'
+                .. '"speed":%.4f,"curvature":%.4f,"slope":%.4f,"offroad_flag":%d,"crash_flag":%d,"gear_high":%d,'
                 .. '"speed_kmh":%.2f,"speed_norm":%.4f,"rpm_norm":%.4f,'
                 .. '"steer":%.4f,"throttle":%.4f,"brake":%.4f,"road_curve":%.4f,"gear":"%s",'
                 .. '"skid":%.4f,"offroad":%.4f,"crash":%.4f,"ffb":%.4f,'
@@ -689,6 +712,12 @@ function simhub_bridge.startplugin()
             inputs,
             bool_json(in_game),
             bool_json(paused),
+            speed_mvp,
+            curvature_mvp,
+            slope_mvp,
+            offroad_flag,
+            crash_flag,
+            gear_high,
             finite(t.speed_kmh, -1.0),
             clamp(t.speed_norm or 0.0, 0.0, 1.5),
             clamp(t.rpm_norm ~= nil and t.rpm_norm or -1.0, -1.0, 1.0),
@@ -765,9 +794,28 @@ function simhub_bridge.startplugin()
         close_sock()
     end
 
-    table.insert(simhub_bridge.subscriptions, emu.add_machine_reset_notifier(on_start))
-    table.insert(simhub_bridge.subscriptions, emu.add_machine_stop_notifier(on_stop))
-    table.insert(simhub_bridge.subscriptions, emu.add_machine_frame_notifier(on_frame))
+    -- Dual-API lifecycle registration:
+    --   - MAME 0.254+ : emu.add_machine_reset_notifier / stop / frame
+    --   - MAME <= 0.253 (incl. 0.251): emu.register_start / register_stop / register_frame
+    if type(emu.add_machine_reset_notifier) == "function" then
+        table.insert(simhub_bridge.subscriptions, emu.add_machine_reset_notifier(on_start))
+    elseif type(emu.register_start) == "function" then
+        emu.register_start(on_start)
+    end
+
+    if type(emu.add_machine_stop_notifier) == "function" then
+        table.insert(simhub_bridge.subscriptions, emu.add_machine_stop_notifier(on_stop))
+    elseif type(emu.register_stop) == "function" then
+        emu.register_stop(on_stop)
+    end
+
+    if type(emu.add_machine_frame_notifier) == "function" then
+        table.insert(simhub_bridge.subscriptions, emu.add_machine_frame_notifier(on_frame))
+    elseif type(emu.register_frame) == "function" then
+        emu.register_frame(on_frame)
+    elseif type(emu.register_frame_done) == "function" then
+        emu.register_frame_done(on_frame)
+    end
 end
 
 return exports

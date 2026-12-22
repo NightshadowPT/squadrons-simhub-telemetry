@@ -96,7 +96,7 @@ function adapter.sample(ctx, st)
         if st.vib_pwm_env < 0.01 then st.vib_pwm_env = 0.0 end
     end
 
-    -- Speed kinematics tuned for OutRun Low (180 km/h) / High (293 km/h) & Turbo OutRun boost
+    -- Speed kinematics tuned for OutRun Low (~180 km/h) / High (~293 km/h) & Turbo OutRun boost
     local dt = ctx.dt
     local max_for_gear = (gear_num == 1) and 0.62 or (turbo and 1.12 or 1.0)
     local accel = gas * ((gear_num == 1) and 0.42 or 0.28) + (turbo and 0.22 or 0.0)
@@ -105,20 +105,39 @@ function adapter.sample(ctx, st)
     if st.speed_norm > max_for_gear then
         st.speed_norm = st.speed_norm - (st.speed_norm - max_for_gear) * 2.5 * dt
     end
-    st.speed_norm = ctx.clamp(st.speed_norm, 0.0, turbo and 1.15 or 1.05)
+    st.speed_norm = ctx.clamp(st.speed_norm, 0.0, turbo and 1.15 or 1.0)
+
+    -- 6 MVP direct variables for OutRun motion profile:
+    --   1. speed        : 0.0..1.0 normalized based on OutRun max ~293 km/h
+    --   2. curvature    : -1.0 (left) to +1.0 (right), 0.0 straight
+    --   3. slope        : -1.0 (downhill) to +1.0 (uphill), 0.0 flat
+    --   4. offroad_flag : 0 or 1 (wheels off tarmac onto sand/grass/dirt)
+    --   5. crash_flag   : 0 or 1 (collision / spinout / flip)
+    --   6. gear_high    : 0 (Low) or 1 (High)
+    local mvp_speed = ctx.clamp(st.speed_norm, 0.0, 1.0)
+    local mvp_curvature = ctx.clamp(st.smooth_steer - motor_x * 0.65, -1.0, 1.0)
+    local mvp_slope = 0.0
 
     local corner_load = math.abs(st.smooth_steer) * st.speed_norm
     local skid = (corner_load > 0.55) and ctx.clamp((corner_load - 0.55) * 2.5, 0.0, 1.0) or 0.0
     local offroad = (st.vib_pwm_env > 0.12 and st.speed_norm > 0.08) and st.vib_pwm_env or 0.0
+    local offroad_flag = (offroad > 0.12) and 1 or 0
 
     local crash_imp = (st.vib_pwm_env > 0.85 and st.speed_norm < 0.20) and 0.55 or 0.0
     st.crash_env = math.max(crash_imp, st.crash_env * 0.88)
     if st.crash_env < 0.02 then st.crash_env = 0.0 end
+    local crash_flag = (crash_imp > 0.10 or st.crash_env > 0.25) and 1 or 0
 
     return {
         genre = "racing",
         inputs = st.inputs,
         in_game = true,
+        speed = mvp_speed,
+        curvature = mvp_curvature,
+        slope = mvp_slope,
+        offroad_flag = offroad_flag,
+        crash_flag = crash_flag,
+        gear_high = gear_high and 1 or 0,
         speed_kmh = -1.0,
         speed_norm = st.speed_norm,
         rpm_norm = -1.0,

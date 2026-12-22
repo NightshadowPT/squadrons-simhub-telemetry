@@ -971,6 +971,122 @@ public sealed class HookSettings
     public int MameTcpPort { get; set; } = 20790;
     public int ExternalUdpPort { get; set; } = 20791;
     public string MameInstallPath { get; set; } = @"C:\MAME";
+
+    /// <summary>
+    /// Tunable safety, smoothing, slew-rate, and gain configuration for the OutRun 6-variable MVP motion profile.
+    /// </summary>
+    public OutRunMotionProfileSettings OutRunMvp { get; set; } = new();
+}
+
+/// <summary>
+/// Configurable gains, smoothing factors, slew-rate limits, clamps, and crash cooldowns
+/// for the OutRun 6-variable MVP motion profile (speed, curvature, slope, offroad_flag, crash_flag, gear).
+/// </summary>
+public sealed class OutRunMotionProfileSettings : System.ComponentModel.INotifyPropertyChanged
+{
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    private bool _enabled = true;
+    private float _maxSpeedKmh = 293f;
+    private float _globalGain = 0.38f;
+
+    // Physical axis scaling at normalized +/-1.0 (before GlobalGain)
+    private float _maxRollDeg = 14.0f;
+    private float _maxPitchDeg = 10.0f;
+    private float _maxSwayG = 1.15f;
+    private float _maxSurgeG = 1.10f;
+    private float _maxHeaveG = 0.85f;
+    private float _surgePitchWeight = 0.72f;
+    private float _slopePitchWeight = 0.45f;
+    private float _accelNormDivisor = 0.85f;
+
+    // Exponential low-pass smoothing alphas (referenced to 60 Hz, dt-compensated)
+    private float _rollSmoothingAlpha = 0.18f;
+    private float _pitchSmoothingAlpha = 0.18f;
+    private float _surgeSmoothingAlpha = 0.20f;
+    private float _swaySmoothingAlpha = 0.20f;
+    private float _heaveSmoothingAlpha = 0.28f;
+
+    // Hard slew-rate limiters (max normalized delta per second on each axis)
+    private float _rollSlewPerSec = 2.6f;
+    private float _pitchSlewPerSec = 2.4f;
+    private float _surgeSlewPerSec = 3.0f;
+    private float _swaySlewPerSec = 2.8f;
+    private float _heaveSlewPerSec = 4.5f;
+
+    // Off-road vertical chatter (scaled by speed when offroad_flag == 1)
+    private float _offRoadChatterAmplitude = 0.32f;
+    private float _offRoadChatterFreqHz = 18.0f;
+
+    // Crash rising-edge damped impulse & cooldown (prevents repeated slams during flip/spinout)
+    private float _crashPeakAmplitude = 0.55f;
+    private float _crashDurationSeconds = 0.24f;
+    private float _crashCooldownSeconds = 0.65f;
+
+    // Gear shift (0 <-> 1) subtle surge pulse + ButtKicker/ShakeIt cue
+    private float _shiftKickSurgeAmplitude = 0.22f;
+    private float _shiftKickDurationSeconds = 0.11f;
+    private float _shiftKickButtKickerImpulse = 0.75f;
+
+    // Paused / attract / zero-speed / stale-frame smooth decay gate
+    private float _staleStreamTimeoutSeconds = 0.40f;
+    private float _zeroSpeedThreshold = 0.005f;
+    private float _decayRatePerSec = 4.5f;
+
+    // Incoming packet sanity bounds (out-of-range/NaN packets are dropped before entering filter)
+    private float _maxValidSpeed = 1.50f;
+    private float _maxValidAxisMagnitude = 1.50f;
+
+    public bool Enabled { get => _enabled; set => SetField(ref _enabled, value); }
+    public float MaxSpeedKmh { get => _maxSpeedKmh; set => SetField(ref _maxSpeedKmh, value); }
+    public float GlobalGain { get => _globalGain; set => SetField(ref _globalGain, value); }
+
+    public float MaxRollDeg { get => _maxRollDeg; set => SetField(ref _maxRollDeg, value); }
+    public float MaxPitchDeg { get => _maxPitchDeg; set => SetField(ref _maxPitchDeg, value); }
+    public float MaxSwayG { get => _maxSwayG; set => SetField(ref _maxSwayG, value); }
+    public float MaxSurgeG { get => _maxSurgeG; set => SetField(ref _maxSurgeG, value); }
+    public float MaxHeaveG { get => _maxHeaveG; set => SetField(ref _maxHeaveG, value); }
+    public float SurgePitchWeight { get => _surgePitchWeight; set => SetField(ref _surgePitchWeight, value); }
+    public float SlopePitchWeight { get => _slopePitchWeight; set => SetField(ref _slopePitchWeight, value); }
+    public float AccelNormDivisor { get => _accelNormDivisor; set => SetField(ref _accelNormDivisor, value); }
+
+    public float RollSmoothingAlpha { get => _rollSmoothingAlpha; set => SetField(ref _rollSmoothingAlpha, value); }
+    public float PitchSmoothingAlpha { get => _pitchSmoothingAlpha; set => SetField(ref _pitchSmoothingAlpha, value); }
+    public float SurgeSmoothingAlpha { get => _surgeSmoothingAlpha; set => SetField(ref _surgeSmoothingAlpha, value); }
+    public float SwaySmoothingAlpha { get => _swaySmoothingAlpha; set => SetField(ref _swaySmoothingAlpha, value); }
+    public float HeaveSmoothingAlpha { get => _heaveSmoothingAlpha; set => SetField(ref _heaveSmoothingAlpha, value); }
+
+    public float RollSlewPerSec { get => _rollSlewPerSec; set => SetField(ref _rollSlewPerSec, value); }
+    public float PitchSlewPerSec { get => _pitchSlewPerSec; set => SetField(ref _pitchSlewPerSec, value); }
+    public float SurgeSlewPerSec { get => _surgeSlewPerSec; set => SetField(ref _surgeSlewPerSec, value); }
+    public float SwaySlewPerSec { get => _swaySlewPerSec; set => SetField(ref _swaySlewPerSec, value); }
+    public float HeaveSlewPerSec { get => _heaveSlewPerSec; set => SetField(ref _heaveSlewPerSec, value); }
+
+    public float OffRoadChatterAmplitude { get => _offRoadChatterAmplitude; set => SetField(ref _offRoadChatterAmplitude, value); }
+    public float OffRoadChatterFreqHz { get => _offRoadChatterFreqHz; set => SetField(ref _offRoadChatterFreqHz, value); }
+
+    public float CrashPeakAmplitude { get => _crashPeakAmplitude; set => SetField(ref _crashPeakAmplitude, value); }
+    public float CrashDurationSeconds { get => _crashDurationSeconds; set => SetField(ref _crashDurationSeconds, value); }
+    public float CrashCooldownSeconds { get => _crashCooldownSeconds; set => SetField(ref _crashCooldownSeconds, value); }
+
+    public float ShiftKickSurgeAmplitude { get => _shiftKickSurgeAmplitude; set => SetField(ref _shiftKickSurgeAmplitude, value); }
+    public float ShiftKickDurationSeconds { get => _shiftKickDurationSeconds; set => SetField(ref _shiftKickDurationSeconds, value); }
+    public float ShiftKickButtKickerImpulse { get => _shiftKickButtKickerImpulse; set => SetField(ref _shiftKickButtKickerImpulse, value); }
+
+    public float StaleStreamTimeoutSeconds { get => _staleStreamTimeoutSeconds; set => SetField(ref _staleStreamTimeoutSeconds, value); }
+    public float ZeroSpeedThreshold { get => _zeroSpeedThreshold; set => SetField(ref _zeroSpeedThreshold, value); }
+    public float DecayRatePerSec { get => _decayRatePerSec; set => SetField(ref _decayRatePerSec, value); }
+
+    public float MaxValidSpeed { get => _maxValidSpeed; set => SetField(ref _maxValidSpeed, value); }
+    public float MaxValidAxisMagnitude { get => _maxValidAxisMagnitude; set => SetField(ref _maxValidAxisMagnitude, value); }
+
+    private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return;
+        field = value;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
+    }
 }
 
 public sealed class SimHubOutputSettings : System.ComponentModel.INotifyPropertyChanged

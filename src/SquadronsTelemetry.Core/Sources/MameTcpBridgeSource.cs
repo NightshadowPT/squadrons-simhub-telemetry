@@ -41,6 +41,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private readonly Queue<DateTime> _packetTimestamps = new();
 
     // Per-session kinematics state (Sample thread)
+    private readonly OutRunMvpMotionConditioner _outrunConditioner = new();
+    private OutRunMvpConditionedOutput _latestOutRunConditioned;
     private string _lastSampledRom = string.Empty;
     private float _prevSpeedMps;
     private float _headingDeg;
@@ -56,6 +58,15 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     public MameTcpBridgeSource(Func<HookSettings> getHookSettings)
     {
         _getHookSettings = getHookSettings;
+    }
+
+    public OutRunMvpConditionedOutput LatestOutRunConditioned
+    {
+        get
+        {
+            lock (_sync)
+                return _latestOutRunConditioned;
+        }
     }
 
     public TelemetrySourceMode Mode => TelemetrySourceMode.MameTcpHook;
@@ -271,6 +282,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             _packetsReceived = 0;
             _parseErrorCount = 0;
             _latest = new MamePacket();
+            _latestOutRunConditioned = default;
             _packetTimestamps.Clear();
         }
         ResetKinematicsState(0.0);
@@ -287,7 +299,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
     /// <summary>
     /// Parses a single JSON line with an explicit UTC timestamp for deterministic testing.
-    /// Supports both v2.x racing JSON and v3 multi-genre MAME JSON seamlessly.
+    /// Supports v2.x racing JSON, v3 multi-genre MAME JSON, and the OutRun 6-variable MVP profile seamlessly.
+    /// Drops out-of-range or NaN/non-numeric OutRun MVP packets before they enter the motion conditioner.
     /// </summary>
     public bool IngestJsonLine(string line, DateTime timestampUtc)
     {
@@ -303,11 +316,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                lock (_sync)
-                {
-                    _lastRawPayload = capturedRaw;
-                    _parseErrorCount++;
-                }
+                RecordParseError(capturedRaw);
                 return false;
             }
 
@@ -330,10 +339,74 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             MameRomInfo romInfo = MameRomCatalog.Resolve(rom, genreTag);
             string resolvedAdapter = string.IsNullOrWhiteSpace(adapterRaw) ? "universal" : adapterRaw;
 
+            // ── OutRun MVP 6-variable extraction & strict sanity validation ──
+            bool speedPropPresent = root.TryGetProperty("speed", out _);
+            bool curvaturePropPresent = root.TryGetProperty("curvature", out _);
+            bool slopePropPresent = root.TryGetProperty("slope", out _);
+            bool offroadFlagPresent = root.TryGetProperty("offroad_flag", out _);
+            bool crashFlagPresent = root.TryGetProperty("crash_flag", out _);
+            bool gearHighPresent = root.TryGetProperty("gear_high", out _);
+
+            bool hasMvpSpeed = TryGetFiniteFloat(root, "speed", out float rawMvpSpeed);
+            bool hasMvpCurvature = TryGetFiniteFloat(root, "curvature", out float rawMvpCurvature);
+            bool hasMvpSlope = TryGetFiniteFloat(root, "slope", out float rawMvpSlope);
+
+            // Reject non-numeric / NaN-string / null values on explicit MVP motion channels immediately
+            if ((speedPropPresent && !hasMvpSpeed) ||
+                (curvaturePropPresent && !hasMvpCurvature) ||
+                (slopePropPresent && !hasMvpSlope))
+            {
+                RecordParseError(capturedRaw);
+                return false;
+            }
+
+            ParseGear(root, out string gearLabel, out bool gearHigh);
+            bool inGame = GetBool(root, "in_game", true);
+            bool paused = GetBool(root, "paused", false);
+            bool offRoadFlag = offroadFlagPresent
+                ? GetBool(root, "offroad_flag", false)
+                : GetFloat(root, "offroad", 0f) > 0.12f;
+            bool crashFlag = crashFlagPresent
+                ? GetBool(root, "crash_flag", false)
+                : GetFloat(root, "crash", 0f) > 0.12f;
+
+            bool hasOutRunMvpFields = hasMvpSpeed || hasMvpCurvature || hasMvpSlope ||
+                                      offroadFlagPresent || crashFlagPresent || gearHighPresent;
+
             float maxAllowedSpeedKmh = romInfo.Genre.IsFlightGenre() ? 3000f : 1000f;
             float rawSpeedKmh = GetFloat(root, "speed_kmh", -1f);
             if (rawSpeedKmh > maxAllowedSpeedKmh)
                 rawSpeedKmh = maxAllowedSpeedKmh;
+
+            var outRunCfg = _getHookSettings().OutRunMvp;
+            float mvpSpeed = hasMvpSpeed
+                ? rawMvpSpeed
+                : (rawSpeedKmh >= 0f
+                    ? rawSpeedKmh / System.Math.Max(60f, outRunCfg.MaxSpeedKmh)
+                    : GetFloat(root, "speed_norm", 0f));
+            float mvpCurvature = hasMvpCurvature
+                ? rawMvpCurvature
+                : GetFloat(root, "road_curve", 0f);
+            float mvpSlope = hasMvpSlope ? rawMvpSlope : 0f;
+
+            if (hasOutRunMvpFields)
+            {
+                var candidate = new OutRunMvpRawSample(
+                    Speed: mvpSpeed,
+                    Curvature: mvpCurvature,
+                    Slope: mvpSlope,
+                    OffRoadFlag: offRoadFlag,
+                    CrashFlag: crashFlag,
+                    GearHigh: gearHigh,
+                    InGame: inGame,
+                    Paused: paused);
+
+                if (!OutRunMvpMotionConditioner.TryValidate(candidate, outRunCfg, out _))
+                {
+                    RecordParseError(capturedRaw);
+                    return false;
+                }
+            }
 
             bool hasPitch = TryGetFiniteFloat(root, "pitch", out float rawPitch);
             bool hasRoll = TryGetFiniteFloat(root, "roll", out float rawRoll);
@@ -348,18 +421,18 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 Adapter = resolvedAdapter,
                 GenreTag = genreTag,
                 Inputs = inputs,
-                InGame = GetBool(root, "in_game", true),
-                Paused = GetBool(root, "paused", false),
+                InGame = inGame,
+                Paused = paused,
                 SpeedKmh = rawSpeedKmh,
-                SpeedNorm = System.Math.Clamp(GetFloat(root, "speed_norm", 0f), 0f, 1.5f),
+                SpeedNorm = System.Math.Clamp(GetFloat(root, "speed_norm", hasMvpSpeed ? mvpSpeed : 0f), 0f, 1.5f),
                 Steer = System.Math.Clamp(GetFloat(root, "steer", 0f), -1f, 1f),
                 Throttle = System.Math.Clamp(GetFloat(root, "throttle", 0f), 0f, 1f),
                 Brake = System.Math.Clamp(GetFloat(root, "brake", 0f), 0f, 1f),
-                RoadCurve = System.Math.Clamp(GetFloat(root, "road_curve", 0f), -1f, 1f),
-                Gear = GetStr(root, "gear", "1"),
+                RoadCurve = System.Math.Clamp(GetFloat(root, "road_curve", hasMvpCurvature ? mvpCurvature : 0f), -1f, 1f),
+                Gear = gearLabel,
                 Skid = System.Math.Clamp(GetFloat(root, "skid", 0f), 0f, 1f),
-                OffRoad = System.Math.Clamp(GetFloat(root, "offroad", 0f), 0f, 1f),
-                Crash = System.Math.Clamp(GetFloat(root, "crash", 0f), 0f, 1f),
+                OffRoad = System.Math.Clamp(GetFloat(root, "offroad", offRoadFlag ? 1f : 0f), 0f, 1f),
+                Crash = System.Math.Clamp(GetFloat(root, "crash", crashFlag ? 1f : 0f), 0f, 1f),
                 FfbMotor = System.Math.Clamp(GetFloat(root, "ffb", 0f), 0f, 1f),
                 RpmNorm = System.Math.Clamp(GetFloat(root, "rpm_norm", -1f), -1f, 1f),
                 Boost = boost,
@@ -377,7 +450,14 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 Weapons = GetBool(root, "weapons", false),
                 Missile = GetBool(root, "missile", false),
                 Hit = System.Math.Clamp(GetFloat(root, "hit", 0f), 0f, 1f),
-                Siren = GetBool(root, "siren", false)
+                Siren = GetBool(root, "siren", false),
+                HasOutRunMvpFields = hasOutRunMvpFields,
+                MvpSpeed = mvpSpeed,
+                MvpCurvature = mvpCurvature,
+                MvpSlope = mvpSlope,
+                OffRoadFlag = offRoadFlag,
+                CrashFlag = crashFlag,
+                GearHigh = gearHigh
             };
 
             lock (_sync)
@@ -400,33 +480,39 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         }
         catch
         {
-            lock (_sync)
-            {
-                _lastRawPayload = capturedRaw;
-                _parseErrorCount++;
-            }
+            RecordParseError(capturedRaw);
             return false;
         }
     }
 
-    public TelemetryFrame Sample(float dt)
+    public TelemetryFrame Sample(float dt) => Sample(dt, DateTime.UtcNow);
+
+    /// <summary>
+    /// Samples the latest MAME telemetry at an explicit UTC timestamp (public for deterministic timeout/decay unit testing).
+    /// </summary>
+    public TelemetryFrame Sample(float dt, DateTime nowUtc)
     {
         dt = System.Math.Clamp(float.IsFinite(dt) ? dt : 0.016f, 0.001f, 0.1f);
         _simTime += dt;
 
         MamePacket pkt;
         bool connected;
+        double packetAgeSec;
         lock (_sync)
         {
             pkt = _latest;
+            packetAgeSec = _lastPacketUtc == DateTime.MinValue
+                ? double.PositiveInfinity
+                : System.Math.Max(0.0, (nowUtc - _lastPacketUtc).TotalSeconds);
             connected = _clientConnected &&
                         _lastPacketUtc != DateTime.MinValue &&
-                        (DateTime.UtcNow - _lastPacketUtc).TotalSeconds < TimeoutSeconds;
+                        packetAgeSec < TimeoutSeconds;
             if (!connected)
                 _packetTimestamps.Clear();
         }
 
-        int port = _getHookSettings().MameTcpPort;
+        var hookSettings = _getHookSettings();
+        int port = hookSettings.MameTcpPort;
         if (!connected)
         {
             ResetKinematicsState(0.0);
@@ -449,6 +535,13 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         {
             _lastSampledRom = pkt.Rom;
             ResetKinematicsState(romInfo.Genre.IsFlightGenre() ? 500.0 : 0.0);
+        }
+
+        // OutRun / Turbo OutRun 6-variable MVP conditioned motion profile (handles active, zero-speed, pause/attract, and stale-stream smooth decay)
+        var outRunCfg = hookSettings.OutRunMvp;
+        if (outRunCfg.Enabled && pkt.HasOutRunMvpFields && romInfo.RomFamily is "outrun" or "toutrun")
+        {
+            return SampleOutRunMvp(dt, pkt, romInfo, packetAgeSec, outRunCfg);
         }
 
         if (!pkt.InGame || pkt.Paused)
@@ -480,6 +573,105 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             GameGenre.ArcadeMotorcycle => SampleArcadeMotorcycle(dt, pkt, romInfo),
             GameGenre.CombatJet or GameGenre.SpaceFlight => SampleFlightOrSpace(dt, pkt, romInfo),
             _ => SampleArcadeRacing(dt, pkt, romInfo)
+        };
+    }
+
+    private TelemetryFrame SampleOutRunMvp(
+        float dt,
+        MamePacket pkt,
+        MameRomInfo rom,
+        double packetAgeSec,
+        OutRunMotionProfileSettings cfg)
+    {
+        float staleTimeout = System.Math.Clamp(cfg.StaleStreamTimeoutSeconds, 0.05f, 1.90f);
+        bool streamFresh = packetAgeSec <= staleTimeout;
+
+        var rawSample = new OutRunMvpRawSample(
+            Speed: pkt.MvpSpeed,
+            Curvature: pkt.MvpCurvature,
+            Slope: pkt.MvpSlope,
+            OffRoadFlag: pkt.OffRoadFlag,
+            CrashFlag: pkt.CrashFlag,
+            GearHigh: pkt.GearHigh,
+            InGame: pkt.InGame,
+            Paused: pkt.Paused);
+
+        OutRunMvpConditionedOutput conditioned = _outrunConditioner.Step(rawSample, dt, streamFresh, cfg);
+        lock (_sync)
+            _latestOutRunConditioned = conditioned;
+
+        float pitchRate = (conditioned.PitchDegrees - _smoothPitchDeg) / dt;
+        float rollRate = (conditioned.RollDegrees - _smoothRollDeg) / dt;
+        _smoothPitchDeg = conditioned.PitchDegrees;
+        _smoothRollDeg = conditioned.RollDegrees;
+
+        float speedMps = conditioned.SpeedKmh / 3.6f;
+        _prevSpeedMps = speedMps;
+        _headingDeg = AngleMath.Wrap360(_headingDeg + conditioned.YawRateDegPerSec * dt);
+        float yawRad = _headingDeg * AngleMath.DegToRad;
+        _posN += MathF.Cos(yawRad) * speedMps * dt;
+        _posE += MathF.Sin(yawRad) * speedMps * dt;
+        _posU = 0.0;
+
+        bool sessionActive = pkt.InGame && !pkt.Paused;
+        bool boost = pkt.Boost || pkt.Turbo;
+        float skid = !conditioned.IsDecayingToFlat ? pkt.Skid : 0f;
+        bool isSkidding = skid > 0.15f;
+
+        string status;
+        if (pkt.Paused)
+            status = $"MAME Paused ({pkt.Rom}) — Decaying to flat";
+        else if (!pkt.InGame)
+            status = $"MAME Connected ({pkt.Rom}) — Attract / Menu (Decaying to flat)";
+        else if (!streamFresh)
+            status = $"MAME Stream Stale ({pkt.Rom}) — Decaying to flat";
+        else
+            status = $"MAME OutRun MVP: {rom.DisplayName} ({pkt.Rom}) | {conditioned.SpeedKmh:F0} km/h | Gear {(conditioned.GearHigh ? "HIGH" : "LOW")}" +
+                     $"{(boost ? " [TURBO]" : "")}" +
+                     $"{(conditioned.ShiftKickActive ? " [SHIFT]" : "")}" +
+                     $"{(conditioned.OffRoadIntensity > 0.05f ? " [OFF-ROAD]" : "")}" +
+                     $"{(conditioned.CrashImpact > 0.05f ? " [CRASH]" : "")}" +
+                     $"{(conditioned.IsDecayingToFlat ? " [IDLE]" : "")}";
+
+        return new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.MameTcpHook,
+            Genre = GameGenre.ArcadeRacing,
+            DirectStickAngles = true,
+            IsSessionRunning = sessionActive,
+            IsSessionPaused = !sessionActive,
+            IsDataValid = true,
+            StatusMessage = status,
+            YawDegrees = SanitizeFinite(_headingDeg, 0f),
+            PitchDegrees = SanitizeFinite(conditioned.PitchDegrees, 0f),
+            RollDegrees = SanitizeFinite(conditioned.RollDegrees, 0f),
+            YawRateDegPerSec = SanitizeFinite(conditioned.YawRateDegPerSec, 0f),
+            PitchRateDegPerSec = SanitizeFinite(pitchRate, 0f),
+            RollRateDegPerSec = SanitizeFinite(rollRate, 0f),
+            LocalSurgeMs2 = SanitizeFinite(conditioned.LocalSurgeMs2, 0f),
+            LocalSwayMs2 = SanitizeFinite(conditioned.LocalSwayMs2, 0f),
+            LocalHeaveMs2 = SanitizeFinite(conditioned.LocalHeaveMs2, 0f),
+            LocalVelocityForwardMps = SanitizeFinite(speedMps, 0f),
+            LocalVelocityLateralMps = isSkidding ? SanitizeFinite(MathF.Sign(conditioned.SwayNorm) * skid * speedMps * 0.20f, 0f) : 0f,
+            PositionNorth = SanitizeFinite(_posN, 0.0),
+            PositionEast = SanitizeFinite(_posE, 0.0),
+            PositionUp = 0.0,
+            SpeedKmh = SanitizeFinite(conditioned.SpeedKmh, 0f),
+            Throttle = SanitizeFinite(pkt.Throttle, 0f),
+            Brake = SanitizeFinite(pkt.Brake, 0f),
+            BoostActive = boost,
+            DriftActive = isSkidding,
+            SkidIntensity = SanitizeFinite(skid, 0f),
+            OffRoadIntensity = SanitizeFinite(conditioned.OffRoadIntensity, 0f),
+            CrashImpact = SanitizeFinite(conditioned.CrashImpact, 0f),
+            ShiftKickImpulse = SanitizeFinite(conditioned.ShiftKickImpulse, 0f),
+            HitImpactIntensity = SanitizeFinite(conditioned.CrashImpact, 0f),
+            BoostLevel = SanitizeFinite(conditioned.ShiftKickActive ? 1.0f : skid, 0f),
+            EngineRpm = System.Math.Clamp(SanitizeFinite(conditioned.EngineRpm, 950f), 900f, rom.MaxRpm),
+            EngineMaxRpm = rom.MaxRpm,
+            Gear = conditioned.Gear,
+            VehicleName = rom.DisplayName,
+            VehicleId = rom.VehicleId
         };
     }
 
@@ -869,12 +1061,93 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
     private void ResetKinematicsState(double altitudeMeters)
     {
+        _outrunConditioner.Reset();
+        lock (_sync)
+            _latestOutRunConditioned = default;
         _prevSpeedMps = 0f;
         _smoothPitchDeg = 0f;
         _smoothRollDeg = 0f;
         _smoothYawRate = 0f;
         _smoothLeanDeg = 0f;
         _posU = altitudeMeters;
+    }
+
+    private void RecordParseError(string capturedRaw)
+    {
+        lock (_sync)
+        {
+            _lastRawPayload = capturedRaw;
+            _parseErrorCount++;
+        }
+    }
+
+    /// <summary>
+    /// Parses gear from either "gear_high" (0/1/bool) or "gear" (bool false/true, int 0=Low/1=High or >=2, or string "1"/"2"/"low"/"high").
+    /// </summary>
+    private static void ParseGear(JsonElement root, out string gearLabel, out bool gearHigh)
+    {
+        gearLabel = "1";
+        gearHigh = false;
+
+        bool hasGearHigh = root.TryGetProperty("gear_high", out _);
+        if (hasGearHigh)
+        {
+            gearHigh = GetBool(root, "gear_high", false);
+            gearLabel = gearHigh ? "2" : "1";
+        }
+
+        if (!root.TryGetProperty("gear", out var el))
+            return;
+
+        switch (el.ValueKind)
+        {
+            case JsonValueKind.True:
+                if (!hasGearHigh) gearHigh = true;
+                gearLabel = "2";
+                break;
+            case JsonValueKind.False:
+                if (!hasGearHigh) gearHigh = false;
+                gearLabel = "1";
+                break;
+            case JsonValueKind.Number:
+                if (el.TryGetInt32(out int num))
+                {
+                    if (!hasGearHigh)
+                        gearHigh = num >= 1;
+                    gearLabel = num <= 0 ? "1" : (num == 1 ? "2" : num.ToString());
+                }
+                break;
+            case JsonValueKind.String:
+                string raw = (el.GetString() ?? "1").Trim();
+                if (string.IsNullOrEmpty(raw))
+                {
+                    gearLabel = gearHigh ? "2" : "1";
+                    break;
+                }
+                if (raw.Equals("0", StringComparison.Ordinal) ||
+                    raw.Equals("low", StringComparison.OrdinalIgnoreCase) ||
+                    raw.Equals("l", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!hasGearHigh) gearHigh = false;
+                    gearLabel = "1";
+                }
+                else if (raw.Equals("high", StringComparison.OrdinalIgnoreCase) ||
+                         raw.Equals("h", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!hasGearHigh) gearHigh = true;
+                    gearLabel = "2";
+                }
+                else if (int.TryParse(raw, out int parsed))
+                {
+                    if (!hasGearHigh) gearHigh = parsed >= 2;
+                    gearLabel = raw;
+                }
+                else
+                {
+                    gearLabel = raw;
+                }
+                break;
+        }
     }
 
     private static float FuseAxisWithCabinetMotor(float stickAxis, float motorAxis)
@@ -1049,6 +1322,15 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         public float Hit { get; init; }
         public bool Siren { get; init; }
         public bool Turbo { get; init; }
+
+        // OutRun MVP 6-variable fields
+        public bool HasOutRunMvpFields { get; init; }
+        public float MvpSpeed { get; init; }
+        public float MvpCurvature { get; init; }
+        public float MvpSlope { get; init; }
+        public bool OffRoadFlag { get; init; }
+        public bool CrashFlag { get; init; }
+        public bool GearHigh { get; init; }
     }
 
     public void Dispose() => Stop();
