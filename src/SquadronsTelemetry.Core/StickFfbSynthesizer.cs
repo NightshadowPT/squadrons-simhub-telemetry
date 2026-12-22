@@ -10,11 +10,11 @@ namespace SquadronsTelemetry.Core;
 /// </summary>
 public sealed class StickFfbSynthesizer
 {
-    public const float HardSafetyCeiling = 0.75f; // Per-channel wrist protection ceiling on 12 Nm bases like MOZA AB9
-    public const float CompositeTorqueCeiling = 0.85f; // Universal 3-slot additive ceiling: |CF| + WeaponVib + EngineVib <= 85%
+    public const float HardSafetyCeiling = 0.70f; // Per-channel wrist protection ceiling on 12 Nm bases (<= 8.4 Nm single slot)
+    public const float CompositeTorqueCeiling = 0.75f; // Universal 3-slot additive ceiling: <= 9.0 Nm continuous rating (reserves >=25% headroom for MOZA Cockpit spring)
     public const float MinSafePeriodicFreqHz = 18.0f; // Above ~14 Hz desk/chair structural resonance
     public const float MaxSafePeriodicFreqHz = 60.0f;
-    private const float PauseReleaseDecayRate = 16.0f; // ~180-200 ms smooth exponential release on pause/focus-loss
+    private const float PauseReleaseDecayRate = 12.0f; // ~240 ms smooth exponential release on pause/focus-loss (eliminates harsh 30ms HID steps)
     private const float ReleaseZeroThreshold = 0.014f; // Matches DirectInput ActiveThreshold (1.4%)
     private const float MissileDurationSec = 0.45f;
     private const float MissileCooldownSec = 0.75f;
@@ -26,6 +26,7 @@ public sealed class StickFfbSynthesizer
     private float _missileTimer;
     private float _missileCooldown;
     private int _missileWingSide = 1;
+    private bool _isTestMissileActive;
     private bool _prevBoost;
     private float _boostKickTimer;
     private float _boostElapsedSec;
@@ -33,7 +34,7 @@ public sealed class StickFfbSynthesizer
     private float _smoothLoadX;
     private float _smoothLoadY;
 
-    // Track last active output so Pause / Focus-Loss / Stop smoothly fades out in hand (~180-200 ms)
+    // Track last active output so Pause / Focus-Loss / Stop smoothly fades out in hand (~240 ms)
     // instead of snapping from high load to 0 in a single frame. E-Stop remains instant zero.
     private float _lastOutCfX;
     private float _lastOutCfY;
@@ -50,6 +51,7 @@ public sealed class StickFfbSynthesizer
 
     public void TriggerTestGunBurst() => _testGunRemaining = 0.55f;
     public void TriggerTestMissileLaunch() => _testMissileRequested = true;
+    public void ResetSoftEnableFade() => _softEnableFade = 0f;
 
     public void Reset()
     {
@@ -57,6 +59,7 @@ public sealed class StickFfbSynthesizer
         _gunPulseTimer = 0f;
         _missileTimer = 0f;
         _missileCooldown = 0f;
+        _isTestMissileActive = false;
         _prevBoost = false;
         _boostKickTimer = 0f;
         _boostElapsedSec = 0f;
@@ -85,9 +88,9 @@ public sealed class StickFfbSynthesizer
 
     /// <summary>
     /// Always-active hardware boundary sanitizer and composite torque limiter.
-    /// Ensures NaN/Infinity never reaches DirectInput, 2D ConstantForce stays &lt;= HardSafetyCeiling (0.75),
+    /// Ensures NaN/Infinity never reaches DirectInput, 2D ConstantForce stays &lt;= HardSafetyCeiling (0.70),
     /// periodic frequencies stay inside [18, 60] Hz, and the sum of all 3 additive DirectInput slots
-    /// (|ConstantForce| + WeaponVib + EngineVib) strictly never exceeds CompositeTorqueCeiling (0.85).
+    /// (|ConstantForce| + WeaponVib + EngineVib) strictly never exceeds CompositeTorqueCeiling (0.75 = 9.0 Nm on AB9).
     /// </summary>
     public static StickFfbCommand EnforceHardwareSafety(StickFfbCommand cmd)
     {
@@ -96,7 +99,7 @@ public sealed class StickFfbSynthesizer
         float wVib = System.Math.Clamp(SanitizeFinite(cmd.WeaponVibMagnitude), 0f, HardSafetyCeiling);
         float eVib = System.Math.Clamp(SanitizeFinite(cmd.EngineVibMagnitude), 0f, HardSafetyCeiling);
 
-        // Preserve exact 2D ConstantForce direction while bounding vector magnitude <= HardSafetyCeiling (0.75)
+        // Preserve exact 2D ConstantForce direction while bounding vector magnitude <= HardSafetyCeiling (0.70)
         float cfMag = MathF.Sqrt(cfX * cfX + cfY * cfY);
         if (cfMag > HardSafetyCeiling && cfMag > 1e-6f)
         {
@@ -106,7 +109,7 @@ public sealed class StickFfbSynthesizer
             cfMag = HardSafetyCeiling;
         }
 
-        // Enforce 3-slot additive composite torque ceiling (strictly < 100% of 12 Nm motor capacity)
+        // Enforce 3-slot additive composite torque ceiling (<= 75% = 9.0 Nm continuous rating on MOZA AB9)
         float composite = cfMag + wVib + eVib;
         if (composite > CompositeTorqueCeiling && composite > 1e-6f)
         {
@@ -156,6 +159,7 @@ public sealed class StickFfbSynthesizer
         {
             _softEnableFade = 0f;
             _missileTimer = 0f;
+            _isTestMissileActive = false;
             _boostKickTimer = 0f;
             _boostElapsedSec = 0f;
             _boostSustainFade = 0f;
@@ -180,13 +184,16 @@ public sealed class StickFfbSynthesizer
             _testMissileRequested = false;
 
         // When Motion is NOT enabled (Standby / Stopping) OR Output Gate is paused (unfocused / game menu / idle standby),
-        // stop generating gameplay signals. If the stick was previously carrying load, fade it smoothly to 0 over ~180-200 ms
-        // so it never snaps violently in the pilot's hand; if already idle (e.g. initial Standby), stay strictly 0 from frame 0.
+        // stop generating ALL gameplay signals immediately (including in-flight gameplay missiles!) and smoothly fade
+        // any active load to 0 over ~240 ms. Only explicit UI test clicks (Test Gun / Test Missile) play out while paused.
         bool effectiveMotionEnabled = motionEnabled && !processed.IsOutputGatedPaused;
-        if (!effectiveMotionEnabled && !testGuns && !testMissile && _missileTimer <= 0.001f)
+        bool testMissilePlaying = testMissile || (_isTestMissileActive && _missileTimer > 0.001f);
+        if (!effectiveMotionEnabled && !testGuns && !testMissilePlaying)
         {
             _softEnableFade = 0f;
             _gunPulseTimer = 0.105f;
+            _missileTimer = 0f;
+            _isTestMissileActive = false;
             _prevBoost = false;
             _boostKickTimer = 0f;
             _boostElapsedSec = 0f;
@@ -298,13 +305,18 @@ public sealed class StickFfbSynthesizer
         if (_missileCooldown > 0f)
             _missileCooldown = System.Math.Max(0f, _missileCooldown - dt);
         if (_missileTimer > 0f)
+        {
             _missileTimer = System.Math.Max(0f, _missileTimer - dt);
+            if (_missileTimer <= 0.001f)
+                _isTestMissileActive = false;
+        }
 
         if (missileTrigger && (_missileCooldown <= 0f || testMissile))
         {
             _missileTimer = MissileDurationSec;
             _missileCooldown = MissileCooldownSec;
             _missileWingSide = -_missileWingSide;
+            _isTestMissileActive = testMissile;
         }
 
         float missileGain = System.Math.Clamp(SanitizeFinite(settings.MissileKickGain), 0f, 2f);

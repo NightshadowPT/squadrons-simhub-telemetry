@@ -14,13 +14,23 @@ public sealed class LowPassFilter
 
     public void Reset(float initial = 0f)
     {
-        _value = initial;
+        _value = float.IsFinite(initial) ? initial : 0f;
         _initialized = false;
+    }
+
+    /// <summary>
+    /// Resets the filter value while keeping it initialized so the very next Update()
+    /// filters smoothly from <paramref name="value"/> instead of bypassing the LPF for 1 frame.
+    /// </summary>
+    public void ResetInitialized(float value = 0f)
+    {
+        _value = float.IsFinite(value) ? value : 0f;
+        _initialized = true;
     }
 
     public float Update(float input, float dt, float cutoffHz)
     {
-        if (!float.IsFinite(input))
+        if (!float.IsFinite(input) || !float.IsFinite(dt) || !float.IsFinite(cutoffHz))
             return _value;
 
         if (!_initialized || cutoffHz <= 0f || dt <= 0f)
@@ -54,9 +64,20 @@ public sealed class WashoutFilter
         _initialized = false;
     }
 
+    /// <summary>
+    /// Re-anchors the washout baseline to <paramref name="inputValue"/> with zero output
+    /// so an attitude discontinuity does not inject a 99% high-pass step kick.
+    /// </summary>
+    public void ResetTo(float inputValue)
+    {
+        _prevInput = float.IsFinite(inputValue) ? inputValue : 0f;
+        _prevOutput = 0f;
+        _initialized = true;
+    }
+
     public float Update(float input, float dt, float cutoffHz)
     {
-        if (!float.IsFinite(input))
+        if (!float.IsFinite(input) || !float.IsFinite(dt) || !float.IsFinite(cutoffHz))
             return _prevOutput;
 
         if (cutoffHz <= 0.0001f || dt <= 0f)
@@ -93,14 +114,14 @@ public sealed class SlewRateLimiter
 
     public void Reset(float initial = 0f)
     {
-        _value = initial;
+        _value = float.IsFinite(initial) ? initial : 0f;
         _initialized = true;
         WasClamped = false;
     }
 
     public float Update(float target, float dt, float maxUnitsPerSecond)
     {
-        if (!float.IsFinite(target))
+        if (!float.IsFinite(target) || !float.IsFinite(dt) || !float.IsFinite(maxUnitsPerSecond))
         {
             WasClamped = true;
             return _value;
@@ -140,7 +161,7 @@ public sealed class SlewRateLimiter
     /// </summary>
     public static float SoftClamp(float value, float maxAbs, out bool engaged)
     {
-        if (!float.IsFinite(value) || maxAbs <= 0.001f)
+        if (!float.IsFinite(value) || !float.IsFinite(maxAbs) || maxAbs <= 0.001f)
         {
             engaged = true;
             return 0f;
@@ -148,6 +169,25 @@ public sealed class SlewRateLimiter
 
         engaged = MathF.Abs(value) > maxAbs * 0.85f;
         return maxAbs * MathF.Tanh(value / maxAbs);
+    }
+
+    /// <summary>
+    /// Piecewise C1-continuous soft-knee limiter: strictly 1:1 linear up to <paramref name="kneeFraction"/> * maxAbs,
+    /// then asymptotically rolls off via tanh toward +/-maxAbs (zero distortion in normal operating range, zero flat-top clipping).
+    /// </summary>
+    public static float SoftKneeClamp(float value, float maxAbs, float kneeFraction = 0.75f)
+    {
+        if (!float.IsFinite(value) || !float.IsFinite(maxAbs) || maxAbs <= 0.001f)
+            return 0f;
+
+        float abs = MathF.Abs(value);
+        float knee = maxAbs * System.Math.Clamp(kneeFraction, 0.10f, 0.95f);
+        if (abs <= knee)
+            return value;
+
+        float headroom = System.Math.Max(0.001f, maxAbs - knee);
+        float shaped = knee + headroom * MathF.Tanh((abs - knee) / headroom);
+        return MathF.CopySign(shaped, value);
     }
 }
 
@@ -162,6 +202,8 @@ public static class AngleMath
     /// </summary>
     public static float ShortestAngleDeltaDeg(float currentDeg, float previousDeg)
     {
+        if (!float.IsFinite(currentDeg) || !float.IsFinite(previousDeg))
+            return 0f;
         float delta = (currentDeg - previousDeg) % 360f;
         if (delta > 180f) delta -= 360f;
         else if (delta < -180f) delta += 360f;
@@ -170,8 +212,11 @@ public static class AngleMath
 
     public static float Wrap360(float deg)
     {
+        if (!float.IsFinite(deg))
+            return 0f;
         float res = deg % 360f;
-        return res < 0f ? res + 360f : res;
+        if (res < 0f) res += 360f;
+        return res >= 360f ? 0f : res;
     }
 
     public static float Wrap180(float deg)

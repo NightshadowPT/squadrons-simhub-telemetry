@@ -266,7 +266,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.19.0-alpha.1";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.19.0-alpha.2";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -1067,6 +1067,17 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         SaveConfig();
     }
 
+    /// <summary>
+    /// Global hotkey E-Stop handler (works while any game is fullscreen/VR focused).
+    /// Strictly engages Soft E-Stop (never clears on frantic repeated presses; deliberate UI reset required per ISO 13850).
+    /// </summary>
+    public void TriggerGlobalEmergencyStop()
+    {
+        _engine.TriggerEmergencyPark();
+        NotifyEmergencyParkUiState();
+        SaveBanner = "SOFT E-STOP ENGAGED (Global F12) — Click 'CLEAR PARK (SOFT RESUME)' when safe.";
+    }
+
     private void ToggleEmergencyPark()
     {
         if (_engine.IsEmergencyParked)
@@ -1074,6 +1085,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         else
             _engine.TriggerEmergencyPark();
 
+        NotifyEmergencyParkUiState();
+    }
+
+    private void NotifyEmergencyParkUiState()
+    {
         OnPropertyChanged(nameof(IsEmergencyParked));
         OnPropertyChanged(nameof(EmergencyParkButtonText));
         OnPropertyChanged(nameof(SafetyStatusText));

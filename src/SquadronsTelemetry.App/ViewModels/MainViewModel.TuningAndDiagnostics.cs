@@ -119,44 +119,44 @@ public sealed partial class MainViewModel
     // ── Inline Per-Effect Test Burst Triggers ────────────────────────────────
     private void TriggerTestEngineSweep()
     {
-        PrepareForInlineTest();
+        if (!EnsureNotEmergencyParkedForTest()) return;
         _engine.TriggerTestEngineSweep();
         NotifyInlineTestBanner("Engine Sweep (2.0s)");
     }
 
     private void TriggerTestGunBurst()
     {
-        PrepareForInlineTest();
+        if (!EnsureNotEmergencyParkedForTest()) return;
         _engine.TriggerTestGunBurst();
         NotifyInlineTestBanner("Gun Burst (1.5s)");
     }
 
     private void TriggerTestMissileLaunch()
     {
-        PrepareForInlineTest();
+        if (!EnsureNotEmergencyParkedForTest()) return;
         _engine.TriggerTestMissileLaunch();
         NotifyInlineTestBanner("Missile Launch (1.4s)");
     }
 
     private void TriggerTestAfterburnerBurst()
     {
-        PrepareForInlineTest();
+        if (!EnsureNotEmergencyParkedForTest()) return;
         _engine.TriggerTestAfterburnerBurst();
         NotifyInlineTestBanner("Afterburner Burst (1.8s)");
     }
 
     private void TriggerTestDriftSkidBurst()
     {
-        PrepareForInlineTest();
+        if (!EnsureNotEmergencyParkedForTest()) return;
         _engine.TriggerTestDriftSkidBurst();
         NotifyInlineTestBanner("Drift / Skid Buffet (1.6s)");
     }
 
     private void TestHitImpact()
     {
+        if (!EnsureNotEmergencyParkedForTest()) return;
         if (!Config.Impact.Enabled)
             Config.Impact.Enabled = true;
-        PrepareForInlineTest();
         _engine.TriggerTestHitImpact();
         NotifyInlineTestBanner("Hit Impact (1.2s)");
     }
@@ -169,15 +169,17 @@ public sealed partial class MainViewModel
         SaveBanner = "Inline effect test stopped.";
     }
 
-    private void PrepareForInlineTest()
+    /// <summary>
+    /// Enforces ISO 13850 deliberate E-Stop reset: clicking a Test button NEVER silently clears Soft E-Stop.
+    /// </summary>
+    private bool EnsureNotEmergencyParkedForTest()
     {
         if (_engine.IsEmergencyParked)
         {
-            _engine.ClearEmergencyPark();
-            OnPropertyChanged(nameof(IsEmergencyParked));
-            OnPropertyChanged(nameof(EmergencyParkButtonText));
-            OnPropertyChanged(nameof(SafetyStatusText));
+            SaveBanner = "SOFT E-STOP ACTIVE — Click 'CLEAR PARK (SOFT RESUME)' before running effect tests.";
+            return false;
         }
+        return true;
     }
 
     private void NotifyInlineTestBanner(string label)
@@ -456,18 +458,18 @@ public sealed partial class MainViewModel
 
     private void TestStickGunFfb()
     {
+        if (!EnsureNotEmergencyParkedForTest()) return;
         if (!Config.StickFfb.Enabled)
             Config.StickFfb.Enabled = true;
-        PrepareForInlineTest();
         _engine.TriggerTestStickGunBurst();
         SaveBanner = "Testing MOZA AB9 / Stick FFB — Machine Gun Recoil Burst!";
     }
 
     private void TestStickMissileFfb()
     {
+        if (!EnsureNotEmergencyParkedForTest()) return;
         if (!Config.StickFfb.Enabled)
             Config.StickFfb.Enabled = true;
-        PrepareForInlineTest();
         _engine.TriggerTestStickMissileKick();
         SaveBanner = "Testing MOZA AB9 / Stick FFB — Missile Ejection & Rocket Whoosh!";
     }

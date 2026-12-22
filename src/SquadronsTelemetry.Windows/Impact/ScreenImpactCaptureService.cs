@@ -128,6 +128,8 @@ public sealed class ScreenImpactCaptureService : IDisposable
 
                 if (!active)
                 {
+                    if (_isCapturing)
+                        _analyzer.Reset();
                     _isCapturing = false;
                     _statusText = "Standby (Waiting for game / Screen mode)";
                     Thread.Sleep(250);
@@ -172,6 +174,16 @@ public sealed class ScreenImpactCaptureService : IDisposable
                     bool okEdge = StretchBlt(memDc, 0, 0, EdgeWidth, EdgeHeight, screenDc, 0, 0, screenW, screenH, SRCCOPY);
                     SelectObject(memDc, prev);
 
+                    // Re-check capture/focus gate synchronously right after capture to reject mid-Alt+Tab desktop frames
+                    bool stillActive = false;
+                    try { stillActive = _shouldCapture(); } catch { }
+                    if (!stillActive)
+                    {
+                        _analyzer.Reset();
+                        _isCapturing = false;
+                        continue;
+                    }
+
                     if (okEdge)
                     {
                         var span = new ReadOnlySpan<byte>(edgeBits.ToPointer(), EdgeWidth * EdgeHeight * 4);
@@ -193,7 +205,7 @@ public sealed class ScreenImpactCaptureService : IDisposable
                         bool okShield = StretchBlt(memDc, 0, 0, ShieldWidth, ShieldHeight, screenDc, rx, ry, rw, rh, SRCCOPY);
                         SelectObject(memDc, prevS);
 
-                        if (okShield)
+                        if (okShield && _shouldCapture())
                         {
                             var sSpan = new ReadOnlySpan<byte>(shieldBits.ToPointer(), ShieldWidth * ShieldHeight * 4);
                             _analyzer.AnalyzeShieldBar(sSpan, ShieldWidth, ShieldHeight);

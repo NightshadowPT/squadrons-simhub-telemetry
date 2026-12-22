@@ -1569,6 +1569,9 @@ public sealed class AppConfig
             if (string.IsNullOrWhiteSpace(imported.ProfileName))
                 imported.ProfileName = targetId;
 
+            SanitizeTuningSafetyBounds(imported.Tuning);
+            SanitizeStickFfbSafetyBounds(imported.StickFfb);
+
             PerGameTuningProfiles[targetId] = imported.Clone();
 
             if (applyImmediately)
@@ -1635,6 +1638,58 @@ public sealed class AppConfig
         return false;
     }
 
+    /// <summary>
+    /// Enforces finite, hardware-safe bounds across Tuning, StickFfb, and all stored per-game profiles
+    /// on JSON load/import so corrupted or hand-edited files can never bypass safety guards (MED-9).
+    /// </summary>
+    public void SanitizeSafetyBounds()
+    {
+        SanitizeTuningSafetyBounds(Tuning);
+        SanitizeStickFfbSafetyBounds(StickFfb);
+        foreach (var profile in PerGameTuningProfiles.Values)
+        {
+            if (profile.Tuning != null) SanitizeTuningSafetyBounds(profile.Tuning);
+            if (profile.StickFfb != null) SanitizeStickFfbSafetyBounds(profile.StickFfb);
+        }
+    }
+
+    private static float ClampFinite(float value, float min, float max, float fallback)
+        => float.IsFinite(value) ? System.Math.Clamp(value, min, max) : fallback;
+
+    public static void SanitizeTuningSafetyBounds(MotionTuningSettings t)
+    {
+        t.MasterGain = ClampFinite(t.MasterGain, 0f, 2.0f, 0.50f);
+        t.PitchGain = ClampFinite(t.PitchGain, 0f, 2.0f, 1.0f);
+        t.RollGain = ClampFinite(t.RollGain, 0f, 2.0f, 1.0f);
+        t.YawGain = ClampFinite(t.YawGain, 0f, 2.0f, 1.0f);
+        t.SurgeGain = ClampFinite(t.SurgeGain, 0f, 2.0f, 1.0f);
+        t.SwayGain = ClampFinite(t.SwayGain, 0f, 2.0f, 1.0f);
+        t.HeaveGain = ClampFinite(t.HeaveGain, 0f, 2.0f, 1.0f);
+        t.SmoothingHz = ClampFinite(t.SmoothingHz, 1.0f, 30.0f, 16.0f);
+        t.AngleWashoutHz = ClampFinite(t.AngleWashoutHz, 0.0f, 1.5f, 0.0f);
+        t.MaxPitchAngleDeg = ClampFinite(t.MaxPitchAngleDeg, 5.0f, 35.0f, 25.0f);
+        t.MaxRollAngleDeg = ClampFinite(t.MaxRollAngleDeg, 5.0f, 35.0f, 25.0f);
+        t.MaxAngularRateDegPerSec = ClampFinite(t.MaxAngularRateDegPerSec, 20.0f, 360.0f, 160.0f);
+        t.MaxAngleSlewDegPerSec = ClampFinite(t.MaxAngleSlewDegPerSec, 10.0f, 180.0f, 105.0f);
+        t.MaxGForceClamp = ClampFinite(t.MaxGForceClamp, 0.3f, 3.0f, 2.0f);
+        t.MaxAccelSlewGPerSec = ClampFinite(t.MaxAccelSlewGPerSec, 0.5f, 15.0f, 7.5f);
+        t.SoftStartSeconds = ClampFinite(t.SoftStartSeconds, 0.1f, 5.0f, 1.2f);
+        t.PositionSpikeThresholdMeters = ClampFinite(t.PositionSpikeThresholdMeters, 5.0f, 200.0f, 35.0f);
+        t.IdleStandbySeconds = ClampFinite(t.IdleStandbySeconds, 1.0f, 300.0f, 15.0f);
+    }
+
+    public static void SanitizeStickFfbSafetyBounds(StickFfbSettings s)
+    {
+        s.MasterGain = ClampFinite(s.MasterGain, 0f, 1.0f, 0.55f);
+        s.GunRecoilGain = ClampFinite(s.GunRecoilGain, 0f, 2.0f, 1.0f);
+        s.MissileKickGain = ClampFinite(s.MissileKickGain, 0f, 2.0f, 1.15f);
+        s.BoostRumbleGain = ClampFinite(s.BoostRumbleGain, 0f, 2.0f, 1.0f);
+        s.BoostSustainGain = ClampFinite(s.BoostSustainGain, 0f, 2.0f, 0.80f);
+        s.EngineAndBuffetGain = ClampFinite(s.EngineAndBuffetGain, 0f, 2.0f, 0.70f);
+        s.BuffetGain = ClampFinite(s.BuffetGain, 0f, 2.0f, 0.80f);
+        s.DynamicGLoadGain = ClampFinite(s.DynamicGLoadGain, 0f, 1.5f, 0.45f);
+    }
+
     public static AppConfig Load(string path)
     {
         try
@@ -1679,6 +1734,7 @@ public sealed class AppConfig
                     cfg.ConfigSchemaVersion = CurrentSchemaVersion;
                 }
 
+                cfg.SanitizeSafetyBounds();
                 return cfg;
             }
         }

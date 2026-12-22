@@ -305,7 +305,9 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
             if (hasPrev)
             {
                 double rawGap = (timestampUtc - prevPacketUtc).TotalSeconds;
-                if (rawGap > TimeoutSeconds || rawGap < 0.0)
+                // Invalidate derivative baseline on any stale gap (> 0.45 s) so resuming after a brief stall
+                // never divides a 0.5-1.99 s velocity/angle delta by clamped dt=0.2 s (up to 10x derivative spike!).
+                if (rawGap > Safety.UniversalMotionSafetyGuard.StaleHookThresholdSeconds || rawGap < 0.0)
                     hasPrev = false;
             }
 

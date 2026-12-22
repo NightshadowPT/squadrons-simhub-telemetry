@@ -67,7 +67,12 @@ public partial class MainWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (GlobalHotkeyRegistration.IsAutoDetectHotkeyMessage(msg, wParam))
+        if (GlobalHotkeyRegistration.IsEmergencyStopHotkeyMessage(msg, wParam))
+        {
+            handled = true;
+            _vm.TriggerGlobalEmergencyStop();
+        }
+        else if (GlobalHotkeyRegistration.IsAutoDetectHotkeyMessage(msg, wParam))
         {
             handled = true;
             _vm.TriggerGlobalAutoDetect();

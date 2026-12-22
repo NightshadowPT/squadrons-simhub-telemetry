@@ -125,13 +125,16 @@ public sealed class HybridImpactDetector
             if (!settings.Enabled)
                 return BuildStateLocked(audioReading, screenReading, suppressed: false);
 
-            // Detect foreground focus transitions (e.g. Alt+Tab out/in) and blank automatic triggers for 400 ms
-            // so window switch flashes or OS notification chimes can never fire a false rig impact!
+            // Detect foreground focus transitions (e.g. Alt+Tab out/in), reset stale screen baselines,
+            // cancel any in-flight false hit on focus loss, and blank automatic triggers for 400 ms!
             if (_hasFocusState && isGameFocused != _prevGameFocused)
             {
                 _focusChangeBlankTimer = FocusTransitionBlankSec;
                 _recentAudioWindow = 0f;
                 _recentScreenWindow = 0f;
+                Screen.Reset();
+                if (!isGameFocused)
+                    _hitTimer = 0f;
             }
             _prevGameFocused = isGameFocused;
             _hasFocusState = true;

@@ -134,8 +134,8 @@ public sealed class ScreenImpactAnalyzer
             float dT = System.Math.Max(0f, redT - _baseRedT) * 4.2f + System.Math.Max(0f, lumT - _baseLumaT) * 1.45f;
             float dB = System.Math.Max(0f, redB - _baseRedB) * 4.2f + System.Math.Max(0f, lumB - _baseLumaB) * 1.45f;
 
-            // Reject uniform whole-screen scene cuts (e.g. Alt+Tab to a bright desktop/browser window)
-            // where brightness jumps identically across all 4 edges without a red damage vignette.
+            // Reject whole-screen scene cuts (e.g. Alt+Tab to a bright desktop/browser window, WITH OR WITHOUT a dark Windows taskbar at the bottom!)
+            // Evaluate uniformity across the top-3 highest-delta edges so a dark bottom taskbar does not defeat cut rejection.
             float maxDelta = System.Math.Max(System.Math.Max(dL, dR), System.Math.Max(dT, dB));
             float minDelta = System.Math.Min(System.Math.Min(dL, dR), System.Math.Min(dT, dB));
             float meanDelta = 0.25f * (dL + dR + dT + dB);
@@ -145,14 +145,32 @@ public sealed class ScreenImpactAnalyzer
                 System.Math.Max(0f, redT - _baseRedT) +
                 System.Math.Max(0f, redB - _baseRedB));
 
-            bool isUniformBrightCut = minDelta > 0.35f && (maxDelta - minDelta) < 0.28f && redMean <= 0.045f;
+            // Sort the 4 edge deltas descending to inspect the 3 brightest edges (ignoring e.g. a dark taskbar edge)
+            float thirdHighestDelta;
+            {
+                Span<float> sorted = [dL, dR, dT, dB];
+                sorted.Sort();
+                thirdHighestDelta = sorted[1]; // 2nd smallest == 3rd highest of 4 edges
+            }
+
+            bool isUniformBrightCut =
+                redMean <= 0.045f &&
+                ((minDelta > 0.35f && (maxDelta - minDelta) < 0.28f) ||
+                 (thirdHighestDelta > 0.45f && (maxDelta - thirdHighestDelta) < 0.28f));
+
+            if (isUniformBrightCut)
+            {
+                // Snap baselines immediately to the new window luminance so slow adaptation cannot
+                // cross minDelta <= 0.35 ~640 ms later and emit a delayed phantom flash!
+                _baseRedL = redL; _baseRedR = redR; _baseRedT = redT; _baseRedB = redB;
+                _baseLumaL = lumL; _baseLumaR = lumR; _baseLumaT = lumT; _baseLumaB = lumB;
+                return;
+            }
 
             // Strong red vignette can be uniform all around the border; non-red flashes require directional spike
-            float score = isUniformBrightCut
-                ? 0f
-                : (redMean > 0.045f
-                    ? System.Math.Clamp(meanDelta * 0.75f + maxDelta * 0.55f, 0f, 1f)
-                    : System.Math.Clamp(maxDelta * 0.72f, 0f, 1f));
+            float score = redMean > 0.045f
+                ? System.Math.Clamp(meanDelta * 0.75f + maxDelta * 0.55f, 0f, 1f)
+                : System.Math.Clamp(maxDelta * 0.72f, 0f, 1f);
 
             // Slowly adapt baselines (~0.8s at 25 Hz) so persistent red nebulae/cockpits settle cleanly
             const float baseAlpha = 0.08f;
@@ -193,6 +211,7 @@ public sealed class ScreenImpactAnalyzer
         // Compute average luminance/saturation along the bar axis to count "lit" slices
         int litSlices = 0;
         float totalLuma = 0f;
+        float totalSat = 0f;
 
         for (int i = 0; i < primaryLen; i++)
         {
@@ -211,6 +230,7 @@ public sealed class ScreenImpactAnalyzer
                 float sat = maxC - minC;
                 float luma = (r + g + b) / 3f;
                 totalLuma += luma;
+                totalSat += sat;
 
                 // Lit HUD bar pixels are either reasonably bright OR noticeably colorful (saturated)
                 float pixelLit = System.Math.Max(luma, maxC * 0.70f + sat * 0.55f);
@@ -223,12 +243,15 @@ public sealed class ScreenImpactAnalyzer
         }
 
         float avgLuma = totalLuma / (primaryLen * secondaryLen);
+        float avgSat = totalSat / (primaryLen * secondaryLen);
         float fill = (float)litSlices / primaryLen;
 
         lock (_lock)
         {
-            // Reject pitch-black loading screens / Alt-Tab fadeouts so transitions don't fire fake hits
-            if (avgLuma < 0.015f && _shieldInitialized && _smoothedShieldFill > 0.35f)
+            // Reject pitch-black loading screens AND dark-mode desktop/browser Alt-Tab cutouts
+            // (where an active HUD bar collapses straight to ~0% with low luminance & near-zero color saturation)
+            if (_shieldInitialized && _smoothedShieldFill > 0.35f &&
+                (avgLuma < 0.015f || (fill < 0.02f && avgLuma < 0.14f && avgSat < 0.04f)))
             {
                 return;
             }

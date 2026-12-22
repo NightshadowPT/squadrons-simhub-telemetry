@@ -118,6 +118,7 @@ public sealed class SquadronsMemorySource : ITelemetrySource
         if (!Win32MemoryApi.ReadProcessMemory(_processHandle, _resolvedMatrixAddress, _matrixBuf, 64, out nuint read) || read != 64)
         {
             _invalidReadStreak++;
+            _kinematics.Reset();
             _status = $"Read failed at 0x{_resolvedMatrixAddress.ToInt64():X} (press F9 in-game to re-lock)";
             return CreateInactiveFrame(_status, game);
         }
@@ -128,6 +129,7 @@ public sealed class SquadronsMemorySource : ITelemetrySource
         if (!AngleMath.IsValidTransformMatrix(transform))
         {
             _invalidReadStreak++;
+            _kinematics.Reset();
             _status = $"Matrix at 0x{_resolvedMatrixAddress.ToInt64():X} inactive (in menu/docked, or press F9 in space to re-lock)";
             return CreateInactiveFrame(_status, game);
         }

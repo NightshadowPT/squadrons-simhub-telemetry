@@ -88,6 +88,21 @@ public unsafe struct SimHubTelemetryPacket
         double sessionTimeSeconds,
         uint discontinuityCounter)
     {
+        bool stillDecayingToNeutral =
+            frame.IsSessionRunning &&
+            frame.IsSessionPaused &&
+            (MathF.Abs(Sanitize(frame.PitchDegrees)) > 0.05f ||
+             MathF.Abs(Sanitize(frame.RollDegrees)) > 0.05f ||
+             MathF.Abs(Sanitize(frame.LocalSurgeMs2)) > 0.05f ||
+             MathF.Abs(Sanitize(frame.LocalSwayMs2)) > 0.05f ||
+             MathF.Abs(Sanitize(frame.LocalHeaveMs2)) > 0.05f ||
+             Sanitize(frame.SuspVelFL) > 0.002f ||
+             Sanitize(frame.SuspVelFR) > 0.002f ||
+             Sanitize(frame.SuspVelRL) > 0.002f ||
+             Sanitize(frame.SuspVelRR) > 0.002f);
+
+        bool wirePaused = frame.IsSessionPaused && !stillDecayingToNeutral;
+
         var pkt = new SimHubTelemetryPacket
         {
             GameSignature = settings.GameSignature,
@@ -98,10 +113,10 @@ public unsafe struct SimHubTelemetryPacket
             PacketId = 0,
             PacketsCounter = packetCounter,
             IsSessionRunning = (byte)(frame.IsSessionRunning ? 1 : 0),
-            IsSessionPaused = (byte)(frame.IsSessionPaused ? 1 : 0),
+            IsSessionPaused = (byte)(wirePaused ? 1 : 0),
             SessionId = sessionId,
             IsReplay = 0,
-            IsUserInControl = (byte)(frame.IsSessionRunning && !frame.IsSessionPaused ? 1 : 0),
+            IsUserInControl = (byte)(frame.IsSessionRunning && !wirePaused ? 1 : 0),
             IsAIInControl = 0,
             IsSpectator = 0,
             SessionTimeSeconds = sessionTimeSeconds,

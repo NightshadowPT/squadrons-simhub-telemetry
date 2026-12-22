@@ -170,8 +170,9 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
             float omega = System.Math.Clamp((17.5f - inertia * 12.2f) * (0.65f + resp * 0.45f) * shipAgilityScale, 3.2f, 24.0f);
             float zeta = 0.93f - inertia * 0.09f; // 0.84..0.93: smooth heavy S-curve acceleration & reversal momentum
 
-            float subDt = dt * 0.5f;
-            for (int s = 0; s < 2; s++)
+            int subSteps = System.Math.Max(2, (int)MathF.Ceiling(dt * omega * 4.0f));
+            float subDt = dt / subSteps;
+            for (int s = 0; s < subSteps; s++)
             {
                 float pAcc = omega * omega * (targetPitchDeg - _directPitchDeg) - 2f * zeta * omega * _directPitchVel;
                 _directPitchVel += pAcc * subDt;

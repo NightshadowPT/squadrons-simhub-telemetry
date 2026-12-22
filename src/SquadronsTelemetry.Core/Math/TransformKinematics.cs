@@ -13,20 +13,22 @@ public sealed class TransformKinematics
     private bool _hasPrevious;
     private Vector3 _prevPos;
     private Vector3 _prevLocalVel;
+    private Quaternion _prevQuat = Quaternion.Identity;
     private float _prevPitchDeg;
     private float _prevYawDeg;
     private float _prevRollDeg;
-    private int _stationaryFrames;
+    private float _stationarySeconds;
 
     public void Reset()
     {
         _hasPrevious = false;
         _prevPos = Vector3.Zero;
         _prevLocalVel = Vector3.Zero;
+        _prevQuat = Quaternion.Identity;
         _prevPitchDeg = 0f;
         _prevYawDeg = 0f;
         _prevRollDeg = 0f;
-        _stationaryFrames = 0;
+        _stationarySeconds = 0f;
     }
 
     /// <summary>
@@ -147,7 +149,7 @@ public sealed class TransformKinematics
             transform.M31, transform.M32, transform.M33, 0f,
             0f,            0f,            0f,            1f);
 
-        Quaternion quat = Quaternion.CreateFromRotationMatrix(rot);
+        Quaternion quat = Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(rot));
         var (pitchDeg, yawDeg, rollDeg) = AngleMath.ExtractSimHubEulerDegrees(quat);
 
         if (profile.InvertPitch) pitchDeg = -pitchDeg;
@@ -159,9 +161,11 @@ public sealed class TransformKinematics
             _hasPrevious = true;
             _prevPos = worldPos;
             _prevLocalVel = Vector3.Zero;
+            _prevQuat = quat;
             _prevPitchDeg = pitchDeg;
             _prevYawDeg = yawDeg;
             _prevRollDeg = rollDeg;
+            _stationarySeconds = 0f;
 
             return new TelemetryFrame
             {
@@ -181,22 +185,27 @@ public sealed class TransformKinematics
 
         Vector3 posDelta = worldPos - _prevPos;
         float jumpDist = posDelta.Length();
-        float pitchJump = MathF.Abs(AngleMath.ShortestAngleDeltaDeg(pitchDeg, _prevPitchDeg));
-        float rollJump = MathF.Abs(AngleMath.ShortestAngleDeltaDeg(rollDeg, _prevRollDeg));
-        bool isSpike = jumpDist > spikeThresholdMeters || pitchJump > 45.0f || rollJump > 60.0f;
+        // Gimbal-lock-free 3D angular delta via quaternion dot product (immune to ±90° vertical loop Euler roll flips!)
+        float dot = System.Math.Clamp(MathF.Abs(Quaternion.Dot(quat, _prevQuat)), 0f, 1f);
+        float rotJumpDeg = 2.0f * MathF.Acos(dot) * AngleMath.RadToDeg;
+        float maxAllowedRotJumpDeg = 45.0f + 260.0f * dt;
+        float safeSpikeThresh = float.IsFinite(spikeThresholdMeters) ? System.Math.Clamp(spikeThresholdMeters, 5f, 200f) : 35f;
+        bool isSpike = jumpDist > safeSpikeThresh || rotJumpDeg > maxAllowedRotJumpDeg;
 
-        if (jumpDist < 1e-5f && pitchJump < 1e-3f && rollJump < 1e-3f)
-            _stationaryFrames++;
+        if (jumpDist < 1e-5f && rotJumpDeg < 1e-3f)
+            _stationarySeconds += dt;
         else
-            _stationaryFrames = 0;
+            _stationarySeconds = 0f;
 
-        bool isPaused = _stationaryFrames > 90; // ~0.9s identical transform -> menu / paused
+        bool isPaused = _stationarySeconds >= 0.90f; // FPS-independent 0.90 s identical transform -> menu / paused
 
         Vector3 worldVel = isSpike ? Vector3.Zero : posDelta / dt;
 
         // Transform world velocity into ship-local coordinates (+Z forward, +X right, +Y up)
-        Matrix4x4.Invert(rot, out Matrix4x4 rotInv);
-        Vector3 localVel = Vector3.TransformNormal(worldVel, rotInv);
+        bool invertOk = Matrix4x4.Invert(rot, out Matrix4x4 rotInv);
+        Vector3 localVel = invertOk ? Vector3.TransformNormal(worldVel, rotInv) : Vector3.Zero;
+        if (!invertOk)
+            isSpike = true;
 
         Vector3 localAccel = isSpike || isPaused
             ? Vector3.Zero
@@ -208,6 +217,7 @@ public sealed class TransformKinematics
 
         _prevPos = worldPos;
         _prevLocalVel = isSpike ? Vector3.Zero : localVel;
+        _prevQuat = quat;
         _prevPitchDeg = pitchDeg;
         _prevYawDeg = yawDeg;
         _prevRollDeg = rollDeg;

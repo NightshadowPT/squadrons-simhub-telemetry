@@ -113,6 +113,8 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     private static extern short GetAsyncKeyState(int vKey);
 
     private readonly DirectInputButtonHub _diHub = new();
+    private readonly SquadronsTelemetry.Core.Safety.ShortcutModifierGuard _shortcutGuard = new();
+    private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private float _keyboardThrottle = 0.5f;
 
     public void SetWindowHandle(IntPtr hwnd) => _diHub.SetWindowHandle(hwnd);
@@ -362,9 +364,14 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         {
             try
             {
-                bool anySystemShortcutHeld = IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5) ||
-                                             IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3) ||
-                                             IsKeyDown(0x5B) || IsKeyDown(0x5C);
+                double nowSec = _clock.Elapsed.TotalSeconds;
+                bool altDown = IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5);
+                bool ctrlDown = IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3);
+                bool winDown = IsKeyDown(0x5B) || IsKeyDown(0x5C);
+                bool shiftDown = IsKeyDown(0x10) || IsKeyDown(0xA0) || IsKeyDown(0xA1);
+                bool tabDown = IsKeyDown(0x09);
+
+                bool anySystemShortcutHeld = _shortcutGuard.UpdateFrame(altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
 
                 float pitch = anySystemShortcutHeld ? 0f : (IsKeyDown(0x28) ? 1f : 0f) - (IsKeyDown(0x26) ? 1f : 0f); // Down/Up arrows
                 float roll = anySystemShortcutHeld ? 0f : (IsKeyDown(0x44) || IsKeyDown(0x27) ? 1f : 0f) - (IsKeyDown(0x41) || IsKeyDown(0x25) ? 1f : 0f);  // D/Right - A/Left
@@ -380,10 +387,10 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                 int driftVk = bindings.DriftKeyVk > 0 ? bindings.DriftKeyVk : 0x43;
                 int auxVk = bindings.AuxFireKeyVk > 0 ? bindings.AuxFireKeyVk : 0x46;
 
-                bool boostKey = !IsSystemShortcutModifierDown(boostVk) && IsVirtualKeyDown(boostVk);
-                bool driftKey = !IsSystemShortcutModifierDown(driftVk) && IsVirtualKeyDown(driftVk);
-                bool fireKey = !IsSystemShortcutModifierDown(fireVk) && IsVirtualKeyDown(fireVk);
-                bool auxKey = !IsSystemShortcutModifierDown(auxVk) && IsVirtualKeyDown(auxVk);
+                bool boostKey = _shortcutGuard.EvaluateActionKey(boostVk, IsVirtualKeyDown(boostVk), altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
+                bool driftKey = _shortcutGuard.EvaluateActionKey(driftVk, IsVirtualKeyDown(driftVk), altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
+                bool fireKey = _shortcutGuard.EvaluateActionKey(fireVk, IsVirtualKeyDown(fireVk), altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
+                bool auxKey = _shortcutGuard.EvaluateActionKey(auxVk, IsVirtualKeyDown(auxVk), altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
 
                 bool boost = boostKey || _diHub.IsButtonDown(bindings.BoostDeviceId, bindings.BoostDeviceName, bindings.BoostButton);
                 bool drift = driftKey || _diHub.IsButtonDown(bindings.DriftDeviceId, bindings.DriftDeviceName, bindings.DriftButton);
@@ -698,31 +705,22 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         return false;
     }
 
-    private static bool IsActionKeyActive(int joyButton, int keyVk, bool allowKeyboardFallback)
+    private bool IsActionKeyActive(int joyButton, int keyVk, bool allowKeyboardFallback)
     {
         if (keyVk <= 0)
             return false;
         if (!allowKeyboardFallback && joyButton > 0)
             return false;
-        if (IsSystemShortcutModifierDown(keyVk))
-            return false;
-        return IsVirtualKeyDown(keyVk);
-    }
 
-    /// <summary>
-    /// Suppresses keyboard game-action triggers while OS shortcut modifiers (Alt, Ctrl, Win) are held,
-    /// unless the action is explicitly bound to that exact modifier key. Prevents Alt+Tab, Alt+Shift+Tab,
-    /// Ctrl+C, Ctrl+F, and Win+D from accidentally firing Boost, Drift, Missiles, or Guns on the rig.
-    /// </summary>
-    private static bool IsSystemShortcutModifierDown(int targetVk)
-    {
-        bool targetIsAlt = targetVk is 0x12 or 0xA4 or 0xA5;
-        bool targetIsCtrl = targetVk is 0x11 or 0xA2 or 0xA3;
+        double nowSec = _clock.Elapsed.TotalSeconds;
         bool altDown = IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5);
         bool ctrlDown = IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3);
         bool winDown = IsKeyDown(0x5B) || IsKeyDown(0x5C);
+        bool shiftDown = IsKeyDown(0x10) || IsKeyDown(0xA0) || IsKeyDown(0xA1);
+        bool tabDown = IsKeyDown(0x09);
 
-        return winDown || (!targetIsAlt && altDown) || (!targetIsCtrl && ctrlDown);
+        _shortcutGuard.UpdateFrame(altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
+        return _shortcutGuard.EvaluateActionKey(keyVk, IsVirtualKeyDown(keyVk), altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
     }
 
     private static bool IsVirtualKeyDown(int vKey)

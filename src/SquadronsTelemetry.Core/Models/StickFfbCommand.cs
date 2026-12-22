@@ -30,18 +30,17 @@ public readonly record struct StickFfbCommand
     /// <summary>Engine / boost / buffet frequency in Hz (typically 14–30 Hz).</summary>
     public float EngineVibFreqHz { get; init; }
 
-    /// <summary>True if any non-zero force is actively commanded.</summary>
+    /// <summary>True if any non-zero force is actively commanded (L2 norm aligned with DirectInput ActiveThreshold 1.4%).</summary>
     public bool IsActive =>
-        MathF.Abs(ConstantForceX) > 0.015f ||
-        MathF.Abs(ConstantForceY) > 0.015f ||
-        WeaponVibMagnitude > 0.015f ||
-        EngineVibMagnitude > 0.015f;
+        (ConstantForceX * ConstantForceX + ConstantForceY * ConstantForceY) > 0.014f * 0.014f ||
+        WeaponVibMagnitude > 0.014f ||
+        EngineVibMagnitude > 0.014f;
 
-    /// <summary>Combined 0..1 visual intensity meter for UI telemetry feedback.</summary>
+    /// <summary>True 3-slot composite motor torque intensity (0..1) for accurate UI telemetry feedback.</summary>
     public float VisualIntensity => System.Math.Clamp(
-        System.Math.Max(
-            MathF.Sqrt(ConstantForceX * ConstantForceX + ConstantForceY * ConstantForceY),
-            System.Math.Max(WeaponVibMagnitude, EngineVibMagnitude)),
+        MathF.Sqrt(ConstantForceX * ConstantForceX + ConstantForceY * ConstantForceY) +
+        WeaponVibMagnitude +
+        EngineVibMagnitude,
         0f, 1f);
 
     /// <summary>Human-readable summary of active FFB cues (e.g. "GUNS", "MISSILE LAUNCH", "BOOST + ENGINE").</summary>

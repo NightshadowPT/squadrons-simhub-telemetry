@@ -22,8 +22,9 @@ public sealed class DirectInputFfbService : IStickFfbService
 {
     private const int DiMaxForce = 10000;
     private const int ActiveThreshold = 140; // Below ~1.4% force -> cleanly Stop() the effect for silent motors
-    private const double MinUpdateIntervalMs = 24.0; // ~41 Hz HID update ceiling
+    private const double MinUpdateIntervalMs = 18.0; // Aligns to clean 20 ms (50 Hz) updates on 100 Hz engine loop
     private const double ReconnectRetrySeconds = 2.5;
+    private const float FreqDeadbandHz = 0.75f; // Linear Hz deadband across 18-60 Hz (avoids 3.6-10.4 Hz us non-linearity)
 
     private readonly object _lock = new();
     private DirectInput? _directInput;
@@ -45,14 +46,19 @@ public sealed class DirectInputFfbService : IStickFfbService
     private int _lastCfX;
     private int _lastCfY;
     private int _lastWMag;
-    private int _lastWPeriod;
+    private float _lastWFreqHz;
+    private int _lastWDirX;
+    private int _lastWDirY;
     private int _lastEMag;
-    private int _lastEPeriod;
+    private float _lastEFreqHz;
+    private int _connectGeneration;
+    private bool _emergencyInhibited;
     private bool _disposed;
 
     public bool IsConnected { get { lock (_lock) return _joystick != null && _constantEffect != null; } }
     public string ConnectedDeviceName { get { lock (_lock) return _connectedDeviceName; } }
     public string StatusText { get { lock (_lock) return _statusText; } }
+    public int ConnectGeneration { get { lock (_lock) return _connectGeneration; } }
 
     public void SetWindowHandle(IntPtr hwnd)
     {
@@ -60,6 +66,25 @@ public sealed class DirectInputFfbService : IStickFfbService
         {
             _hwnd = hwnd;
             _lastConnectAttemptUtc = DateTime.MinValue;
+        }
+    }
+
+    public void SetEmergencyInhibit(bool inhibited)
+    {
+        lock (_lock)
+        {
+            _emergencyInhibited = inhibited;
+            if (inhibited)
+            {
+                _lastConnectAttemptUtc = DateTime.UtcNow;
+                StopPlayingEffectsLocked();
+                if (_joystick != null)
+                {
+                    try { _joystick.Unacquire(); } catch { }
+                    ReleaseDeviceLocked();
+                }
+                _statusText = "SOFT E-STOP ACTIVE — AB9 Motors Inhibited";
+            }
         }
     }
 
@@ -97,6 +122,13 @@ public sealed class DirectInputFfbService : IStickFfbService
             if (_disposed)
                 return;
 
+            if (_emergencyInhibited)
+            {
+                if (_joystick != null)
+                    ReleaseDeviceLocked();
+                return;
+            }
+
             if (!settings.Enabled)
             {
                 if (_joystick != null)
@@ -132,14 +164,15 @@ public sealed class DirectInputFfbService : IStickFfbService
                     return;
             }
 
-            // Always run hardware-boundary NaN/Infinity sanitization + 0.85 composite torque ceiling
+            // Always run hardware-boundary NaN/Infinity sanitization + 0.75 composite torque ceiling
             // and 18-60 Hz periodic frequency clamp before touching DirectInput actuators.
             command = StickFfbSynthesizer.EnforceHardwareSafety(command);
 
             // If command is completely idle, stop any active effects immediately (don't wait for rate limit!)
             if (!command.IsActive)
             {
-                StopPlayingEffectsLocked();
+                if (StopPlayingEffectsLocked())
+                    ReleaseDeviceLocked();
                 return;
             }
 
@@ -148,11 +181,13 @@ public sealed class DirectInputFfbService : IStickFfbService
                 return;
             _lastSendUtc = now;
 
+            bool isReleasing = string.Equals(command.ActiveCueSummary, "RELEASING", StringComparison.Ordinal);
+
             try
             {
-                UpdateConstantForceLocked(command.ConstantForceX, command.ConstantForceY);
-                UpdateWeaponPeriodicLocked(command.WeaponVibMagnitude, command.WeaponVibFreqHz, command.WeaponVibDirX, command.WeaponVibDirY);
-                UpdateEnginePeriodicLocked(command.EngineVibMagnitude, command.EngineVibFreqHz);
+                UpdateConstantForceLocked(command.ConstantForceX, command.ConstantForceY, isReleasing);
+                UpdateWeaponPeriodicLocked(command.WeaponVibMagnitude, command.WeaponVibFreqHz, command.WeaponVibDirX, command.WeaponVibDirY, isReleasing);
+                UpdateEnginePeriodicLocked(command.EngineVibMagnitude, command.EngineVibFreqHz, isReleasing);
             }
             catch (SharpDX.SharpDXException ex)
             {
@@ -179,7 +214,9 @@ public sealed class DirectInputFfbService : IStickFfbService
 
             // Stop active DirectInput effects immediately while keeping _joystick acquired
             // so returning focus / unpausing resumes with zero reconnect latency or USB thrashing.
-            StopPlayingEffectsLocked();
+            // If any hardware Stop() call fails, force-release the device fail-safely.
+            if (StopPlayingEffectsLocked() && _joystick != null)
+                ReleaseDeviceLocked();
         }
     }
 
@@ -187,13 +224,14 @@ public sealed class DirectInputFfbService : IStickFfbService
     {
         lock (_lock)
         {
+            _lastConnectAttemptUtc = DateTime.UtcNow;
             StopPlayingEffectsLocked();
             if (_joystick != null)
             {
                 try { _joystick.Unacquire(); } catch { }
                 ReleaseDeviceLocked();
             }
-            if (!_statusText.StartsWith("Stick FFB Disabled", StringComparison.Ordinal))
+            if (!_emergencyInhibited && !_statusText.StartsWith("Stick FFB Disabled", StringComparison.Ordinal))
                 _statusText = "Standby — AB9 idle (Click START MOTION to enable FFB)";
         }
     }
@@ -270,7 +308,9 @@ public sealed class DirectInputFfbService : IStickFfbService
             _constantPlaying = false;
             _weaponPlaying = false;
             _enginePlaying = false;
-            _lastCfX = _lastCfY = _lastWMag = _lastWPeriod = _lastEMag = _lastEPeriod = 0;
+            _lastCfX = _lastCfY = _lastWMag = _lastWDirX = _lastWDirY = _lastEMag = 0;
+            _lastWFreqHz = _lastEFreqHz = 0f;
+            _connectGeneration++;
 
             _statusText = $"CONNECTED — {_connectedDeviceName}";
             return true;
@@ -330,7 +370,7 @@ public sealed class DirectInputFfbService : IStickFfbService
         return new Effect(stick, EffectGuid.Sine, effParams);
     }
 
-    private void UpdateConstantForceLocked(float fx, float fy)
+    private void UpdateConstantForceLocked(float fx, float fy, bool isReleasing)
     {
         if (_constantEffect == null)
             return;
@@ -356,7 +396,8 @@ public sealed class DirectInputFfbService : IStickFfbService
             return;
         }
 
-        if (_constantPlaying && System.Math.Abs(ix - _lastCfX) < 120 && System.Math.Abs(iy - _lastCfY) < 120)
+        int deadband = isReleasing ? 40 : 120;
+        if (_constantPlaying && System.Math.Abs(ix - _lastCfX) < deadband && System.Math.Abs(iy - _lastCfY) < deadband)
             return;
 
         _lastCfX = ix;
@@ -370,10 +411,10 @@ public sealed class DirectInputFfbService : IStickFfbService
             Parameters = new ConstantForce { Magnitude = mag }
         };
 
-        UpdateEffectSafe(_constantEffect, p, ref _constantPlaying);
+        UpdateEffectSafe(_constantEffect, p, includeDirection: true, ref _constantPlaying);
     }
 
-    private void UpdateWeaponPeriodicLocked(float magnitude, float freqHz, float dirX, float dirY)
+    private void UpdateWeaponPeriodicLocked(float magnitude, float freqHz, float dirX, float dirY, bool isReleasing)
     {
         if (_weaponPeriodicEffect == null)
             return;
@@ -394,20 +435,29 @@ public sealed class DirectInputFfbService : IStickFfbService
                 _weaponPeriodicEffect.Stop();
                 _weaponPlaying = false;
                 _lastWMag = 0;
+                _lastWFreqHz = 0f;
             }
             return;
         }
-
-        if (_weaponPlaying && System.Math.Abs(mag - _lastWMag) < 140 && System.Math.Abs(period - _lastWPeriod) < 3000)
-            return;
-
-        _lastWMag = mag;
-        _lastWPeriod = period;
 
         int dx = (int)MathF.Round(System.Math.Clamp(SanitizeFinite(dirX), -1f, 1f) * DiMaxForce);
         int dy = (int)MathF.Round(System.Math.Clamp(SanitizeFinite(dirY, -1f), -1f, 1f) * DiMaxForce);
         if (dx == 0 && dy == 0)
             dy = DiMaxForce;
+
+        int magDeadband = isReleasing ? 40 : 140;
+        bool dirChanged = System.Math.Abs(dx - _lastWDirX) >= 1200 || System.Math.Abs(dy - _lastWDirY) >= 1200;
+        bool freqChanged = MathF.Abs(safeFreq - _lastWFreqHz) >= FreqDeadbandHz;
+        bool magChanged = System.Math.Abs(mag - _lastWMag) >= magDeadband;
+
+        if (_weaponPlaying && !magChanged && !freqChanged && !dirChanged)
+            return;
+
+        bool sendDir = !_weaponPlaying || dirChanged;
+        _lastWMag = mag;
+        _lastWFreqHz = safeFreq;
+        _lastWDirX = dx;
+        _lastWDirY = dy;
 
         var p = new EffectParameters
         {
@@ -423,10 +473,10 @@ public sealed class DirectInputFfbService : IStickFfbService
             }
         };
 
-        UpdateEffectSafe(_weaponPeriodicEffect, p, ref _weaponPlaying);
+        UpdateEffectSafe(_weaponPeriodicEffect, p, includeDirection: sendDir, ref _weaponPlaying);
     }
 
-    private void UpdateEnginePeriodicLocked(float magnitude, float freqHz)
+    private void UpdateEnginePeriodicLocked(float magnitude, float freqHz, bool isReleasing)
     {
         if (_enginePeriodicEffect == null)
             return;
@@ -447,15 +497,18 @@ public sealed class DirectInputFfbService : IStickFfbService
                 _enginePeriodicEffect.Stop();
                 _enginePlaying = false;
                 _lastEMag = 0;
+                _lastEFreqHz = 0f;
             }
             return;
         }
 
-        if (_enginePlaying && System.Math.Abs(mag - _lastEMag) < 140 && System.Math.Abs(period - _lastEPeriod) < 3500)
+        int magDeadband = isReleasing ? 40 : 140;
+        if (_enginePlaying && System.Math.Abs(mag - _lastEMag) < magDeadband && MathF.Abs(safeFreq - _lastEFreqHz) < FreqDeadbandHz)
             return;
 
+        bool sendDir = !_enginePlaying;
         _lastEMag = mag;
-        _lastEPeriod = period;
+        _lastEFreqHz = safeFreq;
 
         // 45-degree diagonal periodic rumble excites both X and Y servo motors smoothly for rich engine hum / buffet
         var p = new EffectParameters
@@ -472,45 +525,65 @@ public sealed class DirectInputFfbService : IStickFfbService
             }
         };
 
-        UpdateEffectSafe(_enginePeriodicEffect, p, ref _enginePlaying);
+        UpdateEffectSafe(_enginePeriodicEffect, p, includeDirection: sendDir, ref _enginePlaying);
     }
 
-    private static void UpdateEffectSafe(Effect effect, EffectParameters parameters, ref bool isPlaying)
+    private static void UpdateEffectSafe(Effect effect, EffectParameters parameters, bool includeDirection, ref bool isPlaying)
     {
-        const EffectParameterFlags dynamicFlags =
-            EffectParameterFlags.TypeSpecificParameters |
-            EffectParameterFlags.Direction |
-            EffectParameterFlags.NoRestart;
+        EffectParameterFlags baseFlags = EffectParameterFlags.TypeSpecificParameters;
+        if (includeDirection)
+            baseFlags |= EffectParameterFlags.Direction;
 
         try
         {
-            effect.SetParameters(parameters, dynamicFlags);
+            effect.SetParameters(parameters, baseFlags | EffectParameterFlags.NoRestart);
             if (!isPlaying)
             {
                 effect.Start(1, EffectPlayFlags.None);
                 isPlaying = true;
             }
         }
-        catch (SharpDX.SharpDXException)
+        catch (SharpDX.SharpDXException ex)
         {
+            // Never retry with Start if the device was lost or unacquired — propagate cleanly for reconnect!
+            if (ex.ResultCode == ResultCode.InputLost ||
+                ex.ResultCode == ResultCode.NotAcquired ||
+                ex.ResultCode == ResultCode.OtherApplicationHasPriority)
+            {
+                throw;
+            }
+
             // Some HID PID firmware rejects NoRestart on frequency updates — cleanly restart with Start flag
-            effect.SetParameters(parameters, EffectParameterFlags.TypeSpecificParameters | EffectParameterFlags.Direction | EffectParameterFlags.Start);
+            effect.SetParameters(parameters, baseFlags | EffectParameterFlags.Start);
             isPlaying = true;
         }
     }
 
-    private void StopPlayingEffectsLocked()
+    /// <summary>
+    /// Stops each DirectInput effect inside its own isolated try/catch so a fault on one effect
+    /// can never skip stopping the remaining servo channels (MED-2). Returns true if any Stop() failed.
+    /// </summary>
+    private bool StopPlayingEffectsLocked()
     {
-        try
+        bool anyFailed = false;
+
+        if (_constantPlaying)
         {
-            if (_constantPlaying && _constantEffect != null) { _constantEffect.Stop(); _constantPlaying = false; }
-            if (_weaponPlaying && _weaponPeriodicEffect != null) { _weaponPeriodicEffect.Stop(); _weaponPlaying = false; }
-            if (_enginePlaying && _enginePeriodicEffect != null) { _enginePeriodicEffect.Stop(); _enginePlaying = false; }
+            _constantPlaying = false;
+            try { _constantEffect?.Stop(); } catch { anyFailed = true; }
         }
-        catch
+        if (_weaponPlaying)
         {
-            // Ignore shutdown errors
+            _weaponPlaying = false;
+            try { _weaponPeriodicEffect?.Stop(); } catch { anyFailed = true; }
         }
+        if (_enginePlaying)
+        {
+            _enginePlaying = false;
+            try { _enginePeriodicEffect?.Stop(); } catch { anyFailed = true; }
+        }
+
+        return anyFailed;
     }
 
     private void ReleaseDeviceLocked()

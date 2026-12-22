@@ -4,6 +4,7 @@ using SquadronsTelemetry.Core.Impact;
 using SquadronsTelemetry.Core.Math;
 using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Core.Output;
+using SquadronsTelemetry.Core.Protocol;
 using SquadronsTelemetry.Core.Safety;
 using SquadronsTelemetry.Core.Sources;
 using Xunit;
@@ -13,8 +14,8 @@ namespace SquadronsTelemetry.Core.Tests;
 /// <summary>
 /// Comprehensive regression tests for the Always-Active Universal Hardware Safety Layer
 /// covering MOZA AB9 (#1, #3, #4, #5, #6) and Motion Rig (#1, #2, #4, #5, #6, #7, #8)
-/// across all current and future games/hooks, while confirming AB9 #2 and Motion Rig #3
-/// remain intentionally crisp and unaltered.
+/// across all current and future games/hooks, plus all P0/P1/P2 findings from the
+/// 3-discipline Mechatronics / Motion Systems / Functional Safety audit.
 /// </summary>
 public sealed class UniversalHardwareSafetyTests
 {
@@ -25,13 +26,22 @@ public sealed class UniversalHardwareSafetyTests
         public bool IsConnected => true;
         public string ConnectedDeviceName => "MOZA AB9 Mock";
         public string StatusText => "Mock";
+        public int ConnectGeneration { get; set; }
+        public bool IsEmergencyInhibited { get; private set; }
         public int ApplyCount { get; private set; }
+        public int ApplyWhileInhibitedCount { get; private set; }
         public int PauseCount { get; private set; }
         public int StopAllCount { get; private set; }
 
         public IReadOnlyList<string> EnumerateFfbDevices() => [StickFfbSettings.AutoDetectDeviceLabel];
         public void SetWindowHandle(IntPtr hwnd) { }
-        public void ApplyCommand(StickFfbCommand command, StickFfbSettings settings) => ApplyCount++;
+        public void SetEmergencyInhibit(bool inhibited) => IsEmergencyInhibited = inhibited;
+        public void ApplyCommand(StickFfbCommand command, StickFfbSettings settings)
+        {
+            ApplyCount++;
+            if (IsEmergencyInhibited)
+                ApplyWhileInhibitedCount++;
+        }
         public void PauseEffects() => PauseCount++;
         public void StopAll() => StopAllCount++;
         public void Dispose() { }
@@ -496,23 +506,48 @@ public sealed class UniversalHardwareSafetyTests
     }
 
     [Fact]
-    public void MotionRig_Issue6_DynamicStopTimeoutScalesWithLowSlewRateAndHighTilt()
+    public void MotionRig_Issue6_DynamicStopTimeoutScalesWithLiveTiltYawAndAccel_AndStopCompletesStoppingToFlat()
     {
         var cfg = new AppConfig();
-        cfg.Tuning.MaxAngleSlewDegPerSec = 15f; // Very slow slew rate -> needs > 1300 ms to return from 25 deg
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.MaxPitchAngleDeg = 30f;
+        cfg.Tuning.MaxAngleSlewDegPerSec = 15f;
+        cfg.Tuning.MaxAccelSlewGPerSec = 4.5f;
         cfg.Tuning.SoftStartSeconds = 0.1f;
 
         using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
         engine.EngageOutput();
         int flatTimeout = engine.ComputeSafeStopTimeoutMs();
-        Assert.InRange(flatTimeout, 1500, 4500);
+        Assert.InRange(flatTimeout, 1500, 2200);
 
-        // Verify higher timeout calculation bounds when slew is low (still <= 4500 ms cap)
-        var slowCfg = new AppConfig();
-        slowCfg.Tuning.MaxAngleSlewDegPerSec = 10f;
-        using var slowEngine = new TelemetryEngine(slowCfg, isGameFocused: () => true);
-        int slowTimeout = slowEngine.ComputeSafeStopTimeoutMs();
-        Assert.InRange(slowTimeout, 1500, 4500);
+        // Drive rig to steep pitch (~25 deg) AND yaw = 170 deg at 15 deg/s -> return needs 170/15 = 11.33s + ramp/settle!
+        var tilted = MakeActiveFlightFrame() with
+        {
+            PitchDegrees = 25f,
+            RollDegrees = 0f,
+            YawDegrees = 170f
+        };
+        for (int i = 0; i < 1200; i++) // 12 seconds at 100 Hz so yaw reaches ~170 deg
+            engine.ProcessFrame(tilted, Dt);
+
+        int yawTiltedTimeout = engine.ComputeSafeStopTimeoutMs();
+        Assert.True(yawTiltedTimeout > 11000 && yawTiltedTimeout <= 15000,
+            $"Expected dynamic stop timeout > 11000 ms for 170 deg yaw at 15 deg/s, got {yawTiltedTimeout} ms.");
+
+        // Also test acceleration-limited stop timeout (0.5 G/s slew from 2.5 G heave -> needs >= 5.0 s + ramp/settle)
+        var accelCfg = new AppConfig();
+        accelCfg.Tuning.MasterGain = 1.0f;
+        accelCfg.Tuning.MaxGForceClamp = 3.0f;
+        accelCfg.Tuning.MaxAngleSlewDegPerSec = 180f;
+        accelCfg.Tuning.MaxAccelSlewGPerSec = 0.5f;
+        accelCfg.Tuning.SoftStartSeconds = 0.1f;
+        using var accelEngine = new TelemetryEngine(accelCfg, isGameFocused: () => true);
+        accelEngine.EngageOutput();
+        var highG = MakeActiveFlightFrame() with { PitchDegrees = 0f, RollDegrees = 0f, YawDegrees = 0f, LocalHeaveMs2 = 25f };
+        for (int i = 0; i < 600; i++)
+            accelEngine.ProcessFrame(highG, Dt);
+        int accelTimeout = accelEngine.ComputeSafeStopTimeoutMs();
+        Assert.True(accelTimeout > 5500, $"Expected accel-limited stop timeout > 5500 ms, got {accelTimeout} ms.");
     }
 
     [Fact]
@@ -612,5 +647,513 @@ public sealed class UniversalHardwareSafetyTests
         var kinFrame = kin.Compute(rot70, Dt, profile, spikeThresholdMeters: 35f);
         Assert.True(kinFrame.DiscontinuityTriggered);
         Assert.Equal(0f, kinFrame.PitchRateDegPerSec, 4);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    //  v2.19.0-alpha.2 — 3-DISCIPLINE SAFETY AUDIT REGRESSION SUITE (P0 / P1 / P2)
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public void Audit_CRIT2_EmergencyParkSerializesAgainstFfbDispatchAndInhibitsApplyCommand()
+    {
+        var mockFfb = new RecordingStickFfbService();
+        var cfg = new AppConfig();
+        cfg.StickFfb.Enabled = true;
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true, stickFfbService: mockFfb);
+        engine.EngageOutput();
+
+        var activeCmd = new StickFfbCommand { ConstantForceX = 0.45f, EngineVibMagnitude = 0.20f, EngineVibFreqHz = 28f };
+        engine.DispatchStickFfbOutput(activeCmd, motionEnabled: true, isOutputGatedPaused: false);
+        Assert.Equal(1, mockFfb.ApplyCount);
+
+        // Engage E-STOP: sets EmergencyInhibit(true), calls StopAll(), and blocks any subsequent DispatchStickFfbOutput
+        engine.TriggerEmergencyPark();
+        Assert.True(mockFfb.IsEmergencyInhibited);
+        int applyAfterEstop = mockFfb.ApplyCount;
+
+        for (int i = 0; i < 20; i++)
+            engine.DispatchStickFfbOutput(activeCmd, motionEnabled: true, isOutputGatedPaused: false);
+
+        Assert.Equal(applyAfterEstop, mockFfb.ApplyCount);
+        Assert.Equal(0, mockFfb.ApplyWhileInhibitedCount);
+
+        // Explicit ClearEmergencyPark releases inhibit cleanly
+        engine.ClearEmergencyPark();
+        Assert.False(mockFfb.IsEmergencyInhibited);
+    }
+
+    [Fact]
+    public void Audit_HIGH1_InlineAndStickTestTriggersBlockedDuringEmergencyPark_AndNeverLatchInStandby()
+    {
+        var cfg = new AppConfig();
+        cfg.StickFfb.Enabled = true;
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+
+        // 1. Clicking inline motion tests while in Standby must NOT latch a burst that fires later on EngageOutput!
+        engine.TriggerTestEngineSweep();
+        engine.TriggerTestAfterburnerBurst();
+        engine.TriggerTestDriftSkidBurst();
+        engine.TriggerTestHitImpact();
+        Assert.Equal(InlineTestBurstKind.None, engine.ActiveTestBurst);
+
+        // 2. Engaging E-STOP must block ALL inline & direct stick FFB tests (ISO 13850)
+        engine.EngageOutput();
+        engine.TriggerEmergencyPark();
+        engine.TriggerTestEngineSweep();
+        engine.TriggerTestGunBurst();
+        engine.TriggerTestMissileLaunch();
+        engine.TriggerTestAfterburnerBurst();
+        engine.TriggerTestDriftSkidBurst();
+        engine.TriggerTestHitImpact();
+        engine.TriggerTestStickGunBurst();
+        engine.TriggerTestStickMissileKick();
+
+        Assert.True(engine.IsEmergencyParked);
+        Assert.Equal(InlineTestBurstKind.None, engine.ActiveTestBurst);
+    }
+
+    [Fact]
+    public void Audit_HIGH2_YawHonorsMasterGainZeroYawGainZeroSoftStart_AndHoldsOnTransientFocusPause()
+    {
+        // A) MasterGain == 0 and YawGain == 0 must hold yaw strictly stationary
+        var cfgZero = new AppConfig();
+        cfgZero.Tuning.MasterGain = 0f;
+        cfgZero.Tuning.SoftStartSeconds = 0.05f;
+        using var engZero = new TelemetryEngine(cfgZero, isGameFocused: () => true);
+        engZero.EngageOutput();
+        var yawInput = MakeActiveFlightFrame() with { YawDegrees = 90f };
+        for (int i = 0; i < 50; i++)
+            Assert.Equal(0f, engZero.ProcessFrame(yawInput, Dt).YawDegrees, 4);
+
+        var cfgYawZero = new AppConfig();
+        cfgYawZero.Tuning.MasterGain = 1.0f;
+        cfgYawZero.Tuning.YawGain = 0f;
+        cfgYawZero.Tuning.SoftStartSeconds = 0.05f;
+        using var engYawZero = new TelemetryEngine(cfgYawZero, isGameFocused: () => true);
+        engYawZero.EngageOutput();
+        for (int i = 0; i < 50; i++)
+            Assert.Equal(0f, engYawZero.ProcessFrame(yawInput, Dt).YawDegrees, 4);
+
+        // B) Soft-Start scales Yaw slew speed gently on initial engagement
+        var cfgSoft = new AppConfig();
+        cfgSoft.Tuning.MasterGain = 1.0f;
+        cfgSoft.Tuning.YawGain = 1.0f;
+        cfgSoft.Tuning.MaxAngleSlewDegPerSec = 100f;
+        cfgSoft.Tuning.SoftStartSeconds = 2.0f;
+        using var engSoft = new TelemetryEngine(cfgSoft, isGameFocused: () => true);
+        engSoft.EngageOutput();
+        var frame1 = engSoft.ProcessFrame(yawInput, Dt);
+        // Without soft-start scaling, frame 1 would jump 1.0 deg (100 deg/s * 0.01s); with SoftStart floor 0.05 -> 0.05 deg!
+        Assert.InRange(frame1.YawDegrees, 0.001f, 0.12f);
+
+        // C) Transient Alt+Tab focus pause holds Yaw stationary instead of sweeping 180 deg back to North!
+        bool focused = true;
+        var cfgPause = new AppConfig();
+        cfgPause.Tuning.MasterGain = 1.0f;
+        cfgPause.Tuning.YawGain = 1.0f;
+        cfgPause.Tuning.SoftStartSeconds = 0.05f;
+        cfgPause.Tuning.MaxAngleSlewDegPerSec = 120f;
+        cfgPause.Tuning.OutputGateMode = TelemetryOutputGateMode.OnlyWhenGameFocused;
+        using var engPause = new TelemetryEngine(cfgPause, isGameFocused: () => focused);
+        engPause.EngageOutput();
+
+        TelemetryFrame beforePause = new();
+        for (int i = 0; i < 150; i++)
+            beforePause = engPause.ProcessFrame(MakeActiveFlightFrame() with { YawDegrees = 140f }, Dt);
+        Assert.True(beforePause.YawDegrees > 100f);
+
+        focused = false;
+        TelemetryFrame afterPause = beforePause;
+        for (int i = 0; i < 100; i++)
+            afterPause = engPause.ProcessFrame(MakeActiveFlightFrame() with { YawDegrees = 140f }, Dt);
+
+        Assert.Equal(beforePause.YawDegrees, afterPause.YawDegrees, 3);
+    }
+
+    [Fact]
+    public void Audit_HIGH3_LpfResetInitializedFiltersPostDiscontinuity_OneFrameGlitchZeroKick_AndExtremeFiniteRejected()
+    {
+        // A) LowPassFilter.ResetInitialized(0f) keeps EMA active on frame 1 (does not snap 100% to step!)
+        var lp = new LowPassFilter();
+        lp.Update(50f, Dt, 5f);
+        lp.ResetInitialized(0f);
+        float firstAfter = lp.Update(20f, Dt, 5f);
+        Assert.InRange(firstAfter, 2.0f, 8.0f); // EMA alpha @ 5 Hz, 10 ms is ~0.24 -> ~4.8, NOT 20.0!
+
+        // B) 1-frame pitch glitch (5 deg -> 85 deg -> 5 deg) triggers only ONE discontinuity, holds 5 deg, and never kicks!
+        var guard = new UniversalMotionSafetyGuard();
+        var steady = MakeActiveFlightFrame() with { PitchDegrees = 5f, RollDegrees = 0f, LocalSurgeMs2 = 2f };
+        for (int i = 0; i < 10; i++)
+            guard.Evaluate(steady, Dt, isActiveContext: true);
+
+        var glitch = steady with { PitchDegrees = 85f, LocalSurgeMs2 = 30f };
+        var eGlitch = guard.Evaluate(glitch, Dt, isActiveContext: true);
+        Assert.True(eGlitch.DiscontinuityDetected);
+        Assert.Equal(5f, eGlitch.SanitizedFrame.PitchDegrees, 3);
+        Assert.Equal(0f, eGlitch.SanitizedFrame.LocalSurgeMs2, 3);
+
+        // Next frame returns to 5 deg -> must NOT trigger a second false discontinuity!
+        var eRecover = guard.Evaluate(steady, Dt, isActiveContext: true);
+        Assert.False(eRecover.DiscontinuityDetected);
+        Assert.Equal(5f, eRecover.SanitizedFrame.PitchDegrees, 3);
+
+        // C) Finite corrupt memory value 1e38f rejected cleanly by magnitude sanity gate without poisoning state
+        // (holds last valid 5 deg pitch smoothly instead of snapping to 0, while zeroing corrupt acceleration!)
+        var corrupt = steady with { PitchDegrees = 1e38f, LocalSurgeMs2 = -1e35f };
+        var eCorrupt = guard.Evaluate(corrupt, Dt, isActiveContext: true);
+        Assert.True(eCorrupt.HasNonFiniteInput);
+        Assert.True(eCorrupt.SafetyEngaged);
+        Assert.Equal(5f, eCorrupt.SanitizedFrame.PitchDegrees, 3);
+        Assert.Equal(0f, eCorrupt.SanitizedFrame.LocalSurgeMs2, 3);
+    }
+
+    [Fact]
+    public void Audit_HIGH4_LowAccelSlewNotBypassedByVibration_AndSoftKneePreventsFlatClipping()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.MaxGForceClamp = 1.5f;
+        cfg.Tuning.MaxAccelSlewGPerSec = 1.0f; // 9.81 m/s^3 -> vib cap must be <= 2.0 G/s = 19.61 m/s^3 (NEVER 90 m/s^3!)
+        cfg.Tuning.EngineRpmMotionStrength = 2.0f;
+        cfg.Tuning.BoostSustainMotionStrength = 2.0f;
+        cfg.Tuning.SoftStartSeconds = 0.1f;
+
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+        engine.EngageOutput();
+
+        var input = MakeActiveFlightFrame() with
+        {
+            PitchDegrees = 0f,
+            RollDegrees = 0f,
+            LocalSurgeMs2 = 0f,
+            LocalSwayMs2 = 0f,
+            LocalHeaveMs2 = 0f,
+            Throttle = 1.0f,
+            EngineRpm = 9800f,
+            BoostActive = true
+        };
+
+        float maxHeaveDeltaPerSec = 0f;
+        float prevHeave = 0f;
+        for (int i = 0; i < 120; i++)
+        {
+            var p = engine.ProcessFrame(input, Dt);
+            if (i > 0)
+            {
+                float rate = MathF.Abs(p.LocalHeaveMs2 - prevHeave) / Dt;
+                maxHeaveDeltaPerSec = System.Math.Max(maxHeaveDeltaPerSec, rate);
+            }
+            prevHeave = p.LocalHeaveMs2;
+        }
+
+        // Strict bound: base heave slew (1.0 G/s) + vib slew (2.0 G/s) <= 3.1 G/s (~30.5 m/s^3), NEVER the old 90 m/s^3 floor!
+        Assert.True(maxHeaveDeltaPerSec <= 31.0f,
+            $"Low user MaxAccelSlewGPerSec=1.0 G/s was bypassed by vibration slew: saw {maxHeaveDeltaPerSec:F1} m/s^3.");
+    }
+
+    [Fact]
+    public void Audit_HIGH5_And_MED7_Ab9CompositeCeiling075_VisualIntensityMatchesComposite_AndGameplayMissileFadesOnPause()
+    {
+        var synth = new StickFfbSynthesizer();
+        var settings = new StickFfbSettings
+        {
+            Enabled = true,
+            MasterGain = 1.0f,
+            GunRecoilGain = 2.0f,
+            MissileKickGain = 2.0f,
+            BoostRumbleGain = 2.0f,
+            BoostSustainGain = 2.0f,
+            EngineAndBuffetGain = 2.0f,
+            BuffetGain = 2.0f,
+            DynamicGLoadGain = 2.0f
+        };
+
+        var peak = MakeActiveFlightFrame() with
+        {
+            WeaponsFiring = true,
+            MissileFired = true,
+            BoostActive = true,
+            DriftActive = true,
+            Throttle = 1.0f,
+            EngineRpm = 10000f,
+            LocalSwayMs2 = 25f,
+            LocalHeaveMs2 = 25f,
+            HitImpactIntensity = 1.0f
+        };
+
+        // Step through full load and verify 0.75 composite torque ceiling + exact VisualIntensity accounting
+        for (int i = 0; i < 30; i++)
+        {
+            var cmd = synth.Synthesize(peak, peak, settings, isEmergencyParked: false, Dt, 2.0f, motionEnabled: true);
+            float cfMag = MathF.Sqrt(cmd.ConstantForceX * cmd.ConstantForceX + cmd.ConstantForceY * cmd.ConstantForceY);
+            float composite = cfMag + cmd.WeaponVibMagnitude + cmd.EngineVibMagnitude;
+            Assert.True(composite <= 0.7505f, $"AB9 composite torque {composite:F4} exceeded 0.75 continuous ceiling.");
+            Assert.Equal(System.Math.Clamp(composite, 0f, 1f), cmd.VisualIntensity, 3);
+        }
+
+        // MED-7: Fire gameplay missile, then immediately pause motion -> must enter RELEASING fade immediately (NOT overrun 450 ms!)
+        var synth2 = new StickFfbSynthesizer();
+        var missileFrame = MakeActiveFlightFrame() with { MissileFired = true, WeaponsFiring = false, BoostActive = false, DriftActive = false, Throttle = 0f, EngineRpm = 0f, LocalSwayMs2 = 0f, LocalHeaveMs2 = 0f };
+        var fired = synth2.Synthesize(missileFrame, missileFrame, settings, isEmergencyParked: false, Dt, 0f, motionEnabled: true);
+        Assert.True(fired.IsActive);
+
+        // Immediately pause (motionEnabled = false) -> must decay smoothly to zero within <= 150 ms (15 frames), not 450 ms!
+        var idle = missileFrame with { MissileFired = false };
+        StickFfbCommand afterPause = fired;
+        for (int i = 0; i < 15; i++)
+            afterPause = synth2.Synthesize(idle, idle, settings, isEmergencyParked: false, Dt, 0f, motionEnabled: false);
+        Assert.False(afterPause.IsActive, "Gameplay missile must fade to zero on pause within <=150 ms instead of overrunning 450 ms.");
+    }
+
+    [Fact]
+    public void Audit_HIGH7_ShortcutModifierGuardSuppressesStaggeredAltTabReleaseAndRequiresKeyReleaseRearm()
+    {
+        var guard = new ShortcutModifierGuard();
+        double t = 10.0;
+
+        // 1. User presses Alt + Tab (action key = Shift 0x10 or Tab 0x09), lifts Alt first while key is still held -> stays suppressed!
+        Assert.False(guard.EvaluateActionKey(0x10, keyIsDown: true, altDown: true, ctrlDown: false, winDown: false, shiftDown: true, tabDown: true, nowSeconds: t));
+        t += 0.04; // Alt released 40 ms later while Shift still physically held
+        Assert.False(guard.EvaluateActionKey(0x10, keyIsDown: true, altDown: false, ctrlDown: false, winDown: false, shiftDown: true, tabDown: false, nowSeconds: t));
+        t += 0.40; // Even AFTER 250 ms holdoff expires, Shift was latched during Alt+Shift+Tab -> stays suppressed until released!
+        Assert.False(guard.EvaluateActionKey(0x10, keyIsDown: true, altDown: false, ctrlDown: false, winDown: false, shiftDown: true, tabDown: false, nowSeconds: t));
+
+        // 2. User releases Shift -> re-arms!
+        Assert.False(guard.EvaluateActionKey(0x10, keyIsDown: false, altDown: false, ctrlDown: false, winDown: false, shiftDown: false, tabDown: false, nowSeconds: t + 0.02));
+        // Clean subsequent Shift press (no modifiers, past holdoff) -> ALLOWED!
+        Assert.True(guard.EvaluateActionKey(0x10, keyIsDown: true, altDown: false, ctrlDown: false, winDown: false, shiftDown: true, tabDown: false, nowSeconds: t + 0.04));
+
+        // 3. Shift+Tab (Steam Overlay / reverse Alt+Tab) is suppressed, while Shift+F (gameplay key F=0x46) is allowed!
+        Assert.False(guard.EvaluateActionKey(0x10, keyIsDown: true, altDown: false, ctrlDown: false, winDown: false, shiftDown: true, tabDown: true, nowSeconds: t + 0.10));
+        Assert.True(guard.EvaluateActionKey(0x46, keyIsDown: true, altDown: false, ctrlDown: false, winDown: false, shiftDown: true, tabDown: false, nowSeconds: t + 0.50));
+
+        // 4. Post-modifier holdoff suppresses stray keystroke 100 ms after Ctrl released
+        guard.UpdateFrame(altDown: false, ctrlDown: true, winDown: false, shiftDown: false, tabDown: false, nowSeconds: 20.0);
+        Assert.False(guard.EvaluateActionKey(0x46, keyIsDown: true, altDown: false, ctrlDown: false, winDown: false, shiftDown: false, tabDown: false, nowSeconds: 20.10));
+    }
+
+    [Fact]
+    public void Audit_HIGH8_ScreenAnalyzerHandlesDarkTaskbarUniformCut_NoDelayedPhantomFlash_AndRejectsDarkShieldCutout()
+    {
+        var screen = new ScreenImpactAnalyzer();
+        const int w = 32, h = 18;
+        byte[] dark = new byte[w * h * 4];
+        byte[] brightWithDarkTaskbar = new byte[w * h * 4];
+
+        for (int y = 0; y < h; y++)
+        {
+            bool isTaskbar = y >= h - 3; // Bottom edge remains dark taskbar (Windows 11 dark mode)
+            for (int x = 0; x < w; x++)
+            {
+                int o = (y * w + x) * 4;
+                dark[o] = 10; dark[o + 1] = 10; dark[o + 2] = 12; dark[o + 3] = 255;
+                byte v = isTaskbar ? (byte)15 : (byte)242;
+                brightWithDarkTaskbar[o] = v;
+                brightWithDarkTaskbar[o + 1] = v;
+                brightWithDarkTaskbar[o + 2] = v;
+                brightWithDarkTaskbar[o + 3] = 255;
+            }
+        }
+
+        screen.AnalyzeEdgeGrid(dark, w, h); // Baseline
+        // Send 25 consecutive bright desktop frames (1.0 s at 25 Hz) -> MUST produce ZERO score on ALL 25 frames (no 640ms delayed phantom!)
+        for (int i = 0; i < 25; i++)
+        {
+            screen.AnalyzeEdgeGrid(brightWithDarkTaskbar, w, h);
+            var reading = screen.SampleAndDecay(0.04f);
+            Assert.Equal(0f, reading.EdgeFlashScore01, 4);
+        }
+
+        // Shield bar dark-mode Alt+Tab cutout (bright blue shield -> solid dark window) must NOT trigger a 100% shield drop hit!
+        byte[] blueShield = new byte[64 * 4];
+        byte[] darkWindow = new byte[64 * 4];
+        for (int i = 0; i < 64; i++)
+        {
+            blueShield[i * 4] = 240; blueShield[i * 4 + 1] = 140; blueShield[i * 4 + 2] = 20; blueShield[i * 4 + 3] = 255; // Bright cyan/blue
+            darkWindow[i * 4] = 18; darkWindow[i * 4 + 1] = 18; darkWindow[i * 4 + 2] = 20; darkWindow[i * 4 + 3] = 255;   // Dark IDE/desktop
+        }
+        screen.AnalyzeShieldBar(blueShield, 64, 1);
+        screen.AnalyzeShieldBar(darkWindow, 64, 1);
+        var shieldReading = screen.SampleAndDecay(Dt);
+        Assert.Equal(0f, shieldReading.ShieldDropAmount01, 4);
+    }
+
+    [Fact]
+    public void Audit_HIGH9_RawHitCooldown_FutureSourceStaleDecay_AndNeutralInlineTestBurst()
+    {
+        // A) Sustained raw HitImpactIntensity = 1.0f throttles cleanly after 280 ms (prevents continuous slam)
+        var guard = new UniversalMotionSafetyGuard();
+        var hitFrame = MakeActiveFlightFrame() with { SourceMode = TelemetrySourceMode.MameTcpHook, HitImpactIntensity = 1.0f };
+        var h0 = guard.Evaluate(hitFrame, Dt, isActiveContext: true);
+        Assert.Equal(1.0f, h0.SanitizedFrame.HitImpactIntensity, 3);
+
+        // Hold for 10 frames (100 ms) -> still passes cleanly (preserves MAME multi-frame hit window)
+        UniversalSafetyEvaluation h10 = h0;
+        for (int i = 0; i < 10; i++)
+            h10 = guard.Evaluate(hitFrame, Dt, isActiveContext: true);
+        Assert.True(h10.SanitizedFrame.HitImpactIntensity >= 0.85f);
+
+        // Hold for 35 more frames (450 ms total) -> throttled to 0.0!
+        UniversalSafetyEvaluation hLate = h10;
+        for (int i = 0; i < 35; i++)
+            hLate = guard.Evaluate(hitFrame, Dt, isActiveContext: true);
+        Assert.Equal(0f, hLate.SanitizedFrame.HitImpactIntensity, 3);
+
+        // B) Unknown future TelemetrySourceMode enum value automatically receives universal stale-stream decay!
+        var futureStale = MakeActiveFlightFrame() with
+        {
+            SourceMode = (TelemetrySourceMode)99,
+            PacketAgeSeconds = 0.75
+        };
+        var futureEval = guard.Evaluate(futureStale, Dt, isActiveContext: true);
+        Assert.True(futureEval.IsStaleStream);
+        Assert.True(futureEval.SafetyEngaged);
+
+        // C) Inline Test Burst over a frozen steeply tilted unfocused game stays flat (0 deg Pitch/Roll) and never lurches!
+        bool focused = false;
+        var cfg = new AppConfig();
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.OnlyWhenGameFocused;
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => focused);
+        engine.EngageOutput();
+        engine.TriggerTestGunBurst();
+
+        var frozenSteepRaw = MakeActiveFlightFrame() with
+        {
+            SourceMode = TelemetrySourceMode.ExternalHookUdp,
+            PitchDegrees = 28f,
+            RollDegrees = -30f,
+            PacketAgeSeconds = 5.0 // Stale frozen unfocused game!
+        };
+
+        for (int i = 0; i < 30; i++)
+        {
+            var p = engine.ProcessFrame(frozenSteepRaw, Dt);
+            Assert.InRange(MathF.Abs(p.PitchDegrees), 0f, 0.05f);
+            Assert.InRange(MathF.Abs(p.RollDegrees), 0f, 0.05f);
+        }
+    }
+
+    [Fact]
+    public void Audit_MED1_SimHubWirePacketStaysUnpausedDuringMotionAndTactileDecay()
+    {
+        var simHub = new SimHubOutputSettings();
+        var decayingMotion = MakeActiveFlightFrame() with
+        {
+            IsSessionRunning = true,
+            IsSessionPaused = true,
+            PitchDegrees = 12f,
+            RollDegrees = 0f
+        };
+        var pktMotion = SimHubTelemetryPacket.FromFrame(decayingMotion, simHub, 1, 1, 1, 1.0, 0);
+        Assert.Equal(0, pktMotion.IsSessionPaused);
+        Assert.Equal(1, pktMotion.IsUserInControl);
+
+        var settledFlat = decayingMotion with
+        {
+            PitchDegrees = 0f,
+            RollDegrees = 0f,
+            LocalSurgeMs2 = 0f,
+            LocalSwayMs2 = 0f,
+            LocalHeaveMs2 = 0f,
+            SuspVelFL = 0f,
+            SuspVelFR = 0f,
+            SuspVelRL = 0f,
+            SuspVelRR = 0f
+        };
+        var pktFlat = SimHubTelemetryPacket.FromFrame(settledFlat, simHub, 2, 1, 1, 2.0, 0);
+        Assert.Equal(1, pktFlat.IsSessionPaused);
+        Assert.Equal(0, pktFlat.IsUserInControl);
+    }
+
+    [Fact]
+    public void Audit_MED4_MED6_MED9_ExternalUdpStaleGapZeroSpike_FlightModelStableAt100ms_AndConfigSanitizerBounds()
+    {
+        // A) MED-4: ExternalHookUdpSource resets derivative baseline across stale gaps (>0.45 s) -> ZERO 10x spike!
+        var cfg = new AppConfig();
+        var profile = GameProfileCatalog.GetById("ace_combat_7");
+        var ext = new ExternalHookUdpSource(() => cfg.Hooks, () => profile);
+        DateTime t0 = new(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+        Assert.True(ext.IngestJsonPacket("""{"game":"AceCombat7","in_game":true,"pitch":0.0,"roll":0.0,"speed_kmh":300}""", t0));
+        // 0.65 s stall gap followed by big jump in pitch/speed -> must NOT synthesize derivative spike!
+        Assert.True(ext.IngestJsonPacket("""{"game":"AceCombat7","in_game":true,"pitch":20.0,"roll":25.0,"speed_kmh":900}""", t0.AddMilliseconds(650)));
+        var recovered = ext.Sample(Dt, t0.AddMilliseconds(660));
+        Assert.Equal(0f, recovered.PitchRateDegPerSec, 3);
+        Assert.Equal(0f, recovered.RollRateDegPerSec, 3);
+
+        // B) MED-6: FlightModelTelemetrySource adaptive substeps stay finite, bounded, and converge cleanly at dt = 0.10 s with low inertia + full stick!
+        var rgoCfg = new AppConfig();
+        rgoCfg.Hotas.ShipInertia = 0.05f;
+        var flightSrc = new FlightModelTelemetrySource(
+            new FullStickInputProvider(),
+            () => rgoCfg.Hotas,
+            () => GameProfileCatalog.GetById("rebel_galaxy_outlaw"));
+        flightSrc.Start();
+        TelemetryFrame lastFlight = new();
+        for (int i = 0; i < 40; i++)
+        {
+            var f = flightSrc.Sample(0.10f);
+            Assert.True(float.IsFinite(f.PitchDegrees) && MathF.Abs(f.PitchDegrees) <= 50f);
+            Assert.True(float.IsFinite(f.RollDegrees) && MathF.Abs(f.RollDegrees) <= 50f);
+            Assert.True(float.IsFinite(f.LocalSurgeMs2) && MathF.Abs(f.LocalSurgeMs2) <= 60f);
+            if (i >= 20)
+            {
+                // Verify steady-state convergence (no +/-50 deg Euler instability oscillation!)
+                Assert.True(MathF.Abs(f.PitchDegrees - lastFlight.PitchDegrees) < 0.5f,
+                    $"Euler instability oscillation detected at dt=0.10s: {lastFlight.PitchDegrees:F2} -> {f.PitchDegrees:F2}");
+            }
+            lastFlight = f;
+        }
+
+        // C) MED-9: AppConfig.ImportProfileJson & SanitizeSafetyBounds enforce hardware safety bounds on poisoned values
+        string poisonedJson = """
+        {
+          "GameId": "rebel_galaxy_outlaw",
+          "Tuning": {
+            "MaxPitchAngleDeg": 90.0,
+            "MaxRollAngleDeg": 180.0,
+            "MaxGForceClamp": 25.0,
+            "MaxAngleSlewDegPerSec": 9999.0,
+            "MaxAccelSlewGPerSec": 500.0,
+            "SmoothingHz": 500.0,
+            "MasterGain": 50.0
+          },
+          "StickFfb": {
+            "MasterGain": 10.0,
+            "GunRecoilGain": 99.0
+          }
+        }
+        """;
+        var imported = new AppConfig();
+        Assert.NotNull(imported.ImportProfileJson(poisonedJson));
+        Assert.InRange(imported.Tuning.MaxPitchAngleDeg, 5f, TelemetryEngine.MaxAllowedPitchRollDeg);
+        Assert.InRange(imported.Tuning.MaxRollAngleDeg, 5f, TelemetryEngine.MaxAllowedPitchRollDeg);
+        Assert.InRange(imported.Tuning.MaxGForceClamp, 0.3f, TelemetryEngine.MaxAllowedGForce);
+        Assert.InRange(imported.Tuning.MaxAngleSlewDegPerSec, 10f, TelemetryEngine.MaxAllowedAngleSlewDegPerSec);
+        Assert.InRange(imported.Tuning.MaxAccelSlewGPerSec, 0.5f, TelemetryEngine.MaxAllowedAccelSlewGPerSec);
+        Assert.InRange(imported.Tuning.SmoothingHz, 1f, TelemetryEngine.MaxAllowedSmoothingHz);
+        Assert.InRange(imported.Tuning.MasterGain, 0f, TelemetryEngine.MaxAllowedAxisGain);
+        Assert.InRange(imported.StickFfb.MasterGain, 0f, 1f);
+        Assert.InRange(imported.StickFfb.GunRecoilGain, 0f, 2f);
+
+        imported.Tuning.PositionSpikeThresholdMeters = 1_000_000_000f;
+        imported.SanitizeSafetyBounds();
+        Assert.InRange(imported.Tuning.PositionSpikeThresholdMeters, 2f, 200f);
+    }
+
+    private sealed class FullStickInputProvider : IFlightInputProvider
+    {
+        public FlightControlInput ReadInput(HotasBindingSettings bindings) => new()
+        {
+            HasActiveDevice = true,
+            ActiveDeviceName = "MockFullStick",
+            Pitch = 1.0f,
+            Roll = 1.0f,
+            Yaw = 0.5f,
+            Throttle = 1.0f
+        };
+
+        public IReadOnlyList<string> EnumerateDevices() => ["MockFullStick"];
     }
 }

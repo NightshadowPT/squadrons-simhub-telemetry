@@ -568,6 +568,33 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             };
         }
 
+        // If a non-OutRun MAME stream stalls (> 0.45 s), hold heading/position integration instead of drifting
+        // blindly while UniversalMotionSafetyGuard smoothly decays the rig to flat.
+        if (packetAgeSec > Safety.UniversalMotionSafetyGuard.StaleHookThresholdSeconds)
+        {
+            return new TelemetryFrame
+            {
+                SourceMode = TelemetrySourceMode.MameTcpHook,
+                Genre = romInfo.Genre,
+                DirectStickAngles = true,
+                IsSessionRunning = true,
+                IsSessionPaused = false,
+                IsDataValid = true,
+                StatusMessage = $"MAME Stream Stale ({pkt.Rom}) — Decaying to flat",
+                YawDegrees = SanitizeFinite(_headingDeg, 0f),
+                PitchDegrees = SanitizeFinite(_smoothPitchDeg, 0f),
+                RollDegrees = SanitizeFinite(_smoothRollDeg, 0f),
+                PositionNorth = SanitizeFinite(_posN, 0.0),
+                PositionEast = SanitizeFinite(_posE, 0.0),
+                PositionUp = SanitizeFinite(_posU, 0.0),
+                EngineMaxRpm = romInfo.MaxRpm,
+                Gear = string.IsNullOrWhiteSpace(pkt.Gear) ? "1" : pkt.Gear,
+                VehicleName = romInfo.DisplayName,
+                VehicleId = romInfo.VehicleId,
+                PacketAgeSeconds = double.IsFinite(packetAgeSec) ? packetAgeSec : 0.0
+            };
+        }
+
         var frame = romInfo.Genre switch
         {
             GameGenre.ArcadeMotorcycle => SampleArcadeMotorcycle(dt, pkt, romInfo),
@@ -694,9 +721,10 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         _prevSpeedMps = speedMps;
 
         float accelHint = (pkt.Throttle * 9.5f) - (pkt.Brake * 15.0f) + (boost ? 9.0f : 0f);
-        float surgeMs2 = System.Math.Clamp(rawAccelMs2 * 0.65f + accelHint * 0.35f, -24f, 22f);
+        float surgeMs2 = rawAccelMs2 * 0.65f + accelHint * 0.35f;
         if (crash > 0.05f)
             surgeMs2 -= crash * 18f;
+        surgeMs2 = System.Math.Clamp(surgeMs2, -24f, 22f);
 
         // Lateral cornering force: steering + road curve centrifuge + optional cabinet bank motor fusion
         float steerWithMotor = System.Math.Clamp(pkt.Steer + pkt.MotorX * 0.25f, -1.25f, 1.25f);
@@ -805,9 +833,10 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         _prevSpeedMps = speedMps;
 
         float accelHint = (pkt.Throttle * 11.0f) - (pkt.Brake * 16.5f) + (turbo ? 10.5f : 0f);
-        float surgeMs2 = System.Math.Clamp(rawAccelMs2 * 0.60f + accelHint * 0.40f, -24f, 24f);
+        float surgeMs2 = rawAccelMs2 * 0.60f + accelHint * 0.40f;
         if (crash > 0.05f)
             surgeMs2 -= crash * 18f;
+        surgeMs2 = System.Math.Clamp(surgeMs2, -24f, 24f);
 
         // Motorcycle lean-angle roll (bike leans INTO turn: +lean = +RollDegrees right) + counter-lean lateral G
         float rawLeanInput = pkt.HasLean
