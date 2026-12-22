@@ -126,10 +126,7 @@ public sealed class OutputGateAndInlineTestBurstTests
         Assert.True(firstUnfocused.IsOutputGatedPaused);
         Assert.True(firstUnfocused.IsSessionPaused);
         Assert.Contains("Not Focused", firstUnfocused.OutputGateStatus, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(0f, firstUnfocused.SuspVelFL, 5);
-        Assert.Equal(0f, firstUnfocused.SuspVelFR, 5);
-        Assert.Equal(0f, firstUnfocused.SuspVelRL, 5);
-        Assert.Equal(0f, firstUnfocused.SuspVelRR, 5);
+        Assert.True(firstUnfocused.SuspVelFL < activePeakSusp, "Focus loss must begin decaying tactile output smoothly.");
         Assert.Equal(0f, firstUnfocused.EngineRpm, 5);
         Assert.Equal(0f, firstUnfocused.SimHubEngineRpm ?? 0f, 5);
         Assert.False(firstUnfocusedFfb.IsActive);
@@ -145,6 +142,7 @@ public sealed class OutputGateAndInlineTestBurstTests
         prev = firstUnfocused;
 
         TelemetryFrame parked = firstUnfocused;
+        float prevSusp = firstUnfocused.SuspVelFL;
         for (int i = 0; i < 160; i++)
         {
             parked = engine.ProcessFrame(flying, Dt);
@@ -153,12 +151,17 @@ public sealed class OutputGateAndInlineTestBurstTests
             maxSurgeGStep = System.Math.Max(maxSurgeGStep, MathF.Abs(parked.SurgeG - prev.SurgeG));
             Assert.True(parked.IsOutputGatedPaused);
             Assert.True(parked.IsSessionPaused);
-            Assert.Equal(0f, parked.SuspVelFL, 5);
+            Assert.True(parked.SuspVelFL <= prevSusp + 0.0001f, "ButtKicker must decay monotonically toward 0.0 on focus loss.");
+            prevSusp = parked.SuspVelFL;
             Assert.Equal(0f, parked.EngineRpm, 5);
             Assert.Equal(0f, parked.SimHubEngineRpm ?? 0f, 5);
             Assert.False(ffb.IsActive);
             prev = parked;
         }
+        Assert.Equal(0f, parked.SuspVelFL, 5);
+        Assert.Equal(0f, parked.SuspVelFR, 5);
+        Assert.Equal(0f, parked.SuspVelRL, 5);
+        Assert.Equal(0f, parked.SuspVelRR, 5);
 
         // Verify strictly slew-bounded ramp-out and fully flat final state
         Assert.True(maxPitchStep <= cfg.Tuning.MaxAngleSlewDegPerSec * Dt + 0.05f,
@@ -379,13 +382,14 @@ public sealed class OutputGateAndInlineTestBurstTests
         Assert.True(p1.IsSessionPaused);
         Assert.Contains("Pause Sync", p1.OutputGateStatus, StringComparison.OrdinalIgnoreCase);
         Assert.True(p1.PitchDegrees > 8f, "Pause Sync should ramp smoothly rather than snapping instantly.");
-        Assert.Equal(0f, p1.SuspVelFL, 5);
         Assert.Equal(0f, p1.EngineRpm, 5);
         Assert.False(synth.Synthesize(flying, p1, cfg.StickFfb, false, Dt, 1f, true).IsActive);
 
         TelemetryFrame parked = p1;
         for (int i = 0; i < 150; i++)
             parked = engine.ProcessFrame(flying, Dt);
+        Assert.Equal(0f, parked.SuspVelFL, 5);
+        Assert.Equal(0f, parked.SuspVelRL, 5);
         Assert.InRange(MathF.Abs(parked.PitchDegrees), 0f, 0.01f);
         Assert.InRange(MathF.Abs(parked.RollDegrees), 0f, 0.01f);
 
@@ -624,20 +628,23 @@ public sealed class OutputGateAndInlineTestBurstTests
         Assert.True(p1.IsSessionPaused);
         Assert.Contains("Pause Sync", p1.OutputGateStatus, StringComparison.OrdinalIgnoreCase);
         Assert.True(p1.PitchDegrees > 8f, "Pause Sync should ramp smoothly rather than snapping instantly.");
-        Assert.Equal(0f, p1.SuspVelFL, 5);
         Assert.Equal(0f, p1.EngineRpm, 5);
         Assert.Equal(0f, p1.SimHubEngineRpm ?? 0f, 5);
         Assert.False(p1Ffb.IsActive);
 
         TelemetryFrame parked = p1;
+        float prevSusp = p1.SuspVelFL;
         for (int i = 0; i < 150; i++)
         {
             parked = engine.ProcessFrame(flying, Dt);
             var ffb = synth.Synthesize(flying, parked, cfg.StickFfb, false, Dt, 1.0f, motionEnabled: true);
             Assert.True(parked.IsOutputGatedPaused);
-            Assert.Equal(0f, parked.SuspVelFL, 5);
+            Assert.True(parked.SuspVelFL <= prevSusp + 0.0001f, "ButtKicker must decay monotonically toward 0.0 while paused.");
+            prevSusp = parked.SuspVelFL;
             Assert.False(ffb.IsActive);
         }
+        Assert.Equal(0f, parked.SuspVelFL, 5);
+        Assert.Equal(0f, parked.SuspVelRL, 5);
 
         Assert.InRange(MathF.Abs(parked.PitchDegrees), 0f, 0.01f);
         Assert.InRange(MathF.Abs(parked.RollDegrees), 0f, 0.01f);

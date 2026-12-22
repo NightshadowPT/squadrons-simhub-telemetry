@@ -44,8 +44,6 @@ public sealed class TelemetryEngine : IDisposable
     public const int DiagnosticTraceCapacity = 1000;
     private const float GravityMs2 = 9.80665f;
     private const float FlatSettleHoldSeconds = 0.35f;
-    private const float ButtKickerKnee = 2.20f;
-    private const float ButtKickerCeiling = 2.80f;
 
     private static readonly JsonSerializerOptions TraceJsonOptions = new()
     {
@@ -54,6 +52,7 @@ public sealed class TelemetryEngine : IDisposable
 
     private readonly Dictionary<TelemetrySourceMode, ITelemetrySource> _sources = new();
     private readonly SimHubUdpSender _udpSender = new();
+    private readonly ButtKickerTactileSynthesizer _tactileSynthesizer = new();
     private readonly object _stateLock = new();
     private readonly object _traceLock = new();
 
@@ -97,7 +96,6 @@ public sealed class TelemetryEngine : IDisposable
 
     private float _weaponPulseTimer;
     private float _hapticClock;
-    private bool _weaponSideToggle;
     private bool _prevBoostActive;
     private float _boostKickTimer;
     private float _boostElapsedSec;
@@ -108,7 +106,6 @@ public sealed class TelemetryEngine : IDisposable
     private float _ambientRumbleFade;
     private float _recentActivityTimer;
     private float _idleStandbyTimer;
-    private float _singleSeatDuckAmount;
     private float _prevThrottle;
     private float _prevThrottleForRumble;
     private bool _hasPrevThrottleForRumble;
@@ -116,8 +113,6 @@ public sealed class TelemetryEngine : IDisposable
     private float _turbinePhasePrimary;
     private float _turbinePhaseHarmonic;
     private float _turbinePhaseLateral;
-    private float _bkEnginePhase;
-    private float _roadPhase;
     private float _missileLaunchTimer;
     private float _missileCooldownTimer;
 
@@ -696,32 +691,16 @@ public sealed class TelemetryEngine : IDisposable
         _turbinePhaseHarmonic = (_turbinePhaseHarmonic + TwoPi * (turbineFreqHz * 1.45f) * dt) % TwoPi;
         _turbinePhaseLateral = (_turbinePhaseLateral + TwoPi * (turbineFreqHz * 0.78f) * dt) % TwoPi;
 
-        // Alias-free ButtKicker Engine RPM modulation phase (12.5..17.5 Hz — well below SimHub's 30 Hz Nyquist at 60 Hz polling!)
-        float bkEngineFreqHz = 12.5f + 5.0f * baseEngineLevel;
-        _bkEnginePhase = (_bkEnginePhase + TwoPi * bkEngineFreqHz * dt) % TwoPi;
-
         bool weaponFirePulse = false;
-        float weaponShakerEnv = 0f;
         if (!isRacing && raw.WeaponsFiring && active)
         {
             _weaponPulseTimer += dt;
             if (_weaponPulseTimer >= 0.11f)
             {
                 _weaponPulseTimer = 0f;
-                _weaponSideToggle = !_weaponSideToggle;
             }
             if (_weaponPulseTimer < 0.038f)
                 weaponFirePulse = true;
-
-            // Smooth 60 ms percussive cannon thump (10 ms sine attack + 50 ms cosine^2 decay, 50 ms gap between shots)
-            // — prevents infinite-slope square-step clipping distortion in SimHub ShakeIt!
-            float tPulse = _weaponPulseTimer + dt * 0.5f;
-            if (tPulse < 0.060f)
-            {
-                weaponShakerEnv = tPulse < 0.010f
-                    ? MathF.Sin((tPulse / 0.010f) * (MathF.PI * 0.5f))
-                    : MathF.Pow(MathF.Cos(((tPulse - 0.010f) / 0.050f) * (MathF.PI * 0.5f)), 2f);
-            }
         }
         else if (!isRacing)
         {
@@ -756,7 +735,7 @@ public sealed class TelemetryEngine : IDisposable
         // 7.4 Hz physical actuator sweet spot (gives crisp ~1.3 mm continuous rumble instead of vanishing above 10 Hz!)
         _boostVibPhase = (_boostVibPhase + TwoPi * 7.4f * dt) % TwoPi;
 
-        // Fire 2 — Distinct Missile Launch (raw 0..1 envelope shared; Motion Rig & ButtKicker intensities 100% independent!)
+        // Fire 2 — Distinct Missile Launch (Motion Rig kick; ButtKicker damped impulse is synthesized independently in ButtKickerTactileSynthesizer)
         const float missileDuration = 0.42f;
         if (_missileCooldownTimer > 0f)
             _missileCooldownTimer = System.Math.Max(0f, _missileCooldownTimer - dt);
@@ -772,8 +751,6 @@ public sealed class TelemetryEngine : IDisposable
         float missileStr = System.Math.Clamp(tuning.MissileLaunchStrength, 0f, 2f);
         float missileSurgeMs2 = 0f;
         float missileHeaveMs2 = 0f;
-        float missileHaptic = 0f;
-        bool missileInitialThump = false;
         if (!isRacing && _missileLaunchTimer > 0.001f && active)
         {
             float elapsed = missileDuration - _missileLaunchTimer;
@@ -781,8 +758,6 @@ public sealed class TelemetryEngine : IDisposable
             {
                 // Phase 1: Crisp heavy ejection recoil kick + underwing pylon heave thump
                 float env = 1f - (elapsed / 0.085f) * 0.35f;
-                missileHaptic = 1.0f;
-                missileInitialThump = true;
                 if (missileStr > 0.01f)
                 {
                     missileSurgeMs2 = -7.5f * missileStr * env;
@@ -794,7 +769,6 @@ public sealed class TelemetryEngine : IDisposable
                 // Phase 2: Rocket motor ignition whoosh decaying smoothly over 0.33s
                 float tNorm = (elapsed - 0.085f) / (missileDuration - 0.085f);
                 float decay = MathF.Exp(-3.2f * tNorm);
-                missileHaptic = decay * (0.68f + 0.32f * MathF.Abs(MathF.Sin(_hapticClock * 52f)));
                 if (missileStr > 0.01f)
                     missileSurgeMs2 = -1.8f * missileStr * decay;
             }
@@ -975,379 +949,36 @@ public sealed class TelemetryEngine : IDisposable
             }
         }
 
-        // ── Cockpit Haptics / ButtKicker / ShakeIt Synthesis ──────────────────
-        float hScale = System.Math.Clamp(tuning.HapticsStrength, 0f, 2f) * smoothFade;
-        float roadScale = System.Math.Clamp(tuning.RoadRumbleStrength, 0f, 2f) * hScale;
-        bool isSingleUnderSeat = tuning.ButtKickerLayout == ButtKickerLayoutMode.SingleUnderSeat;
-
-        float weaponShakerScale = System.Math.Clamp(tuning.WeaponShakerIntensity, 0f, 2f);
-        float missileShakerScale = System.Math.Clamp(tuning.MissileShakerIntensity, 0f, 2f);
-        float boostKickShakerScale = System.Math.Clamp(tuning.BoostShakerIntensity, 0f, 2f);
-        float boostSustainShakerScale = System.Math.Clamp(tuning.BoostSustainShakerIntensity, 0f, 2f);
-        float driftBuffetScale = System.Math.Clamp(tuning.DriftBuffetShakerIntensity, 0f, 2f);
-        float offRoadScale = System.Math.Clamp(tuning.OffRoadAndCrashShakerIntensity, 0f, 2f);
-        float hitBkStr = System.Math.Clamp(Config.Impact.ButtKickerHitStrength, 0f, 2f);
-        float bkKickEnv = _boostKickTimer > 0f ? (_boostKickTimer / boostKickDuration) : 0f;
-
-        // Single Under-Seat Smart Transient Priority Soft-Ducking:
-        // When high-priority transients fire (Missile, Incoming Hit Impact, Boost Kick, Primary Gun Recoil, Racing Crash),
-        // smoothly duck background Engine RPM & Afterburner Sustain by ~40% so punches stand out crisply on a single piston.
-        float transientPriority = 0f;
-        if (isSingleUnderSeat && active && hScale > 0.001f)
-        {
-            if (!isRacing && missileHaptic > 0.01f && missileShakerScale > 0.001f)
-                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(missileHaptic * missileShakerScale, 0f, 1f));
-            if (hitEnv > 0.02f && hitBkStr > 0.01f)
-                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(hitEnv * hitBkStr, 0f, 1f));
-            if (bkKickEnv > 0.01f && boostKickShakerScale > 0.005f)
-                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(bkKickEnv * boostKickShakerScale, 0f, 1f));
-            if (!isRacing && weaponShakerEnv > 0.005f && weaponShakerScale > 0.005f)
-                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(weaponShakerEnv * weaponShakerScale, 0f, 1f));
-            if (isRacing && raw.CrashImpact > 0.05f && offRoadScale > 0.001f)
-                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(raw.CrashImpact * offRoadScale, 0f, 1f));
-            if (isRacing && raw.ShiftKickImpulse > 0.02f)
-                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(raw.ShiftKickImpulse * 0.75f, 0f, 1f));
-        }
-
-        float targetDuck = isSingleUnderSeat && active ? transientPriority : 0f;
-        float duckRate = targetDuck > _singleSeatDuckAmount ? 65.0f : 8.0f;
-        _singleSeatDuckAmount += (targetDuck - _singleSeatDuckAmount) * (1f - MathF.Exp(-duckRate * dt));
-        if (_singleSeatDuckAmount < 0.001f && targetDuck == 0f)
-            _singleSeatDuckAmount = 0f;
-        float bgDuckFactor = isSingleUnderSeat ? (1.0f - 0.40f * _singleSeatDuckAmount) : 1.0f;
-
-        bool absPulse = false;
-        float suspFL = 0f, suspFR = 0f, suspRL = 0f, suspRR = 0f;
-
-        if (isRacing && active)
-        {
-            float speedNorm = System.Math.Clamp(raw.SpeedKmh / 260f, 0f, 1.25f);
-
-            // 1. Speed-proportional ButtKicker road texture rumble (incremental phase prevents variable-freq aliasing!)
-            if (tuning.EnableSpeedRoadRumble && tuning.EnableSuspensionHaptics && speedNorm > 0.04f && roadScale > 0.001f)
-            {
-                float roadFreqHz = 10.0f + System.Math.Clamp(speedNorm, 0f, 1.25f) * 7.2f; // 10..19 Hz alias-free band
-                _roadPhase = (_roadPhase + TwoPi * roadFreqHz * dt) % TwoPi;
-                float roadBase = speedNorm * 0.68f * roadScale * (0.50f + 0.50f * MathF.Sin(_roadPhase));
-                if (isSingleUnderSeat)
-                {
-                    float monoRoad = roadBase * 1.15f;
-                    suspFL += monoRoad;
-                    suspFR += monoRoad;
-                    suspRL += monoRoad;
-                    suspRR += monoRoad;
-                }
-                else
-                {
-                    suspFL += roadBase;
-                    suspFR += roadBase;
-                    suspRL += roadBase * 1.15f;
-                    suspRR += roadBase * 1.15f;
-                }
-                activeEffects |= ActiveOutputEffects.ButtKickerRoadRumble;
-            }
-
-            // 2. Car/Bike Skidding / Tire Slip reaction (ABS pulses + lateral tire chatter on ButtKicker — independent of Motion Rig!)
-            float skidShakerScale = driftBuffetScale;
-            if (raw.SkidIntensity > 0.12f && skidShakerScale > 0.001f && hScale > 0.001f)
-            {
-                float skidMag = raw.SkidIntensity * skidShakerScale;
-                _weaponPulseTimer += dt;
-                float skidPeriod = System.Math.Clamp(0.14f - raw.SkidIntensity * 0.07f, 0.055f, 0.14f);
-                if (_weaponPulseTimer >= skidPeriod)
-                {
-                    _weaponPulseTimer = 0f;
-                    _weaponSideToggle = !_weaponSideToggle;
-                }
-                if (_weaponPulseTimer < 0.03f && tuning.EnableWeaponAbsHaptics && skidShakerScale >= 0.25f && hScale >= 0.15f)
-                    absPulse = true;
-
-                if (tuning.EnableSuspensionHaptics)
-                {
-                    float chatter = (0.25f + 0.75f * MathF.Abs(MathF.Sin(_hapticClock * 46f))) * skidMag * 0.95f * hScale;
-                    if (isSingleUnderSeat)
-                    {
-                        suspFL += chatter;
-                        suspFR += chatter;
-                        suspRL += chatter;
-                        suspRR += chatter;
-                    }
-                    else
-                    {
-                        suspRL += chatter;
-                        suspRR += chatter;
-                        suspFL += chatter * 0.6f;
-                        suspFR += chatter * 0.6f;
-                    }
-                }
-                if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
-                    activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
-            }
-
-            // 3. Off-road gravel / curbs / crash impact thumps
-            if (tuning.EnableSuspensionHaptics && offRoadScale > 0.001f && hScale > 0.001f && (raw.OffRoadIntensity > 0.05f || raw.CrashImpact > 0.05f))
-            {
-                float offL = raw.OffRoadIntensity * (0.25f + 0.75f * MathF.Abs(MathF.Sin(_hapticClock * 37f))) * 0.95f * offRoadScale * hScale;
-                float offR = raw.OffRoadIntensity * (0.25f + 0.75f * MathF.Abs(MathF.Cos(_hapticClock * 31f))) * 0.95f * offRoadScale * hScale;
-                float crash = raw.CrashImpact * 1.25f * offRoadScale * hScale;
-                if (isSingleUnderSeat)
-                {
-                    float monoOffRoad = 0.5f * (offL + offR) + crash;
-                    suspFL += monoOffRoad;
-                    suspFR += monoOffRoad;
-                    suspRL += monoOffRoad;
-                    suspRR += monoOffRoad;
-                }
-                else
-                {
-                    suspFL += offL + crash;
-                    suspFR += offR + crash;
-                    suspRL += offL + crash;
-                    suspRR += offR + crash;
-                }
-                activeEffects |= ActiveOutputEffects.ButtKickerOffRoadCrash;
-            }
-
-            // 4. Turbo / Nitro ignition kick (Super Hang-On, Chase HQ, Turbo OutRun, A.B. Cop)
-            if (tuning.EnableSuspensionHaptics && bkKickEnv > 0.01f && boostKickShakerScale > 0.005f && hScale > 0.001f)
-            {
-                float turboKick = bkKickEnv * 1.25f * boostKickShakerScale * hScale;
-                if (isSingleUnderSeat)
-                {
-                    suspFL += turboKick;
-                    suspFR += turboKick;
-                    suspRL += turboKick;
-                    suspRR += turboKick;
-                }
-                else
-                {
-                    suspRL += turboKick;
-                    suspRR += turboKick;
-                    suspFL += turboKick * 0.45f;
-                    suspFR += turboKick * 0.45f;
-                }
-                activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
-            }
-
-            // 5. Gear-shift tactile thump (OutRun Low <-> High toggle and arcade gear shifts)
-            if (tuning.EnableSuspensionHaptics && raw.ShiftKickImpulse > 0.02f && hScale > 0.001f)
-            {
-                float shiftGain = System.Math.Max(0.35f, boostKickShakerScale);
-                float shiftThump = System.Math.Clamp(raw.ShiftKickImpulse, 0f, 1f) * 0.85f * shiftGain * hScale;
-                if (isSingleUnderSeat)
-                {
-                    suspFL += shiftThump;
-                    suspFR += shiftThump;
-                    suspRL += shiftThump;
-                    suspRR += shiftThump;
-                }
-                else
-                {
-                    suspRL += shiftThump;
-                    suspRR += shiftThump;
-                    suspFL += shiftThump * 0.35f;
-                    suspFR += shiftThump * 0.35f;
-                }
-                activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
-            }
-        }
-        else
-        {
-            // Flight / Space / Combat Jet haptics
-            if (raw.WeaponsFiring && active && weaponShakerScale > 0.005f && hScale > 0.001f &&
-                (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics))
-            {
-                activeEffects |= ActiveOutputEffects.ButtKickerGunShaker;
-            }
-            if (weaponShakerEnv > 0.005f && weaponShakerScale > 0.005f && hScale > 0.001f)
-            {
-                if (tuning.EnableSuspensionHaptics)
-                {
-                    // Clean shaped percussive cannon thump (without harsh 1-bit ABS chatter distortion or square-wave edge clipping)
-                    float gunAmp = weaponShakerEnv * 1.05f * weaponShakerScale * hScale;
-                    if (isSingleUnderSeat)
-                    {
-                        suspFL += gunAmp;
-                        suspFR += gunAmp;
-                        suspRL += gunAmp;
-                        suspRR += gunAmp;
-                    }
-                    else
-                    {
-                        float leftW = _weaponSideToggle ? 1.00f : 0.55f;
-                        float rightW = _weaponSideToggle ? 0.55f : 1.00f;
-                        suspFL += gunAmp * leftW;
-                        suspFR += gunAmp * rightW;
-                        suspRL += gunAmp * leftW * 0.90f;
-                        suspRR += gunAmp * rightW * 0.90f;
-                    }
-                }
-                else if (weaponFirePulse && tuning.EnableWeaponAbsHaptics && weaponShakerScale >= 0.25f && hScale >= 0.15f)
-                {
-                    // Fallback to ABS pulse only if the user explicitly disabled Suspension Haptics
-                    absPulse = true;
-                }
-            }
-
-            // Missile launch heavy thump + rocket whoosh (independent of Motion Rig MissileLaunchStrength!)
-            if (missileHaptic > 0.01f && missileShakerScale > 0.001f && hScale > 0.001f)
-            {
-                if (missileInitialThump && tuning.EnableWeaponAbsHaptics && missileShakerScale >= 0.25f && hScale >= 0.15f)
-                    absPulse = true;
-
-                if (tuning.EnableSuspensionHaptics)
-                {
-                    float mFront = missileHaptic * 0.95f * missileShakerScale * hScale;
-                    if (isSingleUnderSeat)
-                    {
-                        suspFL += mFront;
-                        suspFR += mFront;
-                        suspRL += mFront;
-                        suspRR += mFront;
-                    }
-                    else
-                    {
-                        float mRear = missileHaptic * 0.85f * missileShakerScale * hScale;
-                        suspFL += mFront;
-                        suspFR += mFront;
-                        suspRL += mRear;
-                        suspRR += mRear;
-                    }
-                }
-                if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
-                    activeEffects |= ActiveOutputEffects.ButtKickerMissileShaker;
-            }
-
-            if (tuning.EnableSuspensionHaptics && active && hScale > 0.001f)
-            {
-                // Phase 1 (0.00s..0.15s): Crisp Boost / Afterburner Ignition Kick
-                float kick = bkKickEnv * 1.45f * boostKickShakerScale;
-
-                // Phase 2 (starts at 0.08s, full by 0.18s): Full-swing 24 Hz pulsing wave so SimHub ShakeIt
-                // suspension/road-impact high-pass filters feel it unmistakably (0.00x = completely silent!)
-                float boostSustainMod = 0.55f + 0.45f * MathF.Sin(_hapticClock * 150f);
-                float boostSustainRumble = boostSustainSmooth > 0.02f && boostSustainShakerScale > 0.005f
-                    ? boostSustainSmooth * 2.10f * boostSustainMod * boostSustainShakerScale * bgDuckFactor
-                    : 0f;
-
-                // Full-swing alias-free 16.5 Hz wave for Drift & High-G Buffet (replaces flat DC stripped by SimHub!)
-                float driftWave = 0.50f + 0.50f * MathF.Sin(_hapticClock * 104f);
-                float driftRumble = (raw.DriftActive ? 0.95f : 0f) * driftWave * driftBuffetScale;
-                float jetBuffet = raw.OffRoadIntensity * 1.15f * driftWave * driftBuffetScale;
-
-                if (kick > 0.01f)
-                    activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
-                if (boostSustainRumble > 0.01f)
-                    activeEffects |= ActiveOutputEffects.ButtKickerBoostSustain;
-                if ((raw.DriftActive || raw.OffRoadIntensity > 0.05f) && driftBuffetScale > 0.005f)
-                    activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
-
-                float rearMag = (kick + boostSustainRumble + driftRumble + jetBuffet) * hScale;
-                if (isSingleUnderSeat)
-                {
-                    suspFL += rearMag;
-                    suspFR += rearMag;
-                    suspRL += rearMag;
-                    suspRR += rearMag;
-                }
-                else
-                {
-                    suspFL += (jetBuffet * 0.5f + boostSustainRumble * 0.45f) * hScale;
-                    suspFR += (jetBuffet * 0.5f + boostSustainRumble * 0.45f) * hScale;
-                    suspRL += rearMag;
-                    suspRR += rearMag;
-                }
-            }
-        }
-
-        // Hybrid Incoming Hit Impact on ButtKicker / ShakeIt (symmetric in SingleUnderSeat, directional 4-corner in MultiCorner)
-        if (hitEnv > 0.02f && hitBkStr > 0.01f && hScale > 0.001f)
-        {
-            if (hitEnv > 0.45f && tuning.EnableWeaponAbsHaptics && hitBkStr >= 0.25f && hScale >= 0.15f)
-                absPulse = true;
-
-            if (tuning.EnableSuspensionHaptics)
-            {
-                float hitShakerBase = hitEnv * 1.10f * hitBkStr * hScale;
-                if (isSingleUnderSeat)
-                {
-                    suspFL += hitShakerBase;
-                    suspFR += hitShakerBase;
-                    suspRL += hitShakerBase;
-                    suspRR += hitShakerBase;
-                }
-                else
-                {
-                    // Positive HitDirectionX = hit came from left -> punch FL/RL harder; negative -> punch FR/RR harder
-                    float leftBias = System.Math.Clamp(1.0f + combinedHitDirX * 0.45f, 0.55f, 1.45f);
-                    float rightBias = System.Math.Clamp(1.0f - combinedHitDirX * 0.45f, 0.55f, 1.45f);
-                    suspFL += hitShakerBase * leftBias;
-                    suspRL += hitShakerBase * leftBias;
-                    suspFR += hitShakerBase * rightBias;
-                    suspRR += hitShakerBase * rightBias;
-                }
-            }
-            if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
-                activeEffects |= ActiveOutputEffects.ButtKickerHitImpact;
-        }
-
-        // ButtKicker / ShakeIt Engine RPM Vibration:
-        // Synthesizes an alias-free, amplitude-linear 12.5..17.5 Hz pulsing wave directly onto SuspVelFL/FR/RL/RR
-        // (matching Afterburner Sustain's proven linear path!) so:
-        //   1) 0% -> 100% throttle increases smoothly & monotonically (ZERO halfway dip, NEVER stops at max throttle!)
-        //   2) EngineRpmIntensity (0.00x -> 2.00x) scales amplitude 100% linearly (ZERO SimHub RPM-curve/resonance pitch shifts!)
-        //   3) In Flight/Space with Suspension Haptics enabled, SimHubEngineRpm is zeroed so SimHub's own non-linear
-        //      RPMs / Engine Vibration (Parametric) curve & redline cutoff never interfere, while processed.EngineRpm
-        //      still reports the clean live RPM for Motion Forge's cockpit HUD!
-        float rpmScale = System.Math.Clamp(tuning.EngineRpmIntensity, 0f, 2f);
+        // ── Cockpit Haptics / ButtKicker / ShakeIt Synthesis (Centralized Hardware-Safe DSP) ──
         float displayRpmMax = raw.EngineMaxRpm > 0f ? raw.EngineMaxRpm : 10000f;
         float displayRpm = active && raw.EngineRpm > 0f
             ? System.Math.Clamp(raw.EngineRpm * smoothFade, 0f, displayRpmMax)
             : 0f;
 
-        bool bkEngineEnabled = active && tuning.EnableEngineRpmVibration && rpmScale > 0.005f && hScale > 0.005f;
-        float simHubRpmOut = 0f;
+        var tactileInput = new ButtKickerSynthesizerInput(
+            Raw: raw,
+            Active: active,
+            IsEmergencyParked: _emergencyParked,
+            IsRacing: isRacing,
+            SmoothFade: smoothFade,
+            BaseEngineLevel: baseEngineLevel,
+            EngineRpmScale: engineRumbleScale,
+            EngineRumbleSmooth: rumbleSmooth,
+            BoostSustainSmooth: boostSustainSmooth,
+            CombinedHitEnv: hitEnv,
+            CombinedHitDirX: combinedHitDirX,
+            DisplayRpm: displayRpm,
+            DisplayRpmMax: displayRpmMax);
 
-        if (bkEngineEnabled && tuning.EnableSuspensionHaptics && raw.EngineRpm > 50f && baseEngineLevel > 0.01f && rumbleSmooth > 0.01f)
-        {
-            float bkWaveMod = 0.50f + 0.50f * MathF.Sin(_bkEnginePhase);
-            float bkChannelGain = isRacing ? 0.45f : 0.78f;
-            float bkEngineWave = engineRumbleScale * rumbleSmooth * rpmScale * bkChannelGain * hScale * bkWaveMod * bgDuckFactor;
-            if (isSingleUnderSeat)
-            {
-                suspFL += bkEngineWave;
-                suspFR += bkEngineWave;
-                suspRL += bkEngineWave;
-                suspRR += bkEngineWave;
-            }
-            else
-            {
-                suspRL += bkEngineWave;
-                suspRR += bkEngineWave;
-                suspFL += bkEngineWave * 0.55f;
-                suspFR += bkEngineWave * 0.55f;
-            }
-            activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
+        var tactile = _tactileSynthesizer.Step(tactileInput, tuning, Config.Impact, Config.Tactile, dt);
+        activeEffects |= tactile.ActiveEffects;
 
-            // Keep clean real car RPM in Arcade Racing for SimHub tachometers/shift lights;
-            // keep SimHubEngineRpm = 0 in Flight/Space so SimHub's car RPMs/Parametric cutoff never distorts or drops out!
-            if (isRacing && displayRpm > 50f)
-                simHubRpmOut = System.Math.Clamp(displayRpm, 0f, displayRpmMax * 0.88f);
-        }
-        else if (bkEngineEnabled && !tuning.EnableSuspensionHaptics && displayRpm > 50f)
-        {
-            // Fallback when user explicitly turns off Suspension Haptics: safe non-redline SimHub EngineRpm (<=78% MaxRpm)
-            simHubRpmOut = System.Math.Clamp(displayRpm, 0f, displayRpmMax * 0.78f);
-            activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
-        }
-
-        // Smooth C1-continuous soft-knee tanh headroom limiter on final SuspVel* output:
-        // Strictly 1:1 linear below ButtKickerKnee (2.20) so single-effect 0.5x/1.0x/1.5x/2.0x scaling stays exact,
-        // and smoothly asymptotically approaches ButtKickerCeiling (2.80) so stacking multiple 2.00x sliders never clips an amp.
-        suspFL = SoftLimitButtKicker(suspFL);
-        suspFR = SoftLimitButtKicker(suspFR);
-        suspRL = SoftLimitButtKicker(suspRL);
-        suspRR = SoftLimitButtKicker(suspRR);
+        bool absPulse = tactile.AbsPulse;
+        float suspFL = tactile.SuspVelFL;
+        float suspFR = tactile.SuspVelFR;
+        float suspRL = tactile.SuspVelRL;
+        float suspRR = tactile.SuspVelRR;
+        float simHubRpmOut = tactile.SimHubEngineRpm;
 
         string gearOut = isRacing
             ? (string.IsNullOrWhiteSpace(raw.Gear) ? "1" : raw.Gear)
@@ -1394,20 +1025,6 @@ public sealed class TelemetryEngine : IDisposable
 
         RecordDiagnosticTrace(raw, processedFrame, LatestFfbCommand);
         return processedFrame;
-    }
-
-    private static float SoftLimitButtKicker(float value)
-    {
-        if (!float.IsFinite(value))
-            return 0f;
-
-        float abs = MathF.Abs(value);
-        if (abs <= ButtKickerKnee)
-            return value;
-
-        const float headroom = ButtKickerCeiling - ButtKickerKnee;
-        float limited = ButtKickerKnee + headroom * MathF.Tanh((abs - ButtKickerKnee) / headroom);
-        return MathF.CopySign(limited, value);
     }
 
     private TelemetryFrame ApplyInlineTestBurstOverlay(TelemetryFrame raw, float dt, out InlineTestBurstKind activeKind)
@@ -1900,11 +1517,9 @@ public sealed class TelemetryEngine : IDisposable
         _flatSettleTimer = 0f;
         _ambientRumbleFade = 0f;
         _idleStandbyTimer = 0f;
-        _singleSeatDuckAmount = 0f;
         _throttleDynamicMod = 0f;
         _hasPrevThrottleForRumble = false;
-        _bkEnginePhase = 0f;
-        _roadPhase = 0f;
+        _tactileSynthesizer.Reset();
     }
 
     private void ResetDynamicFiltersKeepingSlewInternal()
@@ -1916,7 +1531,6 @@ public sealed class TelemetryEngine : IDisposable
         _boostElapsedSec = 0f;
         _boostSustainFade = 0f;
         _missileLaunchTimer = 0f;
-        _singleSeatDuckAmount = 0f;
     }
 
     public void Dispose()

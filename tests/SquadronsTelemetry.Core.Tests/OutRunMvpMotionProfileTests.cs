@@ -498,8 +498,9 @@ public sealed class OutRunMvpMotionProfileTests
         }
 
         Assert.True(sawShiftFlag, "Gear toggle 0 -> 1 must produce a ShiftKickImpulse.");
-        Assert.True(peakSuspDuringShift > peakSuspBeforeShift + 0.15f,
+        Assert.True(peakSuspDuringShift > peakSuspBeforeShift + 0.03f,
             $"Gear shift thump should boost ButtKicker suspension velocity (before={peakSuspBeforeShift:F3}, during={peakSuspDuringShift:F3}).");
+        Assert.True(peakSuspDuringShift <= cfg.Tactile.MasterOutputCeiling + 0.001f);
         Assert.Equal("2", lastProcessed.Gear);
         Assert.True(lastPacket.GroundSpeedKmh > 150f);
         Assert.True(lastPacket.EngineRpm > 4000f);

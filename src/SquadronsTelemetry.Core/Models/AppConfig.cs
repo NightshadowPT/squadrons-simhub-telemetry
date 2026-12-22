@@ -1089,6 +1089,157 @@ public sealed class OutRunMotionProfileSettings : System.ComponentModel.INotifyP
     }
 }
 
+/// <summary>
+/// Centralized ButtKicker / tactile bass-shaker tuning &amp; hardware-protection configuration.
+/// Keeps every tactile effect's frequency band, gain, damped attack/decay envelope, re-trigger cooldown,
+/// chatter low-pass cap, pause/idle decay gate, and master soft-limiter ceiling in one place.
+/// </summary>
+public sealed class ButtKickerTactileSettings : System.ComponentModel.INotifyPropertyChanged
+{
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    // ── Master Soft Limiter & Safety Gate (Combined Output Normalized [0.0, 1.0]) ──
+    private float _masterOutputCeiling = 0.85f;
+    private float _softLimiterKnee = 0.68f;
+    private float _pauseIdleDecayRatePerSec = 8.0f;
+    private float _staleTelemetryTimeoutSeconds = 0.40f;
+    private float _chatterLowPassCutoffHz = 70.0f;
+    private bool _disableBinaryAbsClackWhenSuspensionActive = true;
+
+    // ── Safe Frequency Bands (Hz) ──
+    // Impacts / Shifts / Crashes: 28–42 Hz (never < 25 Hz to avoid mechanical piston bottoming-out)
+    private float _hitImpactFreqHz = 29.0f;
+    private float _crashThumpFreqHz = 30.0f;
+    private float _missileThumpFreqHz = 31.0f;
+    private float _gearShiftThumpFreqHz = 32.0f;
+    private float _turboKickFreqHz = 34.0f;
+    private float _primaryGunFreqHz = 38.0f;
+
+    // Continuous Engine / Speed / Ambient Hums: 35–55 Hz (staggered so simultaneous effects never stack on identical Hz)
+    private float _engineRpmFreqMinHz = 36.0f;
+    private float _engineRpmFreqMaxHz = 46.0f;
+    private float _speedRoadFreqMinHz = 43.0f;
+    private float _speedRoadFreqMaxHz = 53.0f;
+    private float _driftBuffetFreqHz = 48.0f;
+    private float _afterburnerSustainFreqHz = 52.0f;
+
+    // Synthesized Chatter / Rumble: capped <= 65–75 Hz (smooth sinusoids + LPF, zero rectified Abs(Sin) rattle)
+    private float _offRoadChatterFreqHz = 58.0f;
+    private float _tireSkidChatterFreqHz = 64.0f;
+
+    // ── Normalized Per-Effect Base Gains (scaled by user sliders & HapticsStrength before master limiter) ──
+    private float _engineRpmGainRacing = 0.30f;
+    private float _engineRpmGainFlight = 0.48f;
+    private float _speedRoadGain = 0.42f;
+    private float _tireSkidGain = 0.38f;
+    private float _offRoadGain = 0.46f;
+    private float _crashImpactGain = 0.56f;
+    private float _gearShiftGain = 0.56f;
+    private float _turboKickGain = 0.54f;
+    private float _primaryGunGain = 0.52f;
+    private float _missileLaunchGain = 0.56f;
+    private float _afterburnerSustainGain = 0.46f;
+    private float _driftBuffetGain = 0.40f;
+    private float _hitImpactGain = 0.65f;
+
+    // ── Damped Impulse Envelopes (Attack: 15–20 ms raised-cosine; Decay: 100–250 ms exponential) ──
+    private float _crashAttackMs = 16.0f;
+    private float _crashDecayMs = 220.0f;
+    private float _gearShiftAttackMs = 16.0f;
+    private float _gearShiftDecayMs = 135.0f;
+    private float _turboKickAttackMs = 18.0f;
+    private float _turboKickDecayMs = 175.0f;
+    private float _primaryGunAttackMs = 16.0f;
+    private float _primaryGunDecayMs = 115.0f;
+    private float _missileAttackMs = 18.0f;
+    private float _missileDecayMs = 240.0f;
+    private float _hitImpactAttackMs = 15.0f;
+    private float _hitImpactDecayMs = 210.0f;
+
+    // Continuous effect smooth onset/release times (prevents binary toggle clicks)
+    private float _continuousAttackMs = 35.0f;
+    private float _continuousReleaseMs = 120.0f;
+
+    // ── Minimum Re-Trigger Cooldowns (ms) — prevents rapid-fire transducer machine-gunning ──
+    private float _gearShiftCooldownMs = 200.0f;
+    private float _smallBumpCooldownMs = 180.0f;
+    private float _primaryGunCooldownMs = 150.0f;
+    private float _turboKickCooldownMs = 250.0f;
+    private float _crashCooldownMs = 650.0f;
+    private float _hitImpactCooldownMs = 250.0f;
+    private float _missileCooldownMs = 750.0f;
+
+    public float MasterOutputCeiling { get => _masterOutputCeiling; set => SetField(ref _masterOutputCeiling, value); }
+    public float SoftLimiterKnee { get => _softLimiterKnee; set => SetField(ref _softLimiterKnee, value); }
+    public float PauseIdleDecayRatePerSec { get => _pauseIdleDecayRatePerSec; set => SetField(ref _pauseIdleDecayRatePerSec, value); }
+    public float StaleTelemetryTimeoutSeconds { get => _staleTelemetryTimeoutSeconds; set => SetField(ref _staleTelemetryTimeoutSeconds, value); }
+    public float ChatterLowPassCutoffHz { get => _chatterLowPassCutoffHz; set => SetField(ref _chatterLowPassCutoffHz, value); }
+    public bool DisableBinaryAbsClackWhenSuspensionActive { get => _disableBinaryAbsClackWhenSuspensionActive; set => SetField(ref _disableBinaryAbsClackWhenSuspensionActive, value); }
+
+    public float HitImpactFreqHz { get => _hitImpactFreqHz; set => SetField(ref _hitImpactFreqHz, value); }
+    public float CrashThumpFreqHz { get => _crashThumpFreqHz; set => SetField(ref _crashThumpFreqHz, value); }
+    public float MissileThumpFreqHz { get => _missileThumpFreqHz; set => SetField(ref _missileThumpFreqHz, value); }
+    public float GearShiftThumpFreqHz { get => _gearShiftThumpFreqHz; set => SetField(ref _gearShiftThumpFreqHz, value); }
+    public float TurboKickFreqHz { get => _turboKickFreqHz; set => SetField(ref _turboKickFreqHz, value); }
+    public float PrimaryGunFreqHz { get => _primaryGunFreqHz; set => SetField(ref _primaryGunFreqHz, value); }
+
+    public float EngineRpmFreqMinHz { get => _engineRpmFreqMinHz; set => SetField(ref _engineRpmFreqMinHz, value); }
+    public float EngineRpmFreqMaxHz { get => _engineRpmFreqMaxHz; set => SetField(ref _engineRpmFreqMaxHz, value); }
+    public float SpeedRoadFreqMinHz { get => _speedRoadFreqMinHz; set => SetField(ref _speedRoadFreqMinHz, value); }
+    public float SpeedRoadFreqMaxHz { get => _speedRoadFreqMaxHz; set => SetField(ref _speedRoadFreqMaxHz, value); }
+    public float DriftBuffetFreqHz { get => _driftBuffetFreqHz; set => SetField(ref _driftBuffetFreqHz, value); }
+    public float AfterburnerSustainFreqHz { get => _afterburnerSustainFreqHz; set => SetField(ref _afterburnerSustainFreqHz, value); }
+
+    public float OffRoadChatterFreqHz { get => _offRoadChatterFreqHz; set => SetField(ref _offRoadChatterFreqHz, value); }
+    public float TireSkidChatterFreqHz { get => _tireSkidChatterFreqHz; set => SetField(ref _tireSkidChatterFreqHz, value); }
+
+    public float EngineRpmGainRacing { get => _engineRpmGainRacing; set => SetField(ref _engineRpmGainRacing, value); }
+    public float EngineRpmGainFlight { get => _engineRpmGainFlight; set => SetField(ref _engineRpmGainFlight, value); }
+    public float SpeedRoadGain { get => _speedRoadGain; set => SetField(ref _speedRoadGain, value); }
+    public float TireSkidGain { get => _tireSkidGain; set => SetField(ref _tireSkidGain, value); }
+    public float OffRoadGain { get => _offRoadGain; set => SetField(ref _offRoadGain, value); }
+    public float CrashImpactGain { get => _crashImpactGain; set => SetField(ref _crashImpactGain, value); }
+    public float GearShiftGain { get => _gearShiftGain; set => SetField(ref _gearShiftGain, value); }
+    public float TurboKickGain { get => _turboKickGain; set => SetField(ref _turboKickGain, value); }
+    public float PrimaryGunGain { get => _primaryGunGain; set => SetField(ref _primaryGunGain, value); }
+    public float MissileLaunchGain { get => _missileLaunchGain; set => SetField(ref _missileLaunchGain, value); }
+    public float AfterburnerSustainGain { get => _afterburnerSustainGain; set => SetField(ref _afterburnerSustainGain, value); }
+    public float DriftBuffetGain { get => _driftBuffetGain; set => SetField(ref _driftBuffetGain, value); }
+    public float HitImpactGain { get => _hitImpactGain; set => SetField(ref _hitImpactGain, value); }
+
+    public float CrashAttackMs { get => _crashAttackMs; set => SetField(ref _crashAttackMs, value); }
+    public float CrashDecayMs { get => _crashDecayMs; set => SetField(ref _crashDecayMs, value); }
+    public float GearShiftAttackMs { get => _gearShiftAttackMs; set => SetField(ref _gearShiftAttackMs, value); }
+    public float GearShiftDecayMs { get => _gearShiftDecayMs; set => SetField(ref _gearShiftDecayMs, value); }
+    public float TurboKickAttackMs { get => _turboKickAttackMs; set => SetField(ref _turboKickAttackMs, value); }
+    public float TurboKickDecayMs { get => _turboKickDecayMs; set => SetField(ref _turboKickDecayMs, value); }
+    public float PrimaryGunAttackMs { get => _primaryGunAttackMs; set => SetField(ref _primaryGunAttackMs, value); }
+    public float PrimaryGunDecayMs { get => _primaryGunDecayMs; set => SetField(ref _primaryGunDecayMs, value); }
+    public float MissileAttackMs { get => _missileAttackMs; set => SetField(ref _missileAttackMs, value); }
+    public float MissileDecayMs { get => _missileDecayMs; set => SetField(ref _missileDecayMs, value); }
+    public float HitImpactAttackMs { get => _hitImpactAttackMs; set => SetField(ref _hitImpactAttackMs, value); }
+    public float HitImpactDecayMs { get => _hitImpactDecayMs; set => SetField(ref _hitImpactDecayMs, value); }
+
+    public float ContinuousAttackMs { get => _continuousAttackMs; set => SetField(ref _continuousAttackMs, value); }
+    public float ContinuousReleaseMs { get => _continuousReleaseMs; set => SetField(ref _continuousReleaseMs, value); }
+
+    public float GearShiftCooldownMs { get => _gearShiftCooldownMs; set => SetField(ref _gearShiftCooldownMs, value); }
+    public float SmallBumpCooldownMs { get => _smallBumpCooldownMs; set => SetField(ref _smallBumpCooldownMs, value); }
+    public float PrimaryGunCooldownMs { get => _primaryGunCooldownMs; set => SetField(ref _primaryGunCooldownMs, value); }
+    public float TurboKickCooldownMs { get => _turboKickCooldownMs; set => SetField(ref _turboKickCooldownMs, value); }
+    public float CrashCooldownMs { get => _crashCooldownMs; set => SetField(ref _crashCooldownMs, value); }
+    public float HitImpactCooldownMs { get => _hitImpactCooldownMs; set => SetField(ref _hitImpactCooldownMs, value); }
+    public float MissileCooldownMs { get => _missileCooldownMs; set => SetField(ref _missileCooldownMs, value); }
+
+    private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return;
+        field = value;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
+    }
+}
+
 public sealed class SimHubOutputSettings : System.ComponentModel.INotifyPropertyChanged
 {
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
@@ -1168,6 +1319,7 @@ public sealed class AppConfig
     public StickFfbSettings StickFfb { get; set; } = new();
     public ImpactDetectionSettings Impact { get; set; } = new();
     public HookSettings Hooks { get; set; } = new();
+    public ButtKickerTactileSettings Tactile { get; set; } = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -1515,6 +1667,9 @@ public sealed class AppConfig
                     cfg.PerGameLastShipPreset ?? new(), StringComparer.OrdinalIgnoreCase);
                 cfg.StickFfb ??= new StickFfbSettings();
                 cfg.Impact ??= new ImpactDetectionSettings();
+                cfg.Hooks ??= new HookSettings();
+                cfg.Hooks.OutRunMvp ??= new OutRunMotionProfileSettings();
+                cfg.Tactile ??= new ButtKickerTactileSettings();
                 cfg.Impact.PerGameShieldRegions = new Dictionary<string, NormalizedScreenRect>(
                     cfg.Impact.PerGameShieldRegions ?? new(), StringComparer.OrdinalIgnoreCase);
 

@@ -254,11 +254,19 @@ public sealed class HybridImpactDetector
         float env = 0f;
         if (_hitTimer > 0.001f)
         {
-            float elapsed = HitDurationSec - _hitTimer;
-            // Crisp 75 ms initial punch followed by exponential hull-ring decay
-            env = elapsed < 0.075f
-                ? _hitMagnitude
-                : _hitMagnitude * MathF.Exp(-4.5f * (elapsed - 0.075f) / (HitDurationSec - 0.075f));
+            float elapsed = System.Math.Max(0.008f, HitDurationSec - _hitTimer);
+            const float attackSec = 0.016f;
+            if (elapsed < attackSec)
+            {
+                // Smooth 16 ms raised-cosine attack (eliminates instant 0 -> 1 step shock)
+                float u = elapsed / attackSec;
+                env = _hitMagnitude * 0.5f * (1f - MathF.Cos(MathF.PI * u));
+            }
+            else
+            {
+                // Smooth exponential hull-ring decay over remaining ~264 ms
+                env = _hitMagnitude * MathF.Exp(-3.0f * (elapsed - attackSec) / (HitDurationSec - attackSec));
+            }
         }
 
         return new ImpactTelemetryState(

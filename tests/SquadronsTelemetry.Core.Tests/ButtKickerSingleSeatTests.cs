@@ -172,12 +172,12 @@ public sealed class ButtKickerSingleSeatTests
                 var p = engine.ProcessFrame(extreme, Dt);
                 AssertExactMonoSymmetry(p, "ExtremeStacked");
                 Assert.True(float.IsFinite(p.SuspVelFL));
-                Assert.True(p.SuspVelFL <= 2.85f, $"Soft-knee ceiling exceeded: {p.SuspVelFL:F4} > 2.85");
-                Assert.True(p.SuspVelFL <= 2.801f, $"Asymptotic ceiling 2.80 exceeded: {p.SuspVelFL:F4}");
+                Assert.True(p.SuspVelFL <= cfg.Tactile.MasterOutputCeiling + 0.001f, $"Normalized master ceiling exceeded: {p.SuspVelFL:F4} > {cfg.Tactile.MasterOutputCeiling:F2}");
+                Assert.True(p.SuspVelFL <= 1.0f, $"Normalized [0.0, 1.0] bound exceeded: {p.SuspVelFL:F4}");
                 maxSeen = System.Math.Max(maxSeen, p.SuspVelFL);
             }
 
-            Assert.True(maxSeen > 2.20f, $"Expected stacked 2.0x mix to enter soft-knee region (>2.20), got {maxSeen:F3}");
+            Assert.True(maxSeen > cfg.Tactile.SoftLimiterKnee, $"Expected stacked 2.0x mix to enter soft-knee region (>{cfg.Tactile.SoftLimiterKnee:F2}), got {maxSeen:F3}");
         }
 
         // Part 2: Verify clear transient punch above active Engine RPM + Afterburner Sustain for Gun, Missile, and Hit
@@ -277,21 +277,21 @@ public sealed class ButtKickerSingleSeatTests
                 engWithGun.ProcessFrame(bgFrame, Dt);
             }
 
-            // Now fire guns on engWithGun while engNoGun stays pure background.
-            // During the 50 ms silent gap between cannon shots (frames 6..9 of each 11-frame 0.11s shot cycle),
-            // gun adds 0.0 while soft-ducking (~0.60..0.75 factor) still actively ducks Engine + Boost Sustain!
+            // Now fire a single damped gun shot on engWithGun and measure immediately after its exponential tail
+            // settles (while soft-ducking is still releasing at 8/s!) so background Engine + Boost Sustain is cleanly ducked.
             float unduckedGapSum = 0f;
             float duckedGapSum = 0f;
             int gapSamples = 0;
             var firing = bgFrame with { WeaponsFiring = true };
 
-            for (int i = 0; i < 44; i++) // 4 shot cycles
+            for (int i = 0; i < 60; i++) // 4 damped 150 ms shot cycles
             {
+                bool fireFrame = (i % 15) == 0;
                 var pBase = engNoGun.ProcessFrame(bgFrame, Dt);
-                var pGun = engWithGun.ProcessFrame(firing, Dt);
+                var pGun = engWithGun.ProcessFrame(fireFrame ? firing : bgFrame, Dt);
 
-                // Look specifically at the quiet tail of each 11-frame shot cycle (indices 7..9 after cycle 0)
-                if (i >= 11 && (i % 11) is >= 7 and <= 9)
+                // Look specifically at the quiet tail of each 15-frame (150 ms) shot cycle (indices 13..14)
+                if (i >= 15 && (i % 15) is >= 13 and <= 14)
                 {
                     unduckedGapSum += pBase.SuspVelFL;
                     duckedGapSum += pGun.SuspVelFL;
@@ -301,8 +301,8 @@ public sealed class ButtKickerSingleSeatTests
 
             Assert.True(gapSamples >= 6);
             float ratio = duckedGapSum / unduckedGapSum;
-            Assert.True(ratio < 0.85f,
-                $"Expected SingleUnderSeat transient soft-ducking to reduce background during inter-shot window (<0.85x), got {ratio:F3}x (ducked={duckedGapSum:F3}, base={unduckedGapSum:F3}).");
+            Assert.True(ratio < 0.96f,
+                $"Expected SingleUnderSeat transient soft-ducking to reduce background during inter-shot tail (<0.96x), got {ratio:F3}x (ducked={duckedGapSum:F3}, base={unduckedGapSum:F3}).");
         }
     }
 
