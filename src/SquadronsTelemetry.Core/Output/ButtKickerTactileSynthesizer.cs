@@ -95,6 +95,7 @@ public sealed class ButtKickerTactileSynthesizer
     private float _outFR;
     private float _outRL;
     private float _outRR;
+    private float _outSimHubRpm;
 
     /// <summary>
     /// Smooth C1-continuous soft-knee master output limiter keeping combined tactile output
@@ -164,6 +165,7 @@ public sealed class ButtKickerTactileSynthesizer
         _outFR = 0f;
         _outRL = 0f;
         _outRR = 0f;
+        _outSimHubRpm = 0f;
     }
 
     public ButtKickerSynthesizerOutput Step(
@@ -185,7 +187,7 @@ public sealed class ButtKickerTactileSynthesizer
         if (_absSkidCooldown > 0f)
             _absSkidCooldown = System.Math.Max(0f, _absSkidCooldown - dt);
 
-        // Idle / pause / menu / stale-telemetry safety gate: smoothly decay all tactile outputs to 0.0
+        // Idle / pause / menu / stale-telemetry safety gate: smoothly decay all tactile outputs & RPM to 0.0
         if (!input.Active)
         {
             _prevCrashActive = false;
@@ -215,20 +217,22 @@ public sealed class ButtKickerTactileSynthesizer
             _outFR *= decayFactor;
             _outRL *= decayFactor;
             _outRR *= decayFactor;
+            _outSimHubRpm *= decayFactor;
 
             if (_outFL < 0.001f) _outFL = 0f;
             if (_outFR < 0.001f) _outFR = 0f;
             if (_outRL < 0.001f) _outRL = 0f;
             if (_outRR < 0.001f) _outRR = 0f;
+            if (_outSimHubRpm < 10f) _outSimHubRpm = 0f;
 
-            bool stillDecaying = _outFL > 0f || _outFR > 0f || _outRL > 0f || _outRR > 0f;
+            bool stillDecaying = _outFL > 0f || _outFR > 0f || _outRL > 0f || _outRR > 0f || _outSimHubRpm > 0f;
             return new ButtKickerSynthesizerOutput(
                 SuspVelFL: _outFL,
                 SuspVelFR: _outFR,
                 SuspVelRL: _outRL,
                 SuspVelRR: _outRR,
                 AbsPulse: false,
-                SimHubEngineRpm: 0f,
+                SimHubEngineRpm: _outSimHubRpm,
                 ActiveEffects: ActiveOutputEffects.None,
                 WasSoftLimited: false,
                 IsDecayingToSilent: stillDecaying);
@@ -238,16 +242,16 @@ public sealed class ButtKickerTactileSynthesizer
         bool isRacing = input.IsRacing;
         bool isSingleUnderSeat = tuning.ButtKickerLayout == ButtKickerLayoutMode.SingleUnderSeat;
 
-        float hScale = System.Math.Clamp(tuning.HapticsStrength, 0f, 2f) * input.SmoothFade;
-        float roadScale = System.Math.Clamp(tuning.RoadRumbleStrength, 0f, 2f) * hScale;
-        float weaponShakerScale = System.Math.Clamp(tuning.WeaponShakerIntensity, 0f, 2f);
-        float missileShakerScale = System.Math.Clamp(tuning.MissileShakerIntensity, 0f, 2f);
-        float boostKickShakerScale = System.Math.Clamp(tuning.BoostShakerIntensity, 0f, 2f);
-        float boostSustainShakerScale = System.Math.Clamp(tuning.BoostSustainShakerIntensity, 0f, 2f);
-        float driftBuffetScale = System.Math.Clamp(tuning.DriftBuffetShakerIntensity, 0f, 2f);
-        float offRoadScale = System.Math.Clamp(tuning.OffRoadAndCrashShakerIntensity, 0f, 2f);
-        float hitBkStr = System.Math.Clamp(impactCfg.ButtKickerHitStrength, 0f, 2f);
-        float rpmScale = System.Math.Clamp(tuning.EngineRpmIntensity, 0f, 2f);
+        float hScale = ClampFinite(tuning.HapticsStrength, 0f, 2f, 0.85f) * ClampFinite(input.SmoothFade, 0f, 1f, 0f);
+        float roadScale = ClampFinite(tuning.RoadRumbleStrength, 0f, 2f, 0.60f) * hScale;
+        float weaponShakerScale = ClampFinite(tuning.WeaponShakerIntensity, 0f, 2f, 1f);
+        float missileShakerScale = ClampFinite(tuning.MissileShakerIntensity, 0f, 2f, 1f);
+        float boostKickShakerScale = ClampFinite(tuning.BoostShakerIntensity, 0f, 2f, 1f);
+        float boostSustainShakerScale = ClampFinite(tuning.BoostSustainShakerIntensity, 0f, 2f, 0.75f);
+        float driftBuffetScale = ClampFinite(tuning.DriftBuffetShakerIntensity, 0f, 2f, 0.85f);
+        float offRoadScale = ClampFinite(tuning.OffRoadAndCrashShakerIntensity, 0f, 2f, 1f);
+        float hitBkStr = ClampFinite(impactCfg.ButtKickerHitStrength, 0f, 2f, 1f);
+        float rpmScale = ClampFinite(tuning.EngineRpmIntensity, 0f, 2f, 0.65f);
 
         // ── 1. Trigger & Step Damped Impulse Envelopes (15–20 ms smooth attack + 100–250 ms exp decay + cooldowns) ──
 
@@ -255,7 +259,7 @@ public sealed class ButtKickerTactileSynthesizer
         bool boostNow = raw.BoostActive;
         if (boostNow && !_prevBoostActive)
         {
-            _turboKickImpulse.Trigger(1.0f, cfg.TurboKickAttackMs, cfg.TurboKickDecayMs, cfg.TurboKickCooldownMs);
+            _turboKickImpulse.Trigger(1.0f, ClampFinite(cfg.TurboKickAttackMs, 10f, 60f, 18f), ClampFinite(cfg.TurboKickDecayMs, 60f, 500f, 175f), ClampFinite(cfg.TurboKickCooldownMs, 100f, 2000f, 250f));
         }
         _prevBoostActive = boostNow;
         float turboKickEnv = _turboKickImpulse.Step(dt);
@@ -264,8 +268,8 @@ public sealed class ButtKickerTactileSynthesizer
         bool crashNow = isRacing && raw.CrashImpact > 0.05f;
         if (crashNow && !_prevCrashActive)
         {
-            float crashMag = System.Math.Clamp(raw.CrashImpact, 0.25f, 1.0f);
-            _crashImpulse.Trigger(crashMag, cfg.CrashAttackMs, cfg.CrashDecayMs, cfg.CrashCooldownMs);
+            float crashMag = ClampFinite(raw.CrashImpact, 0.25f, 1.0f, 0.5f);
+            _crashImpulse.Trigger(crashMag, ClampFinite(cfg.CrashAttackMs, 10f, 60f, 18f), ClampFinite(cfg.CrashDecayMs, 60f, 500f, 220f), ClampFinite(cfg.CrashCooldownMs, 250f, 3000f, 650f));
         }
         _prevCrashActive = crashNow;
         float crashEnv = isRacing ? _crashImpulse.Step(dt) : 0f;
@@ -274,8 +278,8 @@ public sealed class ButtKickerTactileSynthesizer
         bool shiftNow = isRacing && raw.ShiftKickImpulse > 0.02f;
         if (shiftNow && !_prevShiftActive)
         {
-            float shiftMag = System.Math.Clamp(raw.ShiftKickImpulse, 0.35f, 1.0f);
-            _gearShiftImpulse.Trigger(shiftMag, cfg.GearShiftAttackMs, cfg.GearShiftDecayMs, cfg.GearShiftCooldownMs);
+            float shiftMag = ClampFinite(raw.ShiftKickImpulse, 0.35f, 1.0f, 0.5f);
+            _gearShiftImpulse.Trigger(shiftMag, ClampFinite(cfg.GearShiftAttackMs, 10f, 60f, 16f), ClampFinite(cfg.GearShiftDecayMs, 60f, 500f, 130f), ClampFinite(cfg.GearShiftCooldownMs, 80f, 2000f, 200f));
         }
         else if (shiftNow)
         {
@@ -288,7 +292,7 @@ public sealed class ButtKickerTactileSynthesizer
         if (!isRacing && raw.WeaponsFiring && _primaryGunImpulse.CanTrigger)
         {
             _gunSideToggle = !_gunSideToggle;
-            _primaryGunImpulse.Trigger(1.0f, cfg.PrimaryGunAttackMs, cfg.PrimaryGunDecayMs, cfg.PrimaryGunCooldownMs);
+            _primaryGunImpulse.Trigger(1.0f, ClampFinite(cfg.PrimaryGunAttackMs, 10f, 60f, 16f), ClampFinite(cfg.PrimaryGunDecayMs, 60f, 500f, 115f), ClampFinite(cfg.PrimaryGunCooldownMs, 80f, 2000f, 150f));
         }
         float gunEnv = !isRacing ? _primaryGunImpulse.Step(dt) : 0f;
 
@@ -296,7 +300,7 @@ public sealed class ButtKickerTactileSynthesizer
         bool missileNow = !isRacing && raw.MissileFired;
         if (missileNow && !_prevMissileActive)
         {
-            _missileImpulse.Trigger(1.0f, cfg.MissileAttackMs, cfg.MissileDecayMs, cfg.MissileCooldownMs);
+            _missileImpulse.Trigger(1.0f, ClampFinite(cfg.MissileAttackMs, 10f, 60f, 18f), ClampFinite(cfg.MissileDecayMs, 60f, 500f, 240f), ClampFinite(cfg.MissileCooldownMs, 250f, 3000f, 750f));
         }
         _prevMissileActive = missileNow;
         float missileEnv = !isRacing ? _missileImpulse.Step(dt) : 0f;
@@ -305,8 +309,8 @@ public sealed class ButtKickerTactileSynthesizer
         bool hitNow = input.CombinedHitEnv > 0.02f;
         if (hitNow && !_prevHitActive)
         {
-            float hitMag = System.Math.Clamp(input.CombinedHitEnv, 0.30f, 1.0f);
-            _hitImpactImpulse.Trigger(hitMag, cfg.HitImpactAttackMs, cfg.HitImpactDecayMs, cfg.HitImpactCooldownMs);
+            float hitMag = ClampFinite(input.CombinedHitEnv, 0.30f, 1.0f, 0.5f);
+            _hitImpactImpulse.Trigger(hitMag, ClampFinite(cfg.HitImpactAttackMs, 10f, 60f, 15f), ClampFinite(cfg.HitImpactDecayMs, 60f, 500f, 210f), ClampFinite(cfg.HitImpactCooldownMs, 100f, 2000f, 250f));
         }
         else if (hitNow)
         {
@@ -316,15 +320,15 @@ public sealed class ButtKickerTactileSynthesizer
         float hitEnv = _hitImpactImpulse.Step(dt);
 
         // ── 2. Smooth Continuous Onset/Release Envelopes (eliminates binary step clicks) ──
-        float contAttackSec = System.Math.Clamp(cfg.ContinuousAttackMs, 10f, 200f) * 0.001f;
-        float contReleaseSec = System.Math.Clamp(cfg.ContinuousReleaseMs, 30f, 500f) * 0.001f;
+        float contAttackSec = ClampFinite(cfg.ContinuousAttackMs, 10f, 200f, 35f) * 0.001f;
+        float contReleaseSec = ClampFinite(cfg.ContinuousReleaseMs, 30f, 500f, 120f) * 0.001f;
 
-        float speedNorm = isRacing ? System.Math.Clamp(raw.SpeedKmh / 260f, 0f, 1.25f) : 0f;
-        float roadTarget = (isRacing && speedNorm > 0.04f) ? System.Math.Clamp(speedNorm, 0f, 1.0f) : 0f;
-        float skidTarget = (isRacing && raw.SkidIntensity > 0.12f) ? System.Math.Clamp(raw.SkidIntensity, 0f, 1.0f) : 0f;
-        float offRoadTarget = (isRacing && raw.OffRoadIntensity > 0.05f) ? System.Math.Clamp(raw.OffRoadIntensity, 0f, 1.0f) : 0f;
+        float speedNorm = isRacing ? ClampFinite(raw.SpeedKmh / 260f, 0f, 1.25f, 0f) : 0f;
+        float roadTarget = (isRacing && speedNorm > 0.04f) ? ClampFinite(speedNorm, 0f, 1.0f, 0f) : 0f;
+        float skidTarget = (isRacing && raw.SkidIntensity > 0.12f) ? ClampFinite(raw.SkidIntensity, 0f, 1.0f, 0f) : 0f;
+        float offRoadTarget = (isRacing && raw.OffRoadIntensity > 0.05f) ? ClampFinite(raw.OffRoadIntensity, 0f, 1.0f, 0f) : 0f;
         float driftTarget = (!isRacing && raw.DriftActive) ? 1.0f : 0f;
-        float jetBuffetTarget = (!isRacing && raw.OffRoadIntensity > 0.05f) ? System.Math.Clamp(raw.OffRoadIntensity, 0f, 1.0f) : 0f;
+        float jetBuffetTarget = (!isRacing && raw.OffRoadIntensity > 0.05f) ? ClampFinite(raw.OffRoadIntensity, 0f, 1.0f, 0f) : 0f;
 
         _roadSmooth = StepSmoothEnvelope(_roadSmooth, roadTarget, contAttackSec, contReleaseSec, dt);
         _skidSmooth = StepSmoothEnvelope(_skidSmooth, skidTarget, contAttackSec, contReleaseSec, dt);
@@ -359,33 +363,33 @@ public sealed class ButtKickerTactileSynthesizer
         // ── 4. Advance Staggered Alias-Free Phase Accumulators & Chatter LPF Cutoff ──
         // Staggered envelope modulation rates keep all continuous channels distinct and strictly alias-free at 60–100 Hz
         // while SimHub ShakeIt's ToneOutput carriers sit in the 36–54 Hz (continuous) and 48–64 Hz (chatter) bands.
-        float engineMinHz = System.Math.Clamp(cfg.EngineRpmFreqMinHz, 35f, 50f);
-        float engineMaxHz = System.Math.Clamp(cfg.EngineRpmFreqMaxHz, engineMinHz + 2f, 55f);
-        float engineModHz = MapPhysicalToEnvelopeHz(engineMinHz + (engineMaxHz - engineMinHz) * input.BaseEngineLevel, 12.2f, 17.0f, 35f, 55f);
+        float engineMinHz = ClampFinite(cfg.EngineRpmFreqMinHz, 35f, 50f, 36f);
+        float engineMaxHz = ClampFinite(cfg.EngineRpmFreqMaxHz, engineMinHz + 2f, 55f, 46f);
+        float engineModHz = MapPhysicalToEnvelopeHz(engineMinHz + (engineMaxHz - engineMinHz) * ClampFinite(input.BaseEngineLevel, 0f, 1f, 0f), 12.2f, 17.0f, 35f, 55f);
         _enginePhase = (_enginePhase + TwoPi * engineModHz * dt) % TwoPi;
 
-        float roadMinHz = System.Math.Clamp(cfg.SpeedRoadFreqMinHz, 35f, 50f);
-        float roadMaxHz = System.Math.Clamp(cfg.SpeedRoadFreqMaxHz, roadMinHz + 2f, 55f);
-        float roadModHz = MapPhysicalToEnvelopeHz(roadMinHz + (roadMaxHz - roadMinHz) * System.Math.Clamp(speedNorm, 0f, 1f), 9.6f, 14.2f, 35f, 55f);
+        float roadMinHz = ClampFinite(cfg.SpeedRoadFreqMinHz, 35f, 50f, 43f);
+        float roadMaxHz = ClampFinite(cfg.SpeedRoadFreqMaxHz, roadMinHz + 2f, 55f, 53f);
+        float roadModHz = MapPhysicalToEnvelopeHz(roadMinHz + (roadMaxHz - roadMinHz) * ClampFinite(speedNorm, 0f, 1f, 0f), 9.6f, 14.2f, 35f, 55f);
         _roadPhase = (_roadPhase + TwoPi * roadModHz * dt) % TwoPi;
 
-        float driftModHz = MapPhysicalToEnvelopeHz(System.Math.Clamp(cfg.DriftBuffetFreqHz, 35f, 55f), 14.5f, 18.0f, 35f, 55f);
+        float driftModHz = MapPhysicalToEnvelopeHz(ClampFinite(cfg.DriftBuffetFreqHz, 35f, 55f, 48f), 14.5f, 18.0f, 35f, 55f);
         _driftPhase = (_driftPhase + TwoPi * driftModHz * dt) % TwoPi;
 
-        float abModHz = MapPhysicalToEnvelopeHz(System.Math.Clamp(cfg.AfterburnerSustainFreqHz, 35f, 55f), 17.5f, 21.0f, 35f, 55f);
+        float abModHz = MapPhysicalToEnvelopeHz(ClampFinite(cfg.AfterburnerSustainFreqHz, 35f, 55f, 52f), 17.5f, 21.0f, 35f, 55f);
         _afterburnerPhase = (_afterburnerPhase + TwoPi * abModHz * dt) % TwoPi;
 
         // Chatter waves (pure smooth sinusoids, ZERO rectified Abs(Sin) cusps) + LPF capped <= ChatterLowPassCutoffHz
-        float offRoadModHz = MapPhysicalToEnvelopeHz(System.Math.Clamp(cfg.OffRoadChatterFreqHz, 40f, 75f), 18.0f, 22.5f, 40f, 75f);
+        float offRoadModHz = MapPhysicalToEnvelopeHz(ClampFinite(cfg.OffRoadChatterFreqHz, 40f, 75f, 56f), 18.0f, 22.5f, 40f, 75f);
         _offRoadPhaseA = (_offRoadPhaseA + TwoPi * offRoadModHz * dt) % TwoPi;
         _offRoadPhaseB = (_offRoadPhaseB + TwoPi * (offRoadModHz * 0.67f) * dt) % TwoPi;
 
-        float skidModHz = MapPhysicalToEnvelopeHz(System.Math.Clamp(cfg.TireSkidChatterFreqHz, 40f, 75f), 20.0f, 24.5f, 40f, 75f);
+        float skidModHz = MapPhysicalToEnvelopeHz(ClampFinite(cfg.TireSkidChatterFreqHz, 40f, 75f, 62f), 20.0f, 24.5f, 40f, 75f);
         _skidPhase = (_skidPhase + TwoPi * skidModHz * dt) % TwoPi;
 
         // Effective LPF cutoff capped by both configured ChatterLowPassCutoffHz (65–75 Hz) and Nyquist-safe smoothing
         float chatterLpfHz = System.Math.Min(
-            System.Math.Clamp(cfg.ChatterLowPassCutoffHz, 20f, 75f),
+            ClampFinite(cfg.ChatterLowPassCutoffHz, 20f, 75f, 70f),
             0.35f / dt);
 
         var activeEffects = ActiveOutputEffects.None;
@@ -412,7 +416,7 @@ public sealed class ButtKickerTactileSynthesizer
                 if (raw.SkidIntensity > 0.25f && tuning.EnableWeaponAbsHaptics && skidShakerScale >= 0.25f && hScale >= 0.15f && _absSkidCooldown <= 0f)
                 {
                     absPulse = true;
-                    _absSkidCooldown = System.Math.Clamp(cfg.SmallBumpCooldownMs, 100f, 500f) * 0.001f;
+                    _absSkidCooldown = ClampFinite(cfg.SmallBumpCooldownMs, 100f, 500f, 180f) * 0.001f;
                 }
 
                 if (tuning.EnableSuspensionHaptics)
@@ -614,10 +618,12 @@ public sealed class ButtKickerTactileSynthesizer
         bool bkEngineEnabled = tuning.EnableEngineRpmVibration && rpmScale > 0.005f && hScale > 0.005f;
         float simHubRpmOut = 0f;
 
-        if (bkEngineEnabled && tuning.EnableSuspensionHaptics && raw.EngineRpm > 50f && input.BaseEngineLevel > 0.01f && input.EngineRumbleSmooth > 0.01f)
+        if (bkEngineEnabled && tuning.EnableSuspensionHaptics && (raw.EngineRpm > 50f || input.DisplayRpm > 50f) && input.BaseEngineLevel > 0.01f && input.EngineRumbleSmooth > 0.01f)
         {
             float engineWave = 0.50f + 0.50f * MathF.Sin(_enginePhase);
-            float baseGain = isRacing ? cfg.EngineRpmGainRacing : cfg.EngineRpmGainFlight;
+            float baseGain = isRacing
+                ? ClampFinite(cfg.EngineRpmGainRacing, 0f, 1.5f, 0.42f)
+                : ClampFinite(cfg.EngineRpmGainFlight, 0f, 1.5f, 0.36f);
             float bkEngineAmp = input.EngineRpmScale * input.EngineRumbleSmooth * rpmScale * baseGain * hScale * engineWave * bgDuckFactor;
             AddSymmetricOrWeighted(isSingleUnderSeat, bkEngineAmp, frontWeight: 0.55f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
             activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
@@ -630,17 +636,25 @@ public sealed class ButtKickerTactileSynthesizer
             simHubRpmOut = System.Math.Clamp(input.DisplayRpm, 0f, input.DisplayRpmMax * 0.78f);
             activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
         }
+        else if (bkEngineEnabled && isRacing && input.DisplayRpm > 50f)
+        {
+            // LOW-NEW-3 fix: if raw.EngineRpm drops to 0 one tick before pause flips, preserve smooth displayRpm decay
+            simHubRpmOut = System.Math.Clamp(input.DisplayRpm, 0f, input.DisplayRpmMax * 0.88f);
+        }
 
         // ── 8. Master Soft Limiter (Normalized [0.0, 1.0], configurable ceiling default 0.85) ──
-        suspFL = ApplyMasterSoftLimiter(suspFL, cfg.SoftLimiterKnee, cfg.MasterOutputCeiling, out bool limFL);
-        suspFR = ApplyMasterSoftLimiter(suspFR, cfg.SoftLimiterKnee, cfg.MasterOutputCeiling, out bool limFR);
-        suspRL = ApplyMasterSoftLimiter(suspRL, cfg.SoftLimiterKnee, cfg.MasterOutputCeiling, out bool limRL);
-        suspRR = ApplyMasterSoftLimiter(suspRR, cfg.SoftLimiterKnee, cfg.MasterOutputCeiling, out bool limRR);
+        float ceiling = ClampFinite(cfg.MasterOutputCeiling, 0.25f, 1.0f, 0.85f);
+        float knee = ClampFinite(cfg.SoftLimiterKnee, 0.15f, ceiling - 0.05f, 0.65f);
+        suspFL = ApplyMasterSoftLimiter(float.IsFinite(suspFL) ? suspFL : 0f, knee, ceiling, out bool limFL);
+        suspFR = ApplyMasterSoftLimiter(float.IsFinite(suspFR) ? suspFR : 0f, knee, ceiling, out bool limFR);
+        suspRL = ApplyMasterSoftLimiter(float.IsFinite(suspRL) ? suspRL : 0f, knee, ceiling, out bool limRL);
+        suspRR = ApplyMasterSoftLimiter(float.IsFinite(suspRR) ? suspRR : 0f, knee, ceiling, out bool limRR);
 
         _outFL = suspFL;
         _outFR = suspFR;
         _outRL = suspRL;
         _outRR = suspRR;
+        _outSimHubRpm = float.IsFinite(simHubRpmOut) ? simHubRpmOut : 0f;
 
         return new ButtKickerSynthesizerOutput(
             SuspVelFL: suspFL,
@@ -648,11 +662,14 @@ public sealed class ButtKickerTactileSynthesizer
             SuspVelRL: suspRL,
             SuspVelRR: suspRR,
             AbsPulse: absPulse,
-            SimHubEngineRpm: simHubRpmOut,
+            SimHubEngineRpm: _outSimHubRpm,
             ActiveEffects: activeEffects,
             WasSoftLimited: limFL || limFR || limRL || limRR,
             IsDecayingToSilent: false);
     }
+
+    private static float ClampFinite(float value, float min, float max, float fallback)
+        => float.IsFinite(value) ? System.Math.Clamp(value, min, max) : fallback;
 
     private static void AddSymmetricOrWeighted(
         bool isSingleUnderSeat,

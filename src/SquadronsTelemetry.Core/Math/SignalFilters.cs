@@ -180,13 +180,14 @@ public sealed class SlewRateLimiter
         if (!float.IsFinite(value) || !float.IsFinite(maxAbs) || maxAbs <= 0.001f)
             return 0f;
 
+        float safeKneeFrac = float.IsFinite(kneeFraction) ? System.Math.Clamp(kneeFraction, 0.10f, 0.95f) : 0.75f;
         float abs = MathF.Abs(value);
-        float knee = maxAbs * System.Math.Clamp(kneeFraction, 0.10f, 0.95f);
+        float knee = maxAbs * safeKneeFrac;
         if (abs <= knee)
             return value;
 
-        float headroom = System.Math.Max(0.001f, maxAbs - knee);
-        float shaped = knee + headroom * MathF.Tanh((abs - knee) / headroom);
+        float headroom = System.Math.Max(1e-6f, maxAbs - knee);
+        float shaped = System.Math.Min(maxAbs, knee + headroom * MathF.Tanh((abs - knee) / headroom));
         return MathF.CopySign(shaped, value);
     }
 }

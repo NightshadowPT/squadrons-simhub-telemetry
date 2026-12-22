@@ -84,6 +84,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private ForegroundWindowInfo _cachedForegroundInfo;
     private bool _isCapturingGameWindow;
     private DateTime _windowCaptureDeadlineUtc = DateTime.MinValue;
+    private bool _prevEmergencyParked;
+    private string _emergencyStopHotkeyLabel = "F12";
+    private sealed record FocusTargetSnapshot(string[] ProcessNames, string[] WindowKeywords, string CustomOverride);
+    private volatile NormalizedScreenRect? _cachedActiveShieldRegion;
+    private volatile FocusTargetSnapshot _focusTargets = new(Array.Empty<string>(), Array.Empty<string>(), string.Empty);
 
     private enum ActionBindSlot { None = 0, PrimaryFire = 1, Boost = 2, Drift = 3, AuxFire = 4, ThrottleAxis = 5 }
     private ActionBindSlot _listeningBindSlot = ActionBindSlot.None;
@@ -146,7 +151,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _isTestRigMode = Config.ActiveSource == TelemetrySourceMode.TestSimulator;
         Config.ActiveSource = _isTestRigMode ? TelemetrySourceMode.TestSimulator : _selectedConnectionOption.Mode;
 
-        _inputReader = new WindowsInputReader();
+        // Prime lock-free focus & shield snapshots before starting background input/capture workers
+        SyncActiveFocusAndShieldSnapshots();
+        UpdateForegroundFocusCache(force: true);
+
+        // HIGH-5 + MED-NEW-2 fix: synchronously check Win32 foreground focus for keyboard/mouse action fallback
+        // so desktop typing & dual-monitor clicks never suffer 100 ms cache bleed into live rig/AB9 cues.
+        _inputReader = new WindowsInputReader(EvaluateGameFocusedSynchronously);
         _stickFfbService = new DirectInputFfbService();
         _memorySource = new SquadronsMemorySource(() => Config.MemoryProfile, () => Config.Tuning, () => _selectedGameProfile);
         _flightModelSource = new FlightModelTelemetrySource(_inputReader, () => Config.Hotas, () => _selectedGameProfile);
@@ -158,10 +169,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         if (_selectedGameProfile.Genre.IsGroundVehicle())
             _simSource.ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
 
-        // Prime 10 Hz foreground focus cache on UI thread before starting engine
-        UpdateForegroundFocusCache(force: true);
-
-        _engine = new TelemetryEngine(Config, IsSelectedGameFocusedCached, _stickFfbService);
+        // HIGH-3 fix: attach modifier-agnostic hardware F12 monitor directly to the 100 Hz telemetry loop
+        _engine = new TelemetryEngine(
+            Config,
+            IsSelectedGameFocusedCached,
+            _stickFfbService,
+            GlobalHotkeyRegistration.IsPhysicalF12Pressed);
         _engine.RegisterSource(_memorySource);
         _engine.RegisterSource(_flightModelSource);
         _engine.RegisterSource(_simSource);
@@ -169,15 +182,24 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _engine.RegisterSource(_externalUdpSource);
 
         // Hybrid Impact Detection capture services (WASAPI Audio Loopback + 25 Hz Screen Edge & Shield Bar)
+        // HIGH-6 + NEW-MED-3 fix: always evaluate Win32 foreground focus synchronously on the 25 Hz capture worker
+        // (zero 100 ms Alt+Tab lag, zero unfocused SelectedTabIndex == 2 desktop capture pollution!).
         _audioImpactMonitor = new WasapiAudioImpactMonitor(_engine.ImpactDetector.Audio);
         _screenImpactCapture = new ScreenImpactCaptureService(
             _engine.ImpactDetector.Screen,
-            shouldCapture: () => Config.Impact.UsesScreen && (!Config.Impact.RequireGameFocus || IsSelectedGameFocusedCached() || SelectedTabIndex == 2),
+            shouldCapture: () =>
+            {
+                if (!Config.Impact.UsesScreen)
+                    return false;
+                bool gameFocused = EvaluateGameFocusedSynchronously();
+                return !Config.Impact.RequireGameFocus || gameFocused;
+            },
             getShieldRegion: GetActiveGameShieldRegion);
 
         // Navigation & Core Commands
         ToggleOutputCommand = new RelayCommand(ToggleOutput);
         EmergencyParkCommand = new RelayCommand(ToggleEmergencyPark);
+        EngageEmergencyParkCommand = new RelayCommand(TriggerGlobalEmergencyStop);
         ToggleTestRigModeCommand = new RelayCommand(() => IsTestRigMode = !IsTestRigMode);
         TogglePauseSyncCommand = new RelayCommand(TogglePauseSync);
         CaptureCurrentWindowCommand = new RelayCommand(ToggleCaptureCurrentWindow);
@@ -266,7 +288,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.19.0-alpha.2";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.19.0-alpha.3";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -483,10 +505,45 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool IsSelectedGameFocusedCached() => Volatile.Read(ref _cachedGameFocused);
 
     /// <summary>
+    /// Refreshes thread-safe volatile snapshots of focus targets and active shield ROI on the UI thread
+    /// so background capture workers never touch unsynchronized Dictionaries or mutable profile references.
+    /// </summary>
+    private void SyncActiveFocusAndShieldSnapshots()
+    {
+        var profile = _selectedGameProfile;
+        _focusTargets = new FocusTargetSnapshot(
+            profile.ProcessNames ?? Array.Empty<string>(),
+            profile.WindowTitleKeywords ?? Array.Empty<string>(),
+            Config.Tuning.CustomGameWindowOverride ?? string.Empty);
+
+        _cachedActiveShieldRegion = Config.Impact.PerGameShieldRegions.TryGetValue(profile.Id, out var rect) && rect.IsValid
+            ? rect
+            : null;
+    }
+
+    /// <summary>
+    /// Synchronous Win32 foreground focus check executed on ScreenImpactCaptureService's 25 Hz worker thread
+    /// and WindowsInputReader's keyboard fallback (zero 100 ms Alt+Tab lag, atomic snapshot, immediately updates shared cache!).
+    /// </summary>
+    private bool EvaluateGameFocusedSynchronously()
+    {
+        var snap = _focusTargets;
+        bool focused = GameWindowMonitor.IsGameWindowFocused(
+            snap.ProcessNames,
+            snap.WindowKeywords,
+            snap.CustomOverride,
+            out _);
+        Volatile.Write(ref _cachedGameFocused, focused);
+        return focused;
+    }
+
+    /// <summary>
     /// Called on UI thread from RefreshLiveUi() at 10 Hz (100 ms interval).
     /// </summary>
     private void UpdateForegroundFocusCache(bool force = false)
     {
+        SyncActiveFocusAndShieldSnapshots();
+
         DateTime now = DateTime.UtcNow;
         if (!force && (now - _lastFocusPollUtc).TotalMilliseconds < 100.0)
             return;
@@ -607,6 +664,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     // ── Commands ──────────────────────────────────────────────────────────────
     public RelayCommand ToggleOutputCommand { get; }
     public RelayCommand EmergencyParkCommand { get; }
+    public RelayCommand EngageEmergencyParkCommand { get; }
     public RelayCommand ToggleTestRigModeCommand { get; }
     public RelayCommand TogglePauseSyncCommand { get; }
     public RelayCommand CaptureCurrentWindowCommand { get; }
@@ -790,7 +848,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _ => "START MOTION"
     };
     public bool IsEmergencyParked => _engine.IsEmergencyParked;
-    public string EmergencyParkButtonText => IsEmergencyParked ? "CLEAR PARK (SOFT RESUME)" : "SOFT E-STOP [F12]";
+    public string EmergencyParkButtonText => IsEmergencyParked
+        ? "CLEAR E-STOP (STANDBY)"
+        : $"SOFT E-STOP [{_emergencyStopHotkeyLabel}]";
     public bool IsSafetyLimiterEngaged => _liveFrame.SafetyLimiterEngaged;
     public string SafetyStatusText => IsEmergencyParked
         ? "PARKED (E-STOP)"
@@ -1001,6 +1061,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(IsOutputStopping));
         OnPropertyChanged(nameof(OutputButtonText));
 
+        bool currentEmergencyParked = _engine.IsEmergencyParked;
+        if (currentEmergencyParked != _prevEmergencyParked)
+        {
+            _prevEmergencyParked = currentEmergencyParked;
+            NotifyEmergencyParkUiState();
+            if (currentEmergencyParked)
+                SaveBanner = $"SOFT E-STOP ENGAGED ([{_emergencyStopHotkeyLabel}]) — Click 'CLEAR E-STOP (STANDBY)' when safe.";
+        }
+
         var outEffects = _liveFrame.ActiveEffects;
         var outDiff = outEffects ^ _prevOutputEffects;
         if (outDiff != ActiveOutputEffects.None)
@@ -1050,8 +1119,21 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             _engine.BeginStopToFlat();
         }
+        else if (_engine.OutputState == TelemetryOutputState.StoppingToFlat)
+        {
+            // Never abort an active park-to-flat sequence mid-leveling
+            SaveBanner = "Rig is leveling to flat — wait for Standby before restarting.";
+            return;
+        }
         else
         {
+            // ISO 13850: Start actuator must NEVER silently reset an active E-Stop
+            if (_engine.IsEmergencyParked)
+            {
+                NotifyEmergencyParkUiState();
+                SaveBanner = "SOFT E-STOP ACTIVE — Click 'CLEAR E-STOP (STANDBY)' first before starting motion.";
+                return;
+            }
             _engine.EngageOutput();
         }
 
@@ -1067,15 +1149,26 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         SaveConfig();
     }
 
+    public void SetEmergencyStopHotkeyStatus(string label, bool registered, bool isFallback)
+    {
+        _emergencyStopHotkeyLabel = string.IsNullOrWhiteSpace(label) ? "F12" : label;
+        OnPropertyChanged(nameof(EmergencyParkButtonText));
+        if (isFallback || !registered)
+        {
+            SaveBanner = $"Global F12 was claimed by another app — hardware F12 E-Stop monitor + [{_emergencyStopHotkeyLabel}] are active.";
+        }
+    }
+
     /// <summary>
-    /// Global hotkey E-Stop handler (works while any game is fullscreen/VR focused).
+    /// Global &amp; local hotkey E-Stop handler (works while any game is fullscreen/VR focused).
     /// Strictly engages Soft E-Stop (never clears on frantic repeated presses; deliberate UI reset required per ISO 13850).
     /// </summary>
     public void TriggerGlobalEmergencyStop()
     {
         _engine.TriggerEmergencyPark();
+        _prevEmergencyParked = _engine.IsEmergencyParked;
         NotifyEmergencyParkUiState();
-        SaveBanner = "SOFT E-STOP ENGAGED (Global F12) — Click 'CLEAR PARK (SOFT RESUME)' when safe.";
+        SaveBanner = $"SOFT E-STOP ENGAGED ([{_emergencyStopHotkeyLabel}]) — Click 'CLEAR E-STOP (STANDBY)' when safe.";
     }
 
     private void ToggleEmergencyPark()
@@ -1085,6 +1178,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         else
             _engine.TriggerEmergencyPark();
 
+        _prevEmergencyParked = _engine.IsEmergencyParked;
         NotifyEmergencyParkUiState();
     }
 

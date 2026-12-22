@@ -1571,6 +1571,7 @@ public sealed class AppConfig
 
             SanitizeTuningSafetyBounds(imported.Tuning);
             SanitizeStickFfbSafetyBounds(imported.StickFfb);
+            SanitizeImpactSafetyBounds(imported.Impact);
 
             PerGameTuningProfiles[targetId] = imported.Clone();
 
@@ -1639,17 +1640,25 @@ public sealed class AppConfig
     }
 
     /// <summary>
-    /// Enforces finite, hardware-safe bounds across Tuning, StickFfb, and all stored per-game profiles
-    /// on JSON load/import so corrupted or hand-edited files can never bypass safety guards (MED-9).
+    /// Enforces finite, hardware-safe bounds across Tuning, StickFfb, Impact, Tactile, Hotas, and all stored per-game
+    /// profiles on JSON load/import so corrupted or hand-edited files can never bypass safety guards (MED-9, MED-11).
     /// </summary>
     public void SanitizeSafetyBounds()
     {
         SanitizeTuningSafetyBounds(Tuning);
         SanitizeStickFfbSafetyBounds(StickFfb);
+        SanitizeImpactSafetyBounds(Impact);
+        SanitizeTactileSafetyBounds(Tactile);
+        SanitizeHotasSafetyBounds(Hotas);
         foreach (var profile in PerGameTuningProfiles.Values)
         {
             if (profile.Tuning != null) SanitizeTuningSafetyBounds(profile.Tuning);
             if (profile.StickFfb != null) SanitizeStickFfbSafetyBounds(profile.StickFfb);
+            if (profile.Impact != null) SanitizeImpactSafetyBounds(profile.Impact);
+        }
+        foreach (var shipHotas in PerShipHotasProfiles.Values)
+        {
+            if (shipHotas != null) SanitizeHotasSafetyBounds(shipHotas);
         }
     }
 
@@ -1676,6 +1685,29 @@ public sealed class AppConfig
         t.SoftStartSeconds = ClampFinite(t.SoftStartSeconds, 0.1f, 5.0f, 1.2f);
         t.PositionSpikeThresholdMeters = ClampFinite(t.PositionSpikeThresholdMeters, 5.0f, 200.0f, 35.0f);
         t.IdleStandbySeconds = ClampFinite(t.IdleStandbySeconds, 1.0f, 300.0f, 15.0f);
+
+        // Per-effect Motion & ButtKicker strengths
+        t.EngineRpmMotionStrength = ClampFinite(t.EngineRpmMotionStrength, 0f, 2.0f, 0.45f);
+        t.WeaponRecoilMotionStrength = ClampFinite(t.WeaponRecoilMotionStrength, 0f, 2.0f, 0.85f);
+        t.MissileLaunchStrength = ClampFinite(t.MissileLaunchStrength, 0f, 2.0f, 1.15f);
+        t.BoostMotionStrength = ClampFinite(t.BoostMotionStrength, 0f, 2.0f, 1.0f);
+        t.BoostSustainMotionStrength = ClampFinite(t.BoostSustainMotionStrength, 0f, 2.0f, 0.70f);
+        t.SkidMotionStrength = ClampFinite(t.SkidMotionStrength, 0f, 2.0f, 0.85f);
+        t.HapticsStrength = ClampFinite(t.HapticsStrength, 0f, 2.0f, 0.85f);
+        t.EngineRpmIntensity = ClampFinite(t.EngineRpmIntensity, 0f, 2.0f, 0.65f);
+        t.WeaponShakerIntensity = ClampFinite(t.WeaponShakerIntensity, 0f, 2.0f, 1.0f);
+        t.MissileShakerIntensity = ClampFinite(t.MissileShakerIntensity, 0f, 2.0f, 1.15f);
+        t.BoostShakerIntensity = ClampFinite(t.BoostShakerIntensity, 0f, 2.0f, 1.0f);
+        t.BoostSustainShakerIntensity = ClampFinite(t.BoostSustainShakerIntensity, 0f, 2.0f, 0.75f);
+        t.DriftBuffetShakerIntensity = ClampFinite(t.DriftBuffetShakerIntensity, 0f, 2.0f, 0.85f);
+        t.RoadRumbleStrength = ClampFinite(t.RoadRumbleStrength, 0f, 2.0f, 0.60f);
+        t.OffRoadAndCrashShakerIntensity = ClampFinite(t.OffRoadAndCrashShakerIntensity, 0f, 2.0f, 1.0f);
+
+        // Fail-safe enum validation: corrupted JSON enum values fail safe to OnlyWhenGameFocused (never AlwaysWhenStarted!)
+        if (!Enum.IsDefined(t.OutputGateMode))
+            t.OutputGateMode = TelemetryOutputGateMode.OnlyWhenGameFocused;
+        if (!Enum.IsDefined(t.ButtKickerLayout))
+            t.ButtKickerLayout = ButtKickerLayoutMode.SingleUnderSeat;
     }
 
     public static void SanitizeStickFfbSafetyBounds(StickFfbSettings s)
@@ -1688,6 +1720,91 @@ public sealed class AppConfig
         s.EngineAndBuffetGain = ClampFinite(s.EngineAndBuffetGain, 0f, 2.0f, 0.70f);
         s.BuffetGain = ClampFinite(s.BuffetGain, 0f, 2.0f, 0.80f);
         s.DynamicGLoadGain = ClampFinite(s.DynamicGLoadGain, 0f, 1.5f, 0.45f);
+    }
+
+    public static void SanitizeImpactSafetyBounds(ImpactDetectionSettings imp)
+    {
+        imp.AudioSensitivity = ClampFinite(imp.AudioSensitivity, 0.1f, 1.0f, 0.62f);
+        imp.ScreenFlashSensitivity = ClampFinite(imp.ScreenFlashSensitivity, 0.1f, 1.0f, 0.65f);
+        imp.ShieldDropThresholdPct = ClampFinite(imp.ShieldDropThresholdPct, 1.5f, 25.0f, 5.0f);
+        imp.MotionHitStrength = ClampFinite(imp.MotionHitStrength, 0f, 2.0f, 0.90f);
+        imp.ButtKickerHitStrength = ClampFinite(imp.ButtKickerHitStrength, 0f, 2.0f, 1.0f);
+        imp.StickFfbHitStrength = ClampFinite(imp.StickFfbHitStrength, 0f, 2.0f, 1.0f);
+        if (!Enum.IsDefined(imp.Mode))
+            imp.Mode = ImpactDetectionMode.HybridConfirmed;
+    }
+
+    public static void SanitizeTactileSafetyBounds(ButtKickerTactileSettings tac)
+    {
+        tac.MasterOutputCeiling = ClampFinite(tac.MasterOutputCeiling, 0.25f, 1.0f, 0.85f);
+        tac.SoftLimiterKnee = ClampFinite(tac.SoftLimiterKnee, 0.15f, tac.MasterOutputCeiling - 0.05f, 0.65f);
+        tac.PauseIdleDecayRatePerSec = ClampFinite(tac.PauseIdleDecayRatePerSec, 1.5f, 30.0f, 8.0f);
+        tac.StaleTelemetryTimeoutSeconds = ClampFinite(tac.StaleTelemetryTimeoutSeconds, 0.15f, 5.0f, 0.50f);
+        tac.ChatterLowPassCutoffHz = ClampFinite(tac.ChatterLowPassCutoffHz, 20.0f, 75.0f, 70.0f);
+
+        // Safe frequency bands (28-42 Hz impacts, 35-55 Hz continuous, 40-75 Hz chatter)
+        tac.HitImpactFreqHz = ClampFinite(tac.HitImpactFreqHz, 28f, 45f, 30f);
+        tac.CrashThumpFreqHz = ClampFinite(tac.CrashThumpFreqHz, 28f, 45f, 32f);
+        tac.MissileThumpFreqHz = ClampFinite(tac.MissileThumpFreqHz, 28f, 45f, 34f);
+        tac.GearShiftThumpFreqHz = ClampFinite(tac.GearShiftThumpFreqHz, 28f, 45f, 36f);
+        tac.TurboKickFreqHz = ClampFinite(tac.TurboKickFreqHz, 28f, 45f, 38f);
+        tac.PrimaryGunFreqHz = ClampFinite(tac.PrimaryGunFreqHz, 28f, 45f, 40f);
+
+        tac.EngineRpmFreqMinHz = ClampFinite(tac.EngineRpmFreqMinHz, 35f, 50f, 36f);
+        tac.EngineRpmFreqMaxHz = ClampFinite(tac.EngineRpmFreqMaxHz, tac.EngineRpmFreqMinHz + 2f, 55f, 46f);
+        tac.SpeedRoadFreqMinHz = ClampFinite(tac.SpeedRoadFreqMinHz, 35f, 50f, 43f);
+        tac.SpeedRoadFreqMaxHz = ClampFinite(tac.SpeedRoadFreqMaxHz, tac.SpeedRoadFreqMinHz + 2f, 55f, 53f);
+        tac.DriftBuffetFreqHz = ClampFinite(tac.DriftBuffetFreqHz, 35f, 55f, 48f);
+        tac.AfterburnerSustainFreqHz = ClampFinite(tac.AfterburnerSustainFreqHz, 35f, 55f, 52f);
+        tac.OffRoadChatterFreqHz = ClampFinite(tac.OffRoadChatterFreqHz, 40f, 75f, 56f);
+        tac.TireSkidChatterFreqHz = ClampFinite(tac.TireSkidChatterFreqHz, 40f, 75f, 62f);
+
+        // Safe tactile gains
+        tac.EngineRpmGainRacing = ClampFinite(tac.EngineRpmGainRacing, 0f, 1.5f, 0.42f);
+        tac.EngineRpmGainFlight = ClampFinite(tac.EngineRpmGainFlight, 0f, 1.5f, 0.36f);
+        tac.SpeedRoadGain = ClampFinite(tac.SpeedRoadGain, 0f, 1.5f, 0.32f);
+        tac.TireSkidGain = ClampFinite(tac.TireSkidGain, 0f, 1.5f, 0.34f);
+        tac.OffRoadGain = ClampFinite(tac.OffRoadGain, 0f, 1.5f, 0.32f);
+        tac.CrashImpactGain = ClampFinite(tac.CrashImpactGain, 0f, 1.5f, 0.65f);
+        tac.GearShiftGain = ClampFinite(tac.GearShiftGain, 0f, 1.5f, 0.42f);
+        tac.TurboKickGain = ClampFinite(tac.TurboKickGain, 0f, 1.5f, 0.56f);
+        tac.PrimaryGunGain = ClampFinite(tac.PrimaryGunGain, 0f, 1.5f, 0.44f);
+        tac.MissileLaunchGain = ClampFinite(tac.MissileLaunchGain, 0f, 1.5f, 0.62f);
+        tac.AfterburnerSustainGain = ClampFinite(tac.AfterburnerSustainGain, 0f, 1.5f, 0.42f);
+        tac.DriftBuffetGain = ClampFinite(tac.DriftBuffetGain, 0f, 1.5f, 0.36f);
+        tac.HitImpactGain = ClampFinite(tac.HitImpactGain, 0f, 1.5f, 0.68f);
+
+        // Safe impulse envelopes & continuous ramps (ms)
+        tac.CrashAttackMs = ClampFinite(tac.CrashAttackMs, 10f, 60f, 18f);
+        tac.CrashDecayMs = ClampFinite(tac.CrashDecayMs, 60f, 500f, 220f);
+        tac.GearShiftAttackMs = ClampFinite(tac.GearShiftAttackMs, 10f, 60f, 16f);
+        tac.GearShiftDecayMs = ClampFinite(tac.GearShiftDecayMs, 60f, 500f, 130f);
+        tac.TurboKickAttackMs = ClampFinite(tac.TurboKickAttackMs, 10f, 60f, 18f);
+        tac.TurboKickDecayMs = ClampFinite(tac.TurboKickDecayMs, 60f, 500f, 175f);
+        tac.PrimaryGunAttackMs = ClampFinite(tac.PrimaryGunAttackMs, 10f, 60f, 16f);
+        tac.PrimaryGunDecayMs = ClampFinite(tac.PrimaryGunDecayMs, 60f, 500f, 115f);
+        tac.MissileAttackMs = ClampFinite(tac.MissileAttackMs, 10f, 60f, 18f);
+        tac.MissileDecayMs = ClampFinite(tac.MissileDecayMs, 60f, 500f, 240f);
+        tac.HitImpactAttackMs = ClampFinite(tac.HitImpactAttackMs, 10f, 60f, 15f);
+        tac.HitImpactDecayMs = ClampFinite(tac.HitImpactDecayMs, 60f, 500f, 210f);
+        tac.ContinuousAttackMs = ClampFinite(tac.ContinuousAttackMs, 10f, 200f, 35f);
+        tac.ContinuousReleaseMs = ClampFinite(tac.ContinuousReleaseMs, 30f, 500f, 120f);
+
+        // Minimum re-trigger cooldowns (ms)
+        tac.GearShiftCooldownMs = ClampFinite(tac.GearShiftCooldownMs, 80f, 2000f, 200f);
+        tac.SmallBumpCooldownMs = ClampFinite(tac.SmallBumpCooldownMs, 80f, 2000f, 180f);
+        tac.PrimaryGunCooldownMs = ClampFinite(tac.PrimaryGunCooldownMs, 80f, 2000f, 150f);
+        tac.TurboKickCooldownMs = ClampFinite(tac.TurboKickCooldownMs, 100f, 2000f, 250f);
+        tac.CrashCooldownMs = ClampFinite(tac.CrashCooldownMs, 250f, 3000f, 650f);
+        tac.HitImpactCooldownMs = ClampFinite(tac.HitImpactCooldownMs, 100f, 2000f, 250f);
+        tac.MissileCooldownMs = ClampFinite(tac.MissileCooldownMs, 250f, 3000f, 750f);
+    }
+
+    public static void SanitizeHotasSafetyBounds(HotasBindingSettings h)
+    {
+        h.Deadzone = ClampFinite(h.Deadzone, 0f, 0.45f, 0.05f);
+        h.StickResponsiveness = ClampFinite(h.StickResponsiveness, 0.2f, 1.0f, 0.85f);
+        h.ShipInertia = ClampFinite(h.ShipInertia, 0f, 1.0f, 0.55f);
     }
 
     public static AppConfig Load(string path)

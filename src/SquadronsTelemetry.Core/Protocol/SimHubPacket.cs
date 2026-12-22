@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using SquadronsTelemetry.Core.Math;
 using SquadronsTelemetry.Core.Models;
 
 namespace SquadronsTelemetry.Core.Protocol;
@@ -88,19 +89,27 @@ public unsafe struct SimHubTelemetryPacket
         double sessionTimeSeconds,
         uint discontinuityCounter)
     {
-        bool stillDecayingToNeutral =
-            frame.IsSessionRunning &&
-            frame.IsSessionPaused &&
-            (MathF.Abs(Sanitize(frame.PitchDegrees)) > 0.05f ||
-             MathF.Abs(Sanitize(frame.RollDegrees)) > 0.05f ||
-             MathF.Abs(Sanitize(frame.LocalSurgeMs2)) > 0.05f ||
-             MathF.Abs(Sanitize(frame.LocalSwayMs2)) > 0.05f ||
-             MathF.Abs(Sanitize(frame.LocalHeaveMs2)) > 0.05f ||
-             Sanitize(frame.SuspVelFL) > 0.002f ||
-             Sanitize(frame.SuspVelFR) > 0.002f ||
-             Sanitize(frame.SuspVelRL) > 0.002f ||
-             Sanitize(frame.SuspVelRR) > 0.002f);
+        bool motionOrTactileNonZero =
+            MathF.Abs(Sanitize(frame.PitchDegrees)) > 0.05f ||
+            MathF.Abs(Sanitize(frame.RollDegrees)) > 0.05f ||
+            MathF.Abs(Sanitize(frame.LocalSurgeMs2)) > 0.05f ||
+            MathF.Abs(Sanitize(frame.LocalSwayMs2)) > 0.05f ||
+            MathF.Abs(Sanitize(frame.LocalHeaveMs2)) > 0.05f ||
+            MathF.Abs(Sanitize(frame.PitchRateDegPerSec)) > 0.5f ||
+            MathF.Abs(Sanitize(frame.RollRateDegPerSec)) > 0.5f ||
+            MathF.Abs(Sanitize(frame.YawRateDegPerSec)) > 0.5f ||
+            (frame.IsEmergencyParked && MathF.Abs(AngleMath.ShortestAngleDeltaDeg(Sanitize(frame.YawDegrees), 0f)) > 0.25f) ||
+            Sanitize(frame.SuspVelFL) > 0.002f ||
+            Sanitize(frame.SuspVelFR) > 0.002f ||
+            Sanitize(frame.SuspVelRL) > 0.002f ||
+            Sanitize(frame.SuspVelRR) > 0.002f ||
+            Sanitize(frame.SimHubEngineRpm ?? frame.EngineRpm) > 10f;
 
+        bool stillDecayingToNeutral =
+            (frame.IsSessionPaused || !frame.IsSessionRunning) &&
+            motionOrTactileNonZero;
+
+        bool wireRunning = frame.IsSessionRunning || stillDecayingToNeutral;
         bool wirePaused = frame.IsSessionPaused && !stillDecayingToNeutral;
 
         var pkt = new SimHubTelemetryPacket
@@ -112,11 +121,11 @@ public unsafe struct SimHubTelemetryPacket
             EmitterInstanceId = emitterInstanceId,
             PacketId = 0,
             PacketsCounter = packetCounter,
-            IsSessionRunning = (byte)(frame.IsSessionRunning ? 1 : 0),
+            IsSessionRunning = (byte)(wireRunning ? 1 : 0),
             IsSessionPaused = (byte)(wirePaused ? 1 : 0),
             SessionId = sessionId,
             IsReplay = 0,
-            IsUserInControl = (byte)(frame.IsSessionRunning && !wirePaused ? 1 : 0),
+            IsUserInControl = (byte)(wireRunning && !wirePaused ? 1 : 0),
             IsAIInControl = 0,
             IsSpectator = 0,
             SessionTimeSeconds = sessionTimeSeconds,

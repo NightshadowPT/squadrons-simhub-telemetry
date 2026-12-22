@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using SharpDX.DirectInput;
 using SquadronsTelemetry.Core;
 using SquadronsTelemetry.Core.Models;
@@ -15,14 +16,15 @@ namespace SquadronsTelemetry.Windows.Input;
 ///   without blocking non-exclusive joystick input reading.
 /// - NEVER resets the base or disables AutoCenter, preserving MOZA Cockpit's centering spring, damping, and soft limits.
 /// - Pre-allocates 3 lightweight reusable effect slots (ConstantForce + Weapon Sine + Engine/Buffet Sine), rate-limited
-///   to ~40 Hz with deadband filtering to prevent USB/HID saturation or motor ticking.
+///   with monotonic Stopwatch timestamps and deadband filtering to prevent USB/HID saturation or motor ticking.
+/// - Immediately yields after fresh USB connect/reconnect so TelemetryEngine resets Soft-Enable fade before torque ramps.
 /// - Instantly stops all forces and unacquires on disable, E-Stop [F12], or exit.
 /// </summary>
 public sealed class DirectInputFfbService : IStickFfbService
 {
     private const int DiMaxForce = 10000;
     private const int ActiveThreshold = 140; // Below ~1.4% force -> cleanly Stop() the effect for silent motors
-    private const double MinUpdateIntervalMs = 18.0; // Aligns to clean 20 ms (50 Hz) updates on 100 Hz engine loop
+    private const double MinUpdateIntervalMs = 15.5; // Clean 16.7 ms (60 Hz) @ 60 Hz AND clean 20 ms (50 Hz) @ 100/200 Hz
     private const double ReconnectRetrySeconds = 2.5;
     private const float FreqDeadbandHz = 0.75f; // Linear Hz deadband across 18-60 Hz (avoids 3.6-10.4 Hz us non-linearity)
 
@@ -37,8 +39,8 @@ public sealed class DirectInputFfbService : IStickFfbService
     private string _connectedDeviceName = string.Empty;
     private string _lastPreferredSetting = StickFfbSettings.AutoDetectDeviceLabel;
     private string _statusText = "Waiting for window initialization...";
-    private DateTime _lastConnectAttemptUtc = DateTime.MinValue;
-    private DateTime _lastSendUtc = DateTime.MinValue;
+    private long _lastConnectAttemptTicks;
+    private long _lastSendTicks;
 
     private bool _constantPlaying;
     private bool _weaponPlaying;
@@ -60,12 +62,19 @@ public sealed class DirectInputFfbService : IStickFfbService
     public string StatusText { get { lock (_lock) return _statusText; } }
     public int ConnectGeneration { get { lock (_lock) return _connectGeneration; } }
 
+    private static double ElapsedSeconds(long sinceTicks) =>
+        sinceTicks == 0 ? double.PositiveInfinity : Stopwatch.GetElapsedTime(sinceTicks).TotalSeconds;
+
+    private static double ElapsedMilliseconds(long sinceTicks) =>
+        sinceTicks == 0 ? double.PositiveInfinity : Stopwatch.GetElapsedTime(sinceTicks).TotalMilliseconds;
+
     public void SetWindowHandle(IntPtr hwnd)
     {
         lock (_lock)
         {
             _hwnd = hwnd;
-            _lastConnectAttemptUtc = DateTime.MinValue;
+            _lastConnectAttemptTicks = 0;
+            _lastSendTicks = 0;
         }
     }
 
@@ -76,7 +85,8 @@ public sealed class DirectInputFfbService : IStickFfbService
             _emergencyInhibited = inhibited;
             if (inhibited)
             {
-                _lastConnectAttemptUtc = DateTime.UtcNow;
+                _lastConnectAttemptTicks = Stopwatch.GetTimestamp();
+                _lastSendTicks = 0;
                 StopPlayingEffectsLocked();
                 if (_joystick != null)
                 {
@@ -84,6 +94,12 @@ public sealed class DirectInputFfbService : IStickFfbService
                     ReleaseDeviceLocked();
                 }
                 _statusText = "SOFT E-STOP ACTIVE — AB9 Motors Inhibited";
+            }
+            else
+            {
+                // Explicit E-Stop clear allows immediate smooth reconnection without a 2.5 s blackout
+                _lastConnectAttemptTicks = 0;
+                _lastSendTicks = 0;
             }
         }
     }
@@ -151,17 +167,25 @@ public sealed class DirectInputFfbService : IStickFfbService
             {
                 _lastPreferredSetting = preferred;
                 ReleaseDeviceLocked();
-                _lastConnectAttemptUtc = DateTime.MinValue;
+                _lastConnectAttemptTicks = 0;
+                _lastSendTicks = 0;
             }
 
             if (_joystick == null)
             {
-                if ((DateTime.UtcNow - _lastConnectAttemptUtc).TotalSeconds < ReconnectRetrySeconds)
+                if (ElapsedSeconds(_lastConnectAttemptTicks) < ReconnectRetrySeconds)
                     return;
 
-                _lastConnectAttemptUtc = DateTime.UtcNow;
+                _lastConnectAttemptTicks = Stopwatch.GetTimestamp();
                 if (!TryConnectLocked(preferred))
                     return;
+
+                // HIGH-1 fix: Clear retry throttle on successful connect so subsequent StopAll()->reconnect
+                // (e.g. Test Gun -> Test Missile or Start -> Stop -> Start within 2.5 s) never blacks out the AB9,
+                // and yield with _lastSendTicks = 0 so RunLoop observes ConnectGeneration++ on tick N+1 and ramps from 0.0.
+                _lastConnectAttemptTicks = 0;
+                _lastSendTicks = 0;
+                return;
             }
 
             // Always run hardware-boundary NaN/Infinity sanitization + 0.75 composite torque ceiling
@@ -176,10 +200,9 @@ public sealed class DirectInputFfbService : IStickFfbService
                 return;
             }
 
-            DateTime now = DateTime.UtcNow;
-            if ((now - _lastSendUtc).TotalMilliseconds < MinUpdateIntervalMs)
+            if (ElapsedMilliseconds(_lastSendTicks) < MinUpdateIntervalMs)
                 return;
-            _lastSendUtc = now;
+            _lastSendTicks = Stopwatch.GetTimestamp();
 
             bool isReleasing = string.Equals(command.ActiveCueSummary, "RELEASING", StringComparison.Ordinal);
 
@@ -194,13 +217,13 @@ public sealed class DirectInputFfbService : IStickFfbService
                 // Handle transient device loss (e.g., USB sleep, MOZA Cockpit profile switch, or exclusive focus steal)
                 _statusText = $"FFB device lost ({ex.ResultCode.Code:X8}) — reconnecting...";
                 ReleaseDeviceLocked();
-                _lastConnectAttemptUtc = DateTime.UtcNow;
+                _lastConnectAttemptTicks = Stopwatch.GetTimestamp();
             }
             catch (Exception ex)
             {
                 _statusText = $"FFB warning: {ex.Message}";
                 ReleaseDeviceLocked();
-                _lastConnectAttemptUtc = DateTime.UtcNow;
+                _lastConnectAttemptTicks = Stopwatch.GetTimestamp();
             }
         }
     }
@@ -224,7 +247,10 @@ public sealed class DirectInputFfbService : IStickFfbService
     {
         lock (_lock)
         {
-            _lastConnectAttemptUtc = DateTime.UtcNow;
+            // Do NOT stamp _lastConnectAttemptTicks on normal Standby/Stop/Test teardown:
+            // emergency lockout is enforced by _emergencyInhibited, while normal Stops and Standby test clicks
+            // must be able to reconnect immediately (zero 2.5 s blackout!).
+            _lastSendTicks = 0;
             StopPlayingEffectsLocked();
             if (_joystick != null)
             {

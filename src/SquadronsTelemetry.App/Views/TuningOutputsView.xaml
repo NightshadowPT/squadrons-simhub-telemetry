@@ -222,7 +222,7 @@
                                 <ComboBox ItemsSource="{Binding DetectedFfbDevices}" SelectedItem="{Binding Config.StickFfb.PreferredDeviceName}"/>
                             </DockPanel>
 
-                            <TextBlock Text="{Binding Config.StickFfb.MasterGain, StringFormat='Master Stick FFB Strength: {0:P0} (Safe 12 Nm Cap)'}" Style="{StaticResource MutedLabel}" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Config.StickFfb.MasterGain, StringFormat='Master Stick FFB Strength: {0:P0} (Safe 9 Nm Cap)'}" Style="{StaticResource MutedLabel}" FontWeight="SemiBold"/>
                             <Slider Minimum="0.0" Maximum="1.0" Value="{Binding Config.StickFfb.MasterGain}" Margin="0,2,0,10"/>
 
                             <!-- Independent Stick FFB Effects (exact same names & order; flashes green while active) -->

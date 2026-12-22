@@ -117,7 +117,9 @@ public sealed class TelemetryEngine : IDisposable
     private float _boostKickTimer;
     private float _boostElapsedSec;
     private float _boostSustainFade;
-    private float _boostVibPhase;
+    private float _boostVibPhasePrimary;
+    private float _boostVibPhaseHarmonic;
+    private float _boostVibPhaseLateral;
     private float _activeFade;
     private float _flatSettleTimer;
     private float _ambientRumbleFade;
@@ -140,6 +142,7 @@ public sealed class TelemetryEngine : IDisposable
     private bool _testBurstActionTriggered;
 
     private readonly Func<bool> _isGameFocused;
+    private readonly Func<bool>? _isHardwareEmergencyStopPressed;
     private readonly IStickFfbService? _stickFfbService;
     private readonly StickFfbSynthesizer _stickFfbSynthesizer = new();
     private readonly HybridImpactDetector _impactDetector = new();
@@ -148,13 +151,20 @@ public sealed class TelemetryEngine : IDisposable
     private volatile bool _emergencyParked;
     private volatile bool _pauseSyncActive;
     private volatile TelemetryOutputState _outputState;
+    private bool _prevHwEmergencyStopPressed;
+    private float _lastActiveDisplayRpm;
     private long _safetyInterventionCount;
 
-    public TelemetryEngine(AppConfig config, Func<bool>? isGameFocused = null, IStickFfbService? stickFfbService = null)
+    public TelemetryEngine(
+        AppConfig config,
+        Func<bool>? isGameFocused = null,
+        IStickFfbService? stickFfbService = null,
+        Func<bool>? isHardwareEmergencyStopPressed = null)
     {
         Config = config;
         _isGameFocused = isGameFocused ?? (() => true);
         _stickFfbService = stickFfbService;
+        _isHardwareEmergencyStopPressed = isHardwareEmergencyStopPressed;
         _activeMode = config.ActiveSource;
         _outputState = config.SimHub.OutputEnabled
             ? TelemetryOutputState.Transmitting
@@ -175,14 +185,30 @@ public sealed class TelemetryEngine : IDisposable
     public bool IsInlineTestActive { get { lock (_stateLock) return _activeTestBurst != InlineTestBurstKind.None && _testBurstElapsedSec < _testBurstDurationSec; } }
     public int DiagnosticTraceCount { get { lock (_traceLock) return _traceCount; } }
 
-    // Existing direct Stick FFB test helpers (work in Safe Standby, strictly blocked while E-STOP is active)
+    /// <summary>
+    /// Polls the optional modifier-agnostic hardware E-Stop key callback (e.g. physical VK_F12) on rising edges.
+    /// Strictly engages Soft E-Stop (never clears on double-tap per ISO 13850). Public for deterministic unit testing.
+    /// </summary>
+    public void PollHardwareEmergencyStop()
+    {
+        if (_isHardwareEmergencyStopPressed == null)
+            return;
+
+        bool pressed = false;
+        try { pressed = _isHardwareEmergencyStopPressed(); } catch { }
+        if (pressed && !_prevHwEmergencyStopPressed)
+            TriggerEmergencyPark();
+        _prevHwEmergencyStopPressed = pressed;
+    }
+
+    // Existing direct Stick FFB test helpers (work in Safe Standby, strictly blocked while E-STOP or StoppingToFlat is active)
     public void TriggerTestStickGunBurst()
     {
-        if (_emergencyParked)
+        if (_emergencyParked || _outputState == TelemetryOutputState.StoppingToFlat)
             return;
         lock (_ffbLock)
         {
-            if (_emergencyParked)
+            if (_emergencyParked || _outputState == TelemetryOutputState.StoppingToFlat)
                 return;
             _stickFfbSynthesizer.TriggerTestGunBurst();
         }
@@ -190,11 +216,11 @@ public sealed class TelemetryEngine : IDisposable
 
     public void TriggerTestStickMissileKick()
     {
-        if (_emergencyParked)
+        if (_emergencyParked || _outputState == TelemetryOutputState.StoppingToFlat)
             return;
         lock (_ffbLock)
         {
-            if (_emergencyParked)
+            if (_emergencyParked || _outputState == TelemetryOutputState.StoppingToFlat)
                 return;
             _stickFfbSynthesizer.TriggerTestMissileLaunch();
         }
@@ -233,7 +259,7 @@ public sealed class TelemetryEngine : IDisposable
 
     public void TriggerTestHitImpact()
     {
-        if (_emergencyParked || _outputState == TelemetryOutputState.Standby)
+        if (_emergencyParked || _outputState != TelemetryOutputState.Transmitting)
             return;
         _impactDetector.TriggerTestHitImpact();
         StartInlineTestBurst(InlineTestBurstKind.HitImpact, 1.2f);
@@ -252,13 +278,13 @@ public sealed class TelemetryEngine : IDisposable
 
     private void StartInlineTestBurst(InlineTestBurstKind kind, float durationSeconds)
     {
-        // ISO 13850 & Standby safety interlock: never arm or latch an inline motion burst while E-STOP is active or in Standby
-        if (_emergencyParked || _outputState == TelemetryOutputState.Standby)
+        // ISO 13850 & state interlock: only allow inline motion bursts while actively Transmitting and NOT E-STOP parked
+        if (_emergencyParked || _outputState != TelemetryOutputState.Transmitting)
             return;
 
         lock (_stateLock)
         {
-            if (_emergencyParked || _outputState == TelemetryOutputState.Standby)
+            if (_emergencyParked || _outputState != TelemetryOutputState.Transmitting)
                 return;
             _activeTestBurst = kind;
             _testBurstDurationSec = durationSeconds;
@@ -274,11 +300,18 @@ public sealed class TelemetryEngine : IDisposable
     /// <summary>
     /// Engages SimHub UDP transmission starting strictly from a flat, level platform (0°, 0 G)
     /// and ramping smoothly in over SoftStartSeconds.
+    /// ISO 13850 interlock: strictly refuses to engage while Soft E-STOP is active (must call ClearEmergencyPark first!).
     /// </summary>
     public void EngageOutput()
     {
+        if (_emergencyParked)
+            return;
+
         lock (_stateLock)
         {
+            if (_emergencyParked || _outputState == TelemetryOutputState.StoppingToFlat)
+                return;
+
             if (_sources.TryGetValue(_activeMode, out var src) && src is SimulatorTelemetrySource sim)
                 sim.ResetToFlat();
 
@@ -295,16 +328,10 @@ public sealed class TelemetryEngine : IDisposable
             _testBurstElapsedSec = 0f;
             _testBurstActionTriggered = false;
 
-            _emergencyParked = false;
             _flatSettleTimer = 0f;
             _idleStandbyTimer = 0f;
             _outputState = TelemetryOutputState.Transmitting;
             Config.SimHub.OutputEnabled = true;
-
-            lock (_ffbLock)
-            {
-                _stickFfbService?.SetEmergencyInhibit(false);
-            }
         }
     }
 
@@ -332,19 +359,37 @@ public sealed class TelemetryEngine : IDisposable
 
     public void TriggerEmergencyPark()
     {
-        _emergencyParked = true;
-        CancelTestBurst();
-        _impactDetector.Reset();
-        _udpSender.SignalDiscontinuity();
-
-        // Serialize FFB cut-off with the 100 Hz RunLoop so no in-flight ApplyCommand can re-energize the AB9 after E-STOP
-        lock (_ffbLock)
+        // Hold _stateLock -> _ffbLock (matching ClearEmergencyPark lock order) so concurrent
+        // HW F12 E-Stop and UI ClearEmergencyPark are strictly linearizable with zero split-state race!
+        lock (_stateLock)
         {
-            _stickFfbSynthesizer.Reset();
-            _stickFfbService?.SetEmergencyInhibit(true);
-            _stickFfbService?.StopAll();
-            _stickFfbStoppedForStandby = true;
-            _stickFfbPausedForGate = false;
+            _emergencyParked = true;
+            _activeTestBurst = InlineTestBurstKind.None;
+            _testBurstDurationSec = 0f;
+            _testBurstElapsedSec = 0f;
+            _testBurstActionTriggered = false;
+
+            // ISO 13850 §4.1.4: Transition active Transmitting into StoppingToFlat so the rig smoothly
+            // levels into Standby while E-Stop stays latched — clearing E-Stop alone NEVER restarts live motion!
+            if (_outputState == TelemetryOutputState.Transmitting)
+            {
+                _outputState = TelemetryOutputState.StoppingToFlat;
+                _flatSettleTimer = 0f;
+                Config.SimHub.OutputEnabled = true;
+            }
+
+            _impactDetector.Reset();
+            _udpSender.SignalDiscontinuity();
+
+            // Serialize FFB cut-off with the 100 Hz RunLoop so no in-flight ApplyCommand can re-energize the AB9 after E-STOP
+            lock (_ffbLock)
+            {
+                _stickFfbSynthesizer.Reset();
+                _stickFfbService?.SetEmergencyInhibit(true);
+                _stickFfbService?.StopAll();
+                _stickFfbStoppedForStandby = true;
+                _stickFfbPausedForGate = false;
+            }
         }
     }
 
@@ -355,13 +400,21 @@ public sealed class TelemetryEngine : IDisposable
             _emergencyParked = false;
             _activeFade = 0f;
             _idleStandbyTimer = 0f;
+            // ISO 13850 §4.1.4: Disengaging E-Stop NEVER auto-energizes live motion; if still StoppingToFlat
+            // it finishes leveling cleanly into Standby, requiring a deliberate START MOTION (EngageOutput).
+            if (_outputState == TelemetryOutputState.Transmitting)
+            {
+                _outputState = TelemetryOutputState.Standby;
+                Config.SimHub.OutputEnabled = false;
+            }
             if (_sources.TryGetValue(_activeMode, out var src) && src is SimulatorTelemetrySource sim)
                 sim.ResetToFlat();
             _udpSender.SignalDiscontinuity();
 
             lock (_ffbLock)
             {
-                _stickFfbService?.SetEmergencyInhibit(false);
+                if (!_emergencyParked)
+                    _stickFfbService?.SetEmergencyInhibit(false);
             }
         }
     }
@@ -427,14 +480,16 @@ public sealed class TelemetryEngine : IDisposable
         float.IsFinite(value) ? value : fallback;
 
     /// <summary>
-    /// Computes the dynamic park-to-flat shutdown deadline (1500..15000 ms) from live platform tilt,
+    /// Computes the dynamic park-to-flat shutdown deadline (1500..22000 ms) from live platform tilt,
     /// yaw heading distance, linear acceleration state, configured slew caps, and settle hold time
-    /// so low slew rates (e.g. 10-15 deg/s or 0.5 G/s) never truncate UDP return-to-flat mid-travel.
+    /// so even minimum legal slew rates (10 deg/s from 180 deg yaw = 19.8 s, or 0.5 G/s) never truncate return-to-flat.
     /// </summary>
     public int ComputeSafeStopTimeoutMs()
     {
         float maxTilt;
         float maxAccelG;
+        float liveRpm;
+        float liveSusp;
         lock (_stateLock)
         {
             float pitchDist = System.Math.Max(MathF.Abs(_latestProcessed.PitchDegrees), MathF.Abs(_pitchSlew.Value));
@@ -448,14 +503,23 @@ public sealed class TelemetryEngine : IDisposable
             float swayDist = System.Math.Max(MathF.Abs(_latestProcessed.LocalSwayMs2), MathF.Abs(_swaySlew.Value));
             float heaveDist = System.Math.Max(MathF.Abs(_latestProcessed.LocalHeaveMs2), MathF.Abs(_heaveSlew.Value));
             maxAccelG = System.Math.Max(System.Math.Max(surgeDist, swayDist), heaveDist) / GravityMs2;
+
+            liveRpm = System.Math.Max(_lastActiveDisplayRpm, _latestProcessed.SimHubEngineRpm ?? _latestProcessed.EngineRpm);
+            liveSusp = System.Math.Max(
+                System.Math.Max(_latestProcessed.SuspVelFL, _latestProcessed.SuspVelFR),
+                System.Math.Max(_latestProcessed.SuspVelRL, _latestProcessed.SuspVelRR));
         }
 
         float angleSlew = System.Math.Clamp(SanitizeFinite(Config.Tuning.MaxAngleSlewDegPerSec, 65f), 10f, MaxAllowedAngleSlewDegPerSec);
         float accelSlewG = System.Math.Clamp(SanitizeFinite(Config.Tuning.MaxAccelSlewGPerSec, 4.5f), 0.5f, MaxAllowedAccelSlewGPerSec);
+        float tactileDecayRate = System.Math.Clamp(SanitizeFinite(Config.Tactile.PauseIdleDecayRatePerSec, 8.0f), 1.5f, 30.0f);
         float angleSec = maxTilt / angleSlew;
         float accelSec = maxAccelG / accelSlewG;
-        float estimatedSeconds = 0.85f + System.Math.Max(angleSec, accelSec) + FlatSettleHoldSeconds + 0.60f;
-        return (int)System.Math.Clamp(MathF.Ceiling(estimatedSeconds * 1000f), 1500f, 15000f);
+        float rpmDecaySec = liveRpm > 10f ? MathF.Log(liveRpm / 10f) / tactileDecayRate : 0f;
+        float suspDecaySec = liveSusp > 0.001f ? MathF.Log(liveSusp / 0.001f) / tactileDecayRate : 0f;
+        float tactileDecaySec = System.Math.Max(rpmDecaySec, suspDecaySec);
+        float estimatedSeconds = 0.85f + System.Math.Max(System.Math.Max(angleSec, accelSec), tactileDecaySec) + FlatSettleHoldSeconds + 0.60f;
+        return (int)System.Math.Clamp(MathF.Ceiling(estimatedSeconds * 1000f), 1500f, 22000f);
     }
 
     public void Stop()
@@ -469,8 +533,9 @@ public sealed class TelemetryEngine : IDisposable
             if (_outputState == TelemetryOutputState.Transmitting)
                 BeginStopToFlat();
 
-            var deadline = DateTime.UtcNow.AddMilliseconds(ComputeSafeStopTimeoutMs());
-            while (_outputState != TelemetryOutputState.Standby && DateTime.UtcNow < deadline)
+            int timeoutMs = ComputeSafeStopTimeoutMs();
+            var sw = Stopwatch.StartNew();
+            while (_outputState != TelemetryOutputState.Standby && sw.ElapsedMilliseconds < timeoutMs)
             {
                 Thread.Sleep(25);
             }
@@ -487,6 +552,15 @@ public sealed class TelemetryEngine : IDisposable
         _cts.Dispose();
         _cts = null;
         _workerThread = null;
+
+        // MED-2 fix: unconditionally stop/unacquire infinite-duration DirectInput FFB effects whenever Stop() completes
+        lock (_ffbLock)
+        {
+            _stickFfbSynthesizer.Reset();
+            _stickFfbService?.StopAll();
+            _stickFfbStoppedForStandby = true;
+            _stickFfbPausedForGate = false;
+        }
 
         lock (_stateLock)
         {
@@ -707,10 +781,22 @@ public sealed class TelemetryEngine : IDisposable
                     }
                     break;
 
-                default: // AlwaysWhenStarted
+                case TelemetryOutputGateMode.AlwaysWhenStarted:
                     outputGateStatus = (raw.IsSessionRunning && raw.IsDataValid && !raw.IsSessionPaused)
                         ? "Active (Always On)"
                         : "Waiting for Source";
+                    break;
+
+                default: // Fail safe on corrupted enum values -> require game focus
+                    if (!gameFocused)
+                    {
+                        isOutputGatedPaused = true;
+                        outputGateStatus = "Paused — Game Not Focused";
+                    }
+                    else
+                    {
+                        outputGateStatus = "Active — Game Focused";
+                    }
                     break;
             }
         }
@@ -751,12 +837,12 @@ public sealed class TelemetryEngine : IDisposable
         float maxRollDeg = System.Math.Clamp(SanitizeFinite(tuning.MaxRollAngleDeg, 22f), 5f, MaxAllowedPitchRollDeg);
         bool applyRollFold = tuning.UseSpaceRollFolding && !raw.DirectStickAngles;
 
-        float rawPitch = finiteInputs ? raw.PitchDegrees : 0f;
-        float rawRoll = finiteInputs
-            ? (applyRollFold
-                ? MathF.Sin(raw.RollDegrees * AngleMath.DegToRad) * maxRollDeg
-                : raw.RollDegrees)
-            : 0f;
+        // MED-8 fix: UniversalMotionSafetyGuard already guaranteed finite Pitch/Roll and preserved the last clean
+        // attitude baseline on single-channel rate/accel NaN — pass directly without injecting a 0 deg LPF dip!
+        float rawPitch = raw.PitchDegrees;
+        float rawRoll = applyRollFold
+            ? MathF.Sin(raw.RollDegrees * AngleMath.DegToRad) * maxRollDeg
+            : raw.RollDegrees;
 
         // Layer 3: Low-pass EMA smoothing
         float pitchSmoothed = _pitchLp.Update(rawPitch, dt, cutoff);
@@ -881,8 +967,10 @@ public sealed class TelemetryEngine : IDisposable
             _boostSustainFade = System.Math.Max(0f, _boostSustainFade - dt / 0.14f);
         }
         float boostSustainSmooth = _boostSustainFade * _boostSustainFade * (3f - 2f * _boostSustainFade);
-        // 7.4 Hz physical actuator sweet spot (gives crisp ~1.3 mm continuous rumble instead of vanishing above 10 Hz!)
-        _boostVibPhase = (_boostVibPhase + TwoPi * 7.4f * dt) % TwoPi;
+        // 7.4 Hz physical actuator sweet spot with independent % TwoPi accumulators (ZERO modulo-wrap discontinuity on Sway!)
+        _boostVibPhasePrimary = (_boostVibPhasePrimary + TwoPi * 7.4f * dt) % TwoPi;
+        _boostVibPhaseHarmonic = (_boostVibPhaseHarmonic + TwoPi * (7.4f * 1.48f) * dt) % TwoPi;
+        _boostVibPhaseLateral = (_boostVibPhaseLateral + TwoPi * (7.4f * 0.83f) * dt) % TwoPi;
 
         // Fire 2 — Distinct Missile Launch (Motion Rig kick; ButtKicker damped impulse is synthesized independently in ButtKickerTactileSynthesizer)
         const float missileDuration = 0.42f;
@@ -897,7 +985,7 @@ public sealed class TelemetryEngine : IDisposable
             _missileCooldownTimer = 0.75f; // Discrete missile launcher reload cadence
         }
 
-        float missileStr = System.Math.Clamp(tuning.MissileLaunchStrength, 0f, 2f);
+        float missileStr = System.Math.Clamp(SanitizeFinite(tuning.MissileLaunchStrength, 0f), 0f, 2f);
         float missileSurgeMs2 = 0f;
         float missileHeaveMs2 = 0f;
         if (!isRacing && _missileLaunchTimer > 0.001f && active)
@@ -926,16 +1014,17 @@ public sealed class TelemetryEngine : IDisposable
         var activeEffects = ActiveOutputEffects.None;
 
         // Motion Rig: Engine RPM Vibration, Primary Gun Recoil, Missile Kick, Boost Kick, Afterburner Sustain, Drift/Skid Buffet
-        float gunRecoilSurgeMs2 = weaponFirePulse && tuning.WeaponRecoilMotionStrength > 0.01f
-            ? -3.8f * System.Math.Clamp(tuning.WeaponRecoilMotionStrength, 0f, 2f)
+        float weaponMotionStr = System.Math.Clamp(SanitizeFinite(tuning.WeaponRecoilMotionStrength, 0f), 0f, 2f);
+        float gunRecoilSurgeMs2 = weaponFirePulse && weaponMotionStr > 0.01f
+            ? -3.8f * weaponMotionStr
             : 0f;
-        if (!isRacing && raw.WeaponsFiring && active && tuning.WeaponRecoilMotionStrength > 0.01f && tuning.SurgeGain > 0.01f && gain > 0.01f)
+        if (!isRacing && raw.WeaponsFiring && active && weaponMotionStr > 0.01f && tuning.SurgeGain > 0.01f && gain > 0.01f)
             activeEffects |= ActiveOutputEffects.MotionGunRecoil;
         if (!isRacing && _missileLaunchTimer > 0.001f && active && missileStr > 0.01f && gain > 0.01f)
             activeEffects |= ActiveOutputEffects.MotionMissileKick;
 
         // Phase 1: Motion Rig Boost / Afterburner Ignition Kick (0.00s..0.15s)
-        float boostMotionStr = System.Math.Clamp(tuning.BoostMotionStrength, 0f, 2f);
+        float boostMotionStr = System.Math.Clamp(SanitizeFinite(tuning.BoostMotionStrength, 0f), 0f, 2f);
         float boostKickSurgeMs2 = 0f;
         if (active && boostMotionStr > 0.01f && _boostKickTimer > 0.001f)
         {
@@ -959,12 +1048,13 @@ public sealed class TelemetryEngine : IDisposable
         float boostSustainSurgeMs2 = 0f;
         float boostSustainHeaveMs2 = 0f;
         float boostSustainSwayMs2 = 0f;
+        float boostSustainAmp = 0f;
         if (!_emergencyParked && boostSustainMotionStr > 0.005f && boostSustainSmooth > 0.02f && gain > 0.005f)
         {
-            float sustainAmp = boostSustainMotionStr * boostSustainSmooth * gain;
+            boostSustainAmp = boostSustainMotionStr * boostSustainSmooth * gain;
             boostSustainSurgeMs2 = 1.60f * boostSustainMotionStr * boostSustainSmooth;
-            boostSustainHeaveMs2 = (MathF.Sin(_boostVibPhase) * 0.72f + MathF.Sin(_boostVibPhase * 1.48f) * 0.28f) * sustainAmp * 3.60f * heaveGain;
-            boostSustainSwayMs2 = MathF.Cos(_boostVibPhase * 0.83f) * sustainAmp * 2.00f * swayGain;
+            boostSustainHeaveMs2 = (MathF.Sin(_boostVibPhasePrimary) * 0.72f + MathF.Sin(_boostVibPhaseHarmonic) * 0.28f) * boostSustainAmp * 3.60f * heaveGain;
+            boostSustainSwayMs2 = MathF.Cos(_boostVibPhaseLateral) * boostSustainAmp * 2.00f * swayGain;
             if (active && (surgeGain > 0.01f || heaveGain > 0.01f || swayGain > 0.01f))
                 activeEffects |= ActiveOutputEffects.MotionBoostSustain;
         }
@@ -1047,7 +1137,8 @@ public sealed class TelemetryEngine : IDisposable
         // Layer 5: Hard per-axis slew-rate limiters across ALL 6DOF axes (mathematically prevents violent kicks!)
         float maxAngleSlew = System.Math.Clamp(SanitizeFinite(tuning.MaxAngleSlewDegPerSec, 65f), 10f, MaxAllowedAngleSlewDegPerSec);
         float maxRateSlew = maxAngleSlew * 4.0f;
-        float maxAccelSlewMs3 = System.Math.Clamp(SanitizeFinite(tuning.MaxAccelSlewGPerSec, 4.5f), 0.5f, MaxAllowedAccelSlewGPerSec) * GravityMs2;
+        float maxAccelSlewG = System.Math.Clamp(SanitizeFinite(tuning.MaxAccelSlewGPerSec, 4.5f), 0.5f, MaxAllowedAccelSlewGPerSec);
+        float maxAccelSlewMs3 = maxAccelSlewG * GravityMs2;
 
         float pitchOut = _pitchSlew.Update(pitchTarget, dt, maxAngleSlew);
         float rollOut = _rollSlew.Update(rollTarget, dt, maxAngleSlew);
@@ -1082,21 +1173,49 @@ public sealed class TelemetryEngine : IDisposable
         float swayOut = _swaySlew.Update(swayTarget, dt, maxAccelSlewMs3);
         float heaveOut = _heaveSlew.Update(heaveTarget, dt, maxAccelSlewMs3);
 
-        // Layer 5b: Slew-consistent, headroom-budgeted, C1 soft-knee Engine RPM + Afterburner Sustain micro-vibration.
-        // Scales strictly with the user's MaxAccelSlewGPerSec (never overrides low slew with a 9.2 G/s floor),
-        // preserves exact 1:1 linearity up to 75% of headroom, ducks smoothly near ±maxAccelMs2 to prevent flat-top
-        // clipping, and smoothly slews to 0 on pause/E-Stop.
-        float maxVibSlewMs3 = System.Math.Clamp(maxAccelSlewMs3 * 2.0f, maxAccelSlewMs3, 240f);
-        float slewSafeHeaveCap = System.Math.Min(MaxCombinedVibHeaveMs2, maxVibSlewMs3 / 58f);
-        float slewSafeSwayCap = System.Math.Min(MaxCombinedVibSwayMs2, maxVibSlewMs3 / 48f);
-        float heaveVibHeadroom = System.Math.Clamp(maxAccelMs2 - MathF.Abs(heaveOut), 0f, slewSafeHeaveCap);
-        float swayVibHeadroom = System.Math.Clamp(maxAccelMs2 - MathF.Abs(swayOut), 0f, slewSafeSwayCap);
+        // Layer 5b: Slew-consistent, exact-slope proportional AGC + C1 soft-knee Engine RPM & Afterburner Sustain micro-vibration (MED-1).
+        // - At low user MaxAccelSlewGPerSec (<= 1.5 G/s), vibration slew stays <= 1.0x base slew (combined <= 2.0x).
+        // - Proportional envelope AGC computes the exact instantaneous peak slope from turbineFreqHz & 7.4 Hz boost phase
+        //   BEFORE SoftKneeClamp so zero-crossing slopes stay strictly < maxVibSlewMs3 (zero trapezoid slew-clipping!)
+        //   while preserving full acceleration swell/dip dynamic range at default 4.5 G/s.
+        float vibSlewMult = 1.0f + System.Math.Clamp((maxAccelSlewG - 1.5f) / 2.0f, 0f, 1.5f);
+        float maxVibSlewMs3 = System.Math.Clamp(maxAccelSlewMs3 * vibSlewMult, maxAccelSlewMs3, 240f);
+        float rumbleHeavePeak = rigRumbleStr * 2.80f * heaveGain;
+        float boostHeavePeak = boostSustainAmp * 3.60f * heaveGain;
+        float rumbleSwayPeak = rigRumbleStr * 1.48f * swayGain;
+        float boostSwayPeak = boostSustainAmp * 2.00f * swayGain;
+
+        // Exact worst-case peak slopes (rad/s) for the primary+harmonic sinusoids
+        float rumbleHeaveOmega = TwoPi * System.Math.Max(1f, turbineFreqHz) * (0.72f + 0.28f * 1.45f);
+        const float boostHeaveOmega = TwoPi * 7.4f * (0.72f + 0.28f * 1.48f);
+        float rumbleSwayOmega = TwoPi * System.Math.Max(1f, turbineFreqHz) * 0.78f;
+        const float boostSwayOmega = TwoPi * 7.4f * 0.83f;
+
+        float estHeavePeak = rumbleHeavePeak + boostHeavePeak;
+        float estSwayPeak = rumbleSwayPeak + boostSwayPeak;
+        float estHeaveSlope = rumbleHeavePeak * rumbleHeaveOmega + boostHeavePeak * boostHeaveOmega;
+        float estSwaySlope = rumbleSwayPeak * rumbleSwayOmega + boostSwayPeak * boostSwayOmega;
+
+        float heaveVibHeadroom = System.Math.Clamp(maxAccelMs2 - MathF.Abs(heaveOut), 0f, MaxCombinedVibHeaveMs2);
+        float swayVibHeadroom = System.Math.Clamp(maxAccelMs2 - MathF.Abs(swayOut), 0f, MaxCombinedVibSwayMs2);
+
+        float heaveAgc = 1.0f;
+        if (estHeaveSlope > maxVibSlewMs3 * 0.96f && estHeaveSlope > 1e-4f)
+            heaveAgc = System.Math.Min(heaveAgc, (maxVibSlewMs3 * 0.96f) / estHeaveSlope);
+        if (estHeavePeak > heaveVibHeadroom * 0.96f && estHeavePeak > 1e-4f)
+            heaveAgc = System.Math.Min(heaveAgc, (heaveVibHeadroom * 0.96f) / estHeavePeak);
+
+        float swayAgc = 1.0f;
+        if (estSwaySlope > maxVibSlewMs3 * 0.96f && estSwaySlope > 1e-4f)
+            swayAgc = System.Math.Min(swayAgc, (maxVibSlewMs3 * 0.96f) / estSwaySlope);
+        if (estSwayPeak > swayVibHeadroom * 0.96f && estSwayPeak > 1e-4f)
+            swayAgc = System.Math.Min(swayAgc, (swayVibHeadroom * 0.96f) / estSwayPeak);
 
         float combinedHeaveVibTarget = heaveVibHeadroom > 0.01f
-            ? SlewRateLimiter.SoftKneeClamp(rumbleHeaveMs2 + boostSustainHeaveMs2, heaveVibHeadroom, 0.78f)
+            ? SlewRateLimiter.SoftKneeClamp((rumbleHeaveMs2 + boostSustainHeaveMs2) * heaveAgc, heaveVibHeadroom, 0.85f)
             : 0f;
         float combinedSwayVibTarget = swayVibHeadroom > 0.01f
-            ? SlewRateLimiter.SoftKneeClamp(rumbleSwayMs2 + boostSustainSwayMs2, swayVibHeadroom, 0.78f)
+            ? SlewRateLimiter.SoftKneeClamp((rumbleSwayMs2 + boostSustainSwayMs2) * swayAgc, swayVibHeadroom, 0.85f)
             : 0f;
 
         float postHeaveVib = _vibHeaveSlew.Update(combinedHeaveVibTarget, dt, maxVibSlewMs3);
@@ -1118,34 +1237,31 @@ public sealed class TelemetryEngine : IDisposable
             Interlocked.Increment(ref _safetyInterventionCount);
         }
 
-        // Complete graceful StoppingToFlat once every axis (including Yaw and micro-vibrations) has reached flat 0.0 and settled
-        if (stoppingToFlat)
-        {
-            bool isFlat =
-                _activeFade <= 0.0001f &&
-                MathF.Abs(pitchOut) < 0.05f &&
-                MathF.Abs(rollOut) < 0.05f &&
-                MathF.Abs(AngleMath.ShortestAngleDeltaDeg(yawOut, 0f)) < 0.25f &&
-                MathF.Abs(surgeOut) < 0.05f &&
-                MathF.Abs(swayOut) < 0.05f &&
-                MathF.Abs(heaveOut) < 0.05f;
-
-            if (isFlat)
-            {
-                _flatSettleTimer += dt;
-                if (_flatSettleTimer >= FlatSettleHoldSeconds)
-                {
-                    _outputState = TelemetryOutputState.Standby;
-                    Config.SimHub.OutputEnabled = false;
-                }
-            }
-        }
-
         // ── Cockpit Haptics / ButtKicker / ShakeIt Synthesis (Centralized Hardware-Safe DSP) ──
+        // Evaluated BEFORE StoppingToFlat completion so slow custom PauseIdleDecayRatePerSec finishes decaying
+        // cleanly to 0 before the final flat paused UDP packet is emitted (MED-NEW-4).
         float displayRpmMax = raw.EngineMaxRpm > 0f ? raw.EngineMaxRpm : 10000f;
-        float displayRpm = active && raw.EngineRpm > 0f
-            ? System.Math.Clamp(raw.EngineRpm * smoothFade, 0f, displayRpmMax)
-            : 0f;
+        float displayRpm;
+        if (active && raw.EngineRpm > 0f)
+        {
+            displayRpm = System.Math.Clamp(raw.EngineRpm * smoothFade, 0f, displayRpmMax);
+            _lastActiveDisplayRpm = displayRpm;
+        }
+        else if (_lastActiveDisplayRpm > 0f)
+        {
+            // MED-3 fix: smoothly decay EngineRpm at the exact same PauseIdleDecayRatePerSec as ButtKickerTactileSynthesizer
+            // so SimHub ShakeIt / dashboard RPM channels never experience a frame-0 hard step on pause, focus-loss, or E-Stop!
+            float rpmDecayRate = System.Math.Clamp(SanitizeFinite(Config.Tactile.PauseIdleDecayRatePerSec, 8.0f), 1.5f, 30.0f);
+            _lastActiveDisplayRpm *= MathF.Exp(-rpmDecayRate * dt);
+            if (_lastActiveDisplayRpm < 10f)
+                _lastActiveDisplayRpm = 0f;
+            displayRpm = _lastActiveDisplayRpm;
+        }
+        else
+        {
+            displayRpm = 0f;
+            _lastActiveDisplayRpm = 0f;
+        }
 
         var tactileInput = new ButtKickerSynthesizerInput(
             Raw: raw,
@@ -1165,6 +1281,36 @@ public sealed class TelemetryEngine : IDisposable
         var tactile = _tactileSynthesizer.Step(tactileInput, tuning, Config.Impact, Config.Tactile, dt);
         activeEffects |= tactile.ActiveEffects;
 
+        // Complete graceful StoppingToFlat once every motion axis (including Yaw, angular rates, micro-vibrations)
+        // AND tactile/RPM channels have reached flat/silent 0.0 and settled.
+        if (stoppingToFlat)
+        {
+            bool isFlat =
+                _activeFade <= 0.0001f &&
+                !tactile.IsDecayingToSilent &&
+                displayRpm <= 10f &&
+                MathF.Abs(pitchOut) < 0.05f &&
+                MathF.Abs(rollOut) < 0.05f &&
+                MathF.Abs(AngleMath.ShortestAngleDeltaDeg(yawOut, 0f)) < 0.25f &&
+                MathF.Abs(pitchRateOut) <= 0.5f &&
+                MathF.Abs(rollRateOut) <= 0.5f &&
+                MathF.Abs(yawRateOut) <= 0.5f &&
+                MathF.Abs(surgeOut) < 0.05f &&
+                MathF.Abs(swayOut) < 0.05f &&
+                MathF.Abs(heaveOut) < 0.05f;
+
+            if (isFlat)
+            {
+                _flatSettleTimer += dt;
+                if (_flatSettleTimer >= FlatSettleHoldSeconds)
+                {
+                    _activeTestBurst = InlineTestBurstKind.None;
+                    _outputState = TelemetryOutputState.Standby;
+                    Config.SimHub.OutputEnabled = false;
+                }
+            }
+        }
+
         bool absPulse = tactile.AbsPulse;
         float suspFL = tactile.SuspVelFL;
         float suspFR = tactile.SuspVelFR;
@@ -1176,18 +1322,27 @@ public sealed class TelemetryEngine : IDisposable
             ? (string.IsNullOrWhiteSpace(raw.Gear) ? "1" : raw.Gear)
             : (tuning.EnableBoostGearKick && tuning.BoostShakerIntensity > 0.01f && raw.BoostActive && active ? "2" : "1");
 
-        string statusMsg = stoppingToFlat
-            ? "Parking platform smoothly to flat level..."
-            : (_emergencyParked
-                ? "SOFT E-STOP ACTIVE — Rig Parked at Neutral"
+        string statusMsg = _emergencyParked
+            ? (stoppingToFlat ? "SOFT E-STOP ACTIVE — Leveling Rig to Neutral..." : "SOFT E-STOP ACTIVE — Rig Parked at Neutral")
+            : (stoppingToFlat
+                ? "Parking platform smoothly to flat level..."
                 : (isOutputGatedPaused ? outputGateStatus : raw.StatusMessage));
+
+        bool stillDecayingSession =
+            _activeFade > 0.0001f ||
+            tactile.IsDecayingToSilent ||
+            MathF.Abs(pitchOut) > 0.05f ||
+            MathF.Abs(rollOut) > 0.05f ||
+            MathF.Abs(surgeOut) > 0.05f ||
+            MathF.Abs(swayOut) > 0.05f ||
+            MathF.Abs(heaveOut) > 0.05f;
 
         var processedFrame = raw with
         {
             StatusMessage = statusMsg,
             OutputGateStatus = outputGateStatus,
             IsOutputGatedPaused = isOutputGatedPaused,
-            IsSessionRunning = stoppingToFlat || raw.IsSessionRunning,
+            IsSessionRunning = stoppingToFlat || raw.IsSessionRunning || stillDecayingSession,
             IsSessionPaused = !stoppingToFlat && (raw.IsSessionPaused || _emergencyParked || isOutputGatedPaused),
             YawDegrees = yawOut,
             PitchDegrees = pitchOut,
@@ -1253,8 +1408,8 @@ public sealed class TelemetryEngine : IDisposable
         float maxRpm = raw.EngineMaxRpm > 0f ? raw.EngineMaxRpm : 10000f;
         bool isRacing = raw.Genre.IsGroundVehicle();
 
-        // Start every inline test preview from a strictly neutral, level, non-stale base frame so clicking a test button
-        // while the game is unfocused or frozen at a steep angle NEVER lurches the rig toward a stale attitude!
+        // Start every inline test preview from a strictly neutral, level, non-stale base frame (including 0 Throttle/Brake/RPM/Speed)
+        // so clicking a test button while the game is unfocused or frozen NEVER lurches toward stale attitude or frozen full throttle!
         TelemetryFrame neutralBase = raw with
         {
             IsSessionRunning = true,
@@ -1271,7 +1426,12 @@ public sealed class TelemetryEngine : IDisposable
             LocalSurgeMs2 = 0f,
             LocalSwayMs2 = 0f,
             LocalHeaveMs2 = 0f,
+            Throttle = 0f,
+            Brake = 0f,
+            EngineRpm = 0f,
+            SpeedKmh = 0f,
             CrashImpact = 0f,
+            ShiftKickImpulse = 0f,
             HitImpactIntensity = 0f,
             OffRoadIntensity = 0f,
             SkidIntensity = 0f,
@@ -1618,6 +1778,9 @@ public sealed class TelemetryEngine : IDisposable
 
         while (!ct.IsCancellationRequested)
         {
+            // HIGH-3 fix: modifier-agnostic 100 Hz hardware F12 E-Stop monitor (works during Shift+F12 & fullscreen overlays!)
+            PollHardwareEmergencyStop();
+
             int targetHz = System.Math.Clamp(Config.SimHub.TargetHz, 60, 200);
             double frameInterval = 1.0 / targetHz;
 
@@ -1670,10 +1833,14 @@ public sealed class TelemetryEngine : IDisposable
 
             UpdateLatestTraceStickFfb(ffbCmd);
 
-            // Transmit during Transmitting AND StoppingToFlat (including the final flat frame)
+            // Transmit during Transmitting AND StoppingToFlat (force-sending the final flat/paused transition frame!)
             if (stateBefore != TelemetryOutputState.Standby)
             {
-                _udpSender.Send(processed, Config.SimHub);
+                bool isFinalFlatTransition = _outputState == TelemetryOutputState.Standby;
+                _udpSender.Send(
+                    isFinalFlatTransition ? processed with { IsSessionPaused = true } : processed,
+                    Config.SimHub,
+                    forceSend: isFinalFlatTransition);
             }
 
             lock (_stateLock)
@@ -1788,6 +1955,7 @@ public sealed class TelemetryEngine : IDisposable
         _idleStandbyTimer = 0f;
         _throttleDynamicMod = 0f;
         _hasPrevThrottleForRumble = false;
+        _lastActiveDisplayRpm = 0f;
         _tactileSynthesizer.Reset();
         _universalSafetyGuard.Reset();
     }

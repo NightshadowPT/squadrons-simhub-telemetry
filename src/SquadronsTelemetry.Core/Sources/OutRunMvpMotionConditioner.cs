@@ -266,18 +266,26 @@ public sealed class OutRunMvpMotionConditioner
         }
         else
         {
-            // Paused / attract / zero-speed / stale stream: stop active transient pulses & decay smoothly to 0.0
+            // Paused / attract / zero-speed / stale stream: stop active transient pulses,
+            // decay smoothly to 0.0, and drop derivative history so resume re-anchors cleanly without spikes.
             _crashPulseElapsed = -1f;
             _shiftKickElapsed = -1f;
         }
 
-        // Update edge-detection history when stream is fresh
-        if (streamFresh)
+        // Update edge-detection history ONLY while gateActive (fresh, in-game, unpaused, moving)
+        // so stale gaps or pauses never divide (newSpeed - stalePrevSpeed)/dt or fire phantom shift kicks on resume!
+        if (gateActive)
         {
-            _prevSpeed = sample.InGame && !sample.Paused ? speed : 0f;
+            _prevSpeed = speed;
             _prevGearHigh = sample.GearHigh;
             _prevCrashFlag = sample.CrashFlag;
             _hasPrevSample = true;
+        }
+        else
+        {
+            _hasPrevSample = false;
+            _prevSpeed = 0f;
+            _prevCrashFlag = sample.CrashFlag;
         }
 
         // ── Conditioning Stage (Low-Pass Exponential Smoothing -> Slew-Rate Limiter -> Hard Clamp & Global Gain) ──

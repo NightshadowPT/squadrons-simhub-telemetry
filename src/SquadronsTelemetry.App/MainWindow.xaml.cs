@@ -59,10 +59,9 @@ public partial class MainWindow : Window
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(WndProc);
         _vm.AttachWindowHandle(hwnd);
-        if (_globalHotkey.TryRegister(hwnd))
-        {
-            _vm.SetGlobalHotkeyLabel(_globalHotkey.ActiveHotkeyLabel);
-        }
+        _globalHotkey.TryRegister(hwnd);
+        _vm.SetGlobalHotkeyLabel(_globalHotkey.ActiveHotkeyLabel);
+        _vm.SetEmergencyStopHotkeyStatus(_globalHotkey.ActiveEmergencyStopHotkeyLabel, _globalHotkey.IsEmergencyStopRegistered, _globalHotkey.IsEmergencyStopFallback);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

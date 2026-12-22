@@ -14,9 +14,6 @@ public sealed class TransformKinematics
     private Vector3 _prevPos;
     private Vector3 _prevLocalVel;
     private Quaternion _prevQuat = Quaternion.Identity;
-    private float _prevPitchDeg;
-    private float _prevYawDeg;
-    private float _prevRollDeg;
     private float _stationarySeconds;
 
     public void Reset()
@@ -25,9 +22,6 @@ public sealed class TransformKinematics
         _prevPos = Vector3.Zero;
         _prevLocalVel = Vector3.Zero;
         _prevQuat = Quaternion.Identity;
-        _prevPitchDeg = 0f;
-        _prevYawDeg = 0f;
-        _prevRollDeg = 0f;
         _stationarySeconds = 0f;
     }
 
@@ -162,9 +156,6 @@ public sealed class TransformKinematics
             _prevPos = worldPos;
             _prevLocalVel = Vector3.Zero;
             _prevQuat = quat;
-            _prevPitchDeg = pitchDeg;
-            _prevYawDeg = yawDeg;
-            _prevRollDeg = rollDeg;
             _stationarySeconds = 0f;
 
             return new TelemetryFrame
@@ -211,16 +202,33 @@ public sealed class TransformKinematics
             ? Vector3.Zero
             : (localVel - _prevLocalVel) / dt;
 
-        float pitchRate = isSpike ? 0f : AngleMath.ShortestAngleDeltaDeg(pitchDeg, _prevPitchDeg) / dt;
-        float yawRate = isSpike ? 0f : AngleMath.ShortestAngleDeltaDeg(yawDeg, _prevYawDeg) / dt;
-        float rollRate = isSpike ? 0f : AngleMath.ShortestAngleDeltaDeg(rollDeg, _prevRollDeg) / dt;
+        // Gimbal-lock-free body-frame angular velocity from relative quaternion dq = conj(_prevQuat) * quat
+        // (completely immune to ±90 deg vertical-loop Euler roll/yaw 180 deg flips!).
+        float pitchRate = 0f;
+        float yawRate = 0f;
+        float rollRate = 0f;
+        if (!isSpike && !isPaused)
+        {
+            Quaternion dq = Quaternion.Normalize(Quaternion.Conjugate(_prevQuat) * quat);
+            if (dq.W < 0f)
+                dq = new Quaternion(-dq.X, -dq.Y, -dq.Z, -dq.W);
+
+            float halfAngle = MathF.Acos(System.Math.Clamp(dq.W, 0f, 1f));
+            float sinHalf = MathF.Sin(halfAngle);
+            float scale = (sinHalf > 1e-5f ? (2.0f * halfAngle / sinHalf) : 2.0f) * AngleMath.RadToDeg / dt;
+
+            pitchRate = dq.X * scale;
+            yawRate = dq.Y * scale;
+            rollRate = -dq.Z * scale;
+
+            if (profile.InvertPitch) pitchRate = -pitchRate;
+            if (profile.InvertRoll) rollRate = -rollRate;
+            if (profile.InvertYaw) yawRate = -yawRate;
+        }
 
         _prevPos = worldPos;
         _prevLocalVel = isSpike ? Vector3.Zero : localVel;
         _prevQuat = quat;
-        _prevPitchDeg = pitchDeg;
-        _prevYawDeg = yawDeg;
-        _prevRollDeg = rollDeg;
 
         float speedMps = localVel.Length();
         float speedKmh = speedMps * 3.6f;

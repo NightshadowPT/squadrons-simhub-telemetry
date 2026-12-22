@@ -518,7 +518,7 @@ public sealed class StickFfbSynthesizer
             _smoothLoadY = SanitizeFinite(_smoothLoadY) * (1f - alpha);
         }
 
-        // Apply master gain & strict always-active composite hardware torque ceiling (<= 0.85 across all 3 slots)
+        // Apply master gain & strict always-active composite hardware torque ceiling (<= 0.75 / 9.0 Nm across all 3 slots)
         var rawCmd = new StickFfbCommand
         {
             ConstantForceX = SanitizeFinite(cfX) * master,

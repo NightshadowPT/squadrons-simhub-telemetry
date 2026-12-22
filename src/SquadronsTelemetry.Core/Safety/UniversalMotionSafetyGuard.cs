@@ -48,6 +48,9 @@ public sealed class UniversalMotionSafetyGuard
     private float _prevRollDeg;
     private float _prevYawDeg;
     private bool _pendingAttitudeJump;
+    private float _pendingPitchDeg;
+    private float _pendingRollDeg;
+    private float _pendingYawDeg;
     private TelemetrySourceMode _prevSourceMode;
 
     private bool _crashLatched;
@@ -69,6 +72,9 @@ public sealed class UniversalMotionSafetyGuard
         _prevRollDeg = 0f;
         _prevYawDeg = 0f;
         _pendingAttitudeJump = false;
+        _pendingPitchDeg = 0f;
+        _pendingRollDeg = 0f;
+        _pendingYawDeg = 0f;
         _prevSourceMode = TelemetrySourceMode.Idle;
         _crashLatched = false;
         _crashCooldownTimer = 0f;
@@ -89,6 +95,9 @@ public sealed class UniversalMotionSafetyGuard
         _prevRollDeg = 0f;
         _prevYawDeg = 0f;
         _pendingAttitudeJump = false;
+        _pendingPitchDeg = 0f;
+        _pendingRollDeg = 0f;
+        _pendingYawDeg = 0f;
     }
 
     private static bool IsSaneFloat(float value, float maxAbs)
@@ -133,7 +142,10 @@ public sealed class UniversalMotionSafetyGuard
         float heave = SanitizeBounded(raw.LocalHeaveMs2, MaxSanityAccelMs2);
         float crashIn = System.Math.Clamp(Sanitize(raw.CrashImpact), 0f, 1f);
         float hitIn = System.Math.Clamp(Sanitize(raw.HitImpactIntensity), 0f, 1f);
-        double packetAge = Sanitize(raw.PacketAgeSeconds, 0.0);
+        // LOW-5 fix: non-finite PacketAgeSeconds fails safe to STALE instead of fresh 0.0 s!
+        double packetAge = double.IsFinite(raw.PacketAgeSeconds)
+            ? System.Math.Max(0.0, raw.PacketAgeSeconds)
+            : StaleHookThresholdSeconds + 1.0;
 
         // 2) Universal Stale-Hook Stream Guard: protects ALL non-local sources (including any future TelemetrySourceMode!)
         bool isLocalSyntheticSource = raw.SourceMode is
@@ -148,8 +160,8 @@ public sealed class UniversalMotionSafetyGuard
         if (isStaleStream)
             safetyEngaged = true;
 
-        // 3) Universal Attitude Discontinuity Guard (with 1-frame glitch persistence rejection, dt-scaled aerobatic tolerance,
-        //    vertical-loop gimbal-lock exemption |pitch| > 75°, and 1-frame Yaw teleport detection)
+        // 3) Universal Attitude Discontinuity Guard (with coherent 2-frame glitch rejection, dt-scaled aerobatic tolerance,
+        //    cosine vertical-loop gimbal-lock exemption |cos(pitch)| < 0.2588, and 1-frame Yaw teleport detection)
         bool discontinuity = raw.DiscontinuityTriggered || hasNonFinite;
         if (raw.SourceMode != _prevSourceMode)
         {
@@ -173,7 +185,10 @@ public sealed class UniversalMotionSafetyGuard
                 float dRoll = MathF.Abs(AngleMath.ShortestAngleDeltaDeg(roll, _prevRollDeg));
                 float dYaw = MathF.Abs(AngleMath.ShortestAngleDeltaDeg(yaw, _prevYawDeg));
 
-                bool nearVerticalGimbal = MathF.Abs(pitch) > 75f || MathF.Abs(_prevPitchDeg) > 75f;
+                // MED-4 fix: cosine check matches true ±90 deg (mod 180 deg) gimbal zones and never exempts wrapped 355° / 180°!
+                bool nearVerticalGimbal =
+                    MathF.Abs(MathF.Cos(pitch * AngleMath.DegToRad)) < 0.2588f ||
+                    MathF.Abs(MathF.Cos(_prevPitchDeg * AngleMath.DegToRad)) < 0.2588f;
                 float pitchLimit = MaxSingleFramePitchJumpDeg + 150f * dt;
                 float rollLimit = MaxSingleFrameRollJumpDeg + 260f * dt;
                 float yawLimit = MaxSingleFrameYawJumpDeg + 260f * dt;
@@ -190,20 +205,44 @@ public sealed class UniversalMotionSafetyGuard
 
                     if (!_pendingAttitudeJump)
                     {
-                        // 1-frame glitch filter: hold prior valid attitude for 1 frame so a single corrupt sample
-                        // cannot kick _pitchLp/_rollLp OR trigger a second discontinuity on the recovery frame!
+                        // 1-frame glitch filter: record candidate attitude and hold prior valid attitude for 1 frame
                         _pendingAttitudeJump = true;
+                        _pendingPitchDeg = pitch;
+                        _pendingRollDeg = roll;
+                        _pendingYawDeg = yaw;
                         pitch = _prevPitchDeg;
                         roll = _prevRollDeg;
                         yaw = _prevYawDeg;
                     }
                     else
                     {
-                        // Jump persisted for 2 consecutive frames -> genuine respawn/teleport: accept new baseline cleanly
-                        _pendingAttitudeJump = false;
-                        _prevPitchDeg = pitch;
-                        _prevRollDeg = roll;
-                        _prevYawDeg = yaw;
+                        // MED-5 + NEW-LOW-3 fix: only accept as genuine respawn/teleport if frame 2 is coherent with frame 1's candidate!
+                        // Check gimbal proximity against _pendingPitchDeg (not _prevPitchDeg) so leaving a vertical loop cannot exempt incoherent roll/yaw.
+                        bool nearPendingGimbal =
+                            MathF.Abs(MathF.Cos(pitch * AngleMath.DegToRad)) < 0.2588f ||
+                            MathF.Abs(MathF.Cos(_pendingPitchDeg * AngleMath.DegToRad)) < 0.2588f;
+                        bool coherentWithPending =
+                            MathF.Abs(AngleMath.ShortestAngleDeltaDeg(pitch, _pendingPitchDeg)) <= pitchLimit &&
+                            (nearPendingGimbal ||
+                             (MathF.Abs(AngleMath.ShortestAngleDeltaDeg(roll, _pendingRollDeg)) <= rollLimit &&
+                              MathF.Abs(AngleMath.ShortestAngleDeltaDeg(yaw, _pendingYawDeg)) <= yawLimit));
+
+                        if (coherentWithPending)
+                        {
+                            _pendingAttitudeJump = false;
+                            _prevPitchDeg = pitch;
+                            _prevRollDeg = roll;
+                            _prevYawDeg = yaw;
+                        }
+                        else
+                        {
+                            _pendingPitchDeg = pitch;
+                            _pendingRollDeg = roll;
+                            _pendingYawDeg = yaw;
+                            pitch = _prevPitchDeg;
+                            roll = _prevRollDeg;
+                            yaw = _prevYawDeg;
+                        }
                     }
                 }
                 else
@@ -264,7 +303,11 @@ public sealed class UniversalMotionSafetyGuard
         else
         {
             if (crashIn < CrashRearmThreshold)
+            {
+                // MED-6 fix: end active impulse on release so pulsed 1 -> 0 -> 1 inside 650 ms cannot bypass cooldown!
                 _crashLatched = false;
+                _crashImpulseActive = false;
+            }
 
             if (crashIn >= CrashTriggerThreshold)
             {
@@ -329,10 +372,15 @@ public sealed class UniversalMotionSafetyGuard
                     crashOut = System.Math.Min(crashIn, ceiling);
                 }
             }
+            else if (_crashCooldownTimer > 0f || _crashLatched)
+            {
+                // MED-6 fix: prevent [0.08, 0.12) residual inputs from jumping back up after impulse expiry during cooldown
+                crashOut = 0f;
+            }
         }
 
-        // 5) Universal Raw-Hook HitImpactIntensity Cooldown (650 ms) & Sustained-Slam Guard (HIGH-9)
-        // Allows discrete impacts up to 120 ms full hold + smooth 160 ms decay, then suppresses sustained hit=1.0 slams!
+        // 5) Universal Raw-Hook HitImpactIntensity Cooldown (650 ms) & Sustained-Slam Guard (HIGH-9, MED-6)
+        // Allows discrete impacts up to 120 ms full hold + smooth 160 ms decay, then suppresses sustained or pulsed hit slams!
         if (_hitCooldownTimer > 0f)
             _hitCooldownTimer = System.Math.Max(0f, _hitCooldownTimer - dt);
 
@@ -348,7 +396,11 @@ public sealed class UniversalMotionSafetyGuard
         else
         {
             if (hitIn < CrashRearmThreshold)
+            {
+                // MED-6 fix: end active impulse on release so pulsed 1 -> 0 -> 1 inside 650 ms cannot bypass cooldown!
                 _hitLatched = false;
+                _hitImpulseActive = false;
+            }
 
             if (hitIn >= CrashTriggerThreshold)
             {
@@ -385,7 +437,7 @@ public sealed class UniversalMotionSafetyGuard
                 }
                 else
                 {
-                    // Sustained multi-frame raw hook hit=1.0 slam suppressed!
+                    // Sustained or pulsed raw hook hit slam within 650 ms cooldown suppressed!
                     hitOut = 0f;
                     safetyEngaged = true;
                 }
@@ -398,10 +450,22 @@ public sealed class UniversalMotionSafetyGuard
                     _hitImpulseActive = false;
                     hitOut = 0f;
                 }
+                else if (_hitImpulseElapsed > HitFullHoldSeconds)
+                {
+                    // MED-6 fix: strictly monotonic decay ceiling across [0.08, 0.12) (no ~2x upward step!)
+                    float tNorm = (_hitImpulseElapsed - HitFullHoldSeconds) / (HitImpulseWindowSeconds - HitFullHoldSeconds);
+                    float ceiling = _hitPeakValue * MathF.Exp(-3.5f * tNorm);
+                    hitOut = System.Math.Min(hitIn, ceiling);
+                }
                 else
                 {
                     hitOut = hitIn;
                 }
+            }
+            else if (_hitCooldownTimer > 0f || _hitLatched)
+            {
+                // MED-6 fix: prevent [0.08, 0.12) residual inputs from jumping back up after impulse expiry during cooldown
+                hitOut = 0f;
             }
         }
 

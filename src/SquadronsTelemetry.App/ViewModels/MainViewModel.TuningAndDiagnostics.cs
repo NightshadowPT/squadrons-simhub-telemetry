@@ -170,13 +170,19 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>
-    /// Enforces ISO 13850 deliberate E-Stop reset: clicking a Test button NEVER silently clears Soft E-Stop.
+    /// Enforces ISO 13850 deliberate E-Stop reset and StoppingToFlat interlock: clicking a Test button
+    /// NEVER silently clears Soft E-Stop or fires actuators while the rig is leveling to flat.
     /// </summary>
     private bool EnsureNotEmergencyParkedForTest()
     {
         if (_engine.IsEmergencyParked)
         {
-            SaveBanner = "SOFT E-STOP ACTIVE — Click 'CLEAR PARK (SOFT RESUME)' before running effect tests.";
+            SaveBanner = "SOFT E-STOP ACTIVE — Click 'CLEAR E-STOP (STANDBY)' before running effect tests.";
+            return false;
+        }
+        if (_engine.OutputState == TelemetryOutputState.StoppingToFlat)
+        {
+            SaveBanner = "LEVELING RIG — Wait until Standby finishes before running effect tests.";
             return false;
         }
         return true;
@@ -393,12 +399,7 @@ public sealed partial class MainViewModel
         SaveBanner = $"Conservative safe defaults restored for {GetActiveTuningProfileDisplayName()}";
     }
 
-    private NormalizedScreenRect? GetActiveGameShieldRegion()
-    {
-        return Config.Impact.PerGameShieldRegions.TryGetValue(_selectedGameProfile.Id, out var rect) && rect.IsValid
-            ? rect
-            : null;
-    }
+    private NormalizedScreenRect? GetActiveGameShieldRegion() => _cachedActiveShieldRegion;
 
     private void PickShieldRegion()
     {
@@ -414,6 +415,7 @@ public sealed partial class MainViewModel
             if (ok == true && picker.SelectedRegion is { IsValid: true } rect)
             {
                 Config.Impact.PerGameShieldRegions[_selectedGameProfile.Id] = rect;
+                SyncActiveFocusAndShieldSnapshots();
                 _engine.ImpactDetector.Screen.ResetShieldTracker();
                 FlushAutosaveNow();
                 OnPropertyChanged(nameof(ImpactShieldRegionSummary));
@@ -433,6 +435,7 @@ public sealed partial class MainViewModel
     private void ClearShieldRegion()
     {
         Config.Impact.PerGameShieldRegions.Remove(_selectedGameProfile.Id);
+        SyncActiveFocusAndShieldSnapshots();
         _engine.ImpactDetector.Screen.ResetShieldTracker();
         FlushAutosaveNow();
         OnPropertyChanged(nameof(ImpactShieldRegionSummary));

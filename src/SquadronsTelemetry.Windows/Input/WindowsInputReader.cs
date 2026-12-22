@@ -115,7 +115,15 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     private readonly DirectInputButtonHub _diHub = new();
     private readonly SquadronsTelemetry.Core.Safety.ShortcutModifierGuard _shortcutGuard = new();
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+    private readonly Func<bool>? _isGameFocused;
     private float _keyboardThrottle = 0.5f;
+
+    public WindowsInputReader(Func<bool>? isGameFocused = null)
+    {
+        _isGameFocused = isGameFocused;
+    }
+
+    private bool IsKeyboardInputAllowed() => _isGameFocused == null || _isGameFocused();
 
     public void SetWindowHandle(IntPtr hwnd) => _diHub.SetWindowHandle(hwnd);
 
@@ -261,22 +269,24 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
 
                 // Check custom bound keyboard keys (always active when an action is explicitly bound to a keyboard key,
                 // or whenever "Allow Keyboard Action Keys & Fallback" is enabled alongside a HOTAS!)
-                if (IsActionKeyActive(bindings.PrimaryFireButton, bindings.PrimaryFireKeyVk, bindings.UseKeyboardFallback))
+                // Hoist synchronous Win32 focus check once per frame (avoids 4x redundant OpenProcess/GetForegroundWindow calls)
+                bool hotasKbAllowed = IsKeyboardInputAllowed();
+                if (IsActionKeyActive(bindings.PrimaryFireButton, bindings.PrimaryFireKeyVk, bindings.UseKeyboardFallback, hotasKbAllowed))
                 {
                     fire1 = true;
                     pressedList.Add(HotasBindingSettings.FormatVirtualKeyName(bindings.PrimaryFireKeyVk));
                 }
-                if (IsActionKeyActive(bindings.BoostButton, bindings.BoostKeyVk, bindings.UseKeyboardFallback))
+                if (IsActionKeyActive(bindings.BoostButton, bindings.BoostKeyVk, bindings.UseKeyboardFallback, hotasKbAllowed))
                 {
                     boost = true;
                     pressedList.Add(HotasBindingSettings.FormatVirtualKeyName(bindings.BoostKeyVk));
                 }
-                if (IsActionKeyActive(bindings.DriftButton, bindings.DriftKeyVk, bindings.UseKeyboardFallback))
+                if (IsActionKeyActive(bindings.DriftButton, bindings.DriftKeyVk, bindings.UseKeyboardFallback, hotasKbAllowed))
                 {
                     drift = true;
                     pressedList.Add(HotasBindingSettings.FormatVirtualKeyName(bindings.DriftKeyVk));
                 }
-                if (IsActionKeyActive(bindings.AuxFireButton, bindings.AuxFireKeyVk, bindings.UseKeyboardFallback))
+                if (IsActionKeyActive(bindings.AuxFireButton, bindings.AuxFireKeyVk, bindings.UseKeyboardFallback, hotasKbAllowed))
                 {
                     fire2 = true;
                     pressedList.Add(HotasBindingSettings.FormatVirtualKeyName(bindings.AuxFireKeyVk));
@@ -364,6 +374,7 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         {
             try
             {
+                bool kbAllowed = IsKeyboardInputAllowed();
                 double nowSec = _clock.Elapsed.TotalSeconds;
                 bool altDown = IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5);
                 bool ctrlDown = IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3);
@@ -371,7 +382,10 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                 bool shiftDown = IsKeyDown(0x10) || IsKeyDown(0xA0) || IsKeyDown(0xA1);
                 bool tabDown = IsKeyDown(0x09);
 
-                bool anySystemShortcutHeld = _shortcutGuard.UpdateFrame(altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
+                // Always update ShortcutModifierGuard even when unfocused so Alt+Shift+Tab back into the game
+                // properly arms modifier holdoff and latches Shift instead of firing Boost on frame 1 of focus!
+                bool guardBlocked = _shortcutGuard.UpdateFrame(altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
+                bool anySystemShortcutHeld = !kbAllowed || guardBlocked;
 
                 float pitch = anySystemShortcutHeld ? 0f : (IsKeyDown(0x28) ? 1f : 0f) - (IsKeyDown(0x26) ? 1f : 0f); // Down/Up arrows
                 float roll = anySystemShortcutHeld ? 0f : (IsKeyDown(0x44) || IsKeyDown(0x27) ? 1f : 0f) - (IsKeyDown(0x41) || IsKeyDown(0x25) ? 1f : 0f);  // D/Right - A/Left
@@ -387,10 +401,10 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                 int driftVk = bindings.DriftKeyVk > 0 ? bindings.DriftKeyVk : 0x43;
                 int auxVk = bindings.AuxFireKeyVk > 0 ? bindings.AuxFireKeyVk : 0x46;
 
-                bool boostKey = _shortcutGuard.EvaluateActionKey(boostVk, IsVirtualKeyDown(boostVk), altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
-                bool driftKey = _shortcutGuard.EvaluateActionKey(driftVk, IsVirtualKeyDown(driftVk), altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
-                bool fireKey = _shortcutGuard.EvaluateActionKey(fireVk, IsVirtualKeyDown(fireVk), altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
-                bool auxKey = _shortcutGuard.EvaluateActionKey(auxVk, IsVirtualKeyDown(auxVk), altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
+                bool boostKey = _shortcutGuard.EvaluateActionKey(boostVk, IsVirtualKeyDown(boostVk), altDown, ctrlDown, winDown || !kbAllowed, shiftDown, tabDown, nowSec) && kbAllowed;
+                bool driftKey = _shortcutGuard.EvaluateActionKey(driftVk, IsVirtualKeyDown(driftVk), altDown, ctrlDown, winDown || !kbAllowed, shiftDown, tabDown, nowSec) && kbAllowed;
+                bool fireKey = _shortcutGuard.EvaluateActionKey(fireVk, IsVirtualKeyDown(fireVk), altDown, ctrlDown, winDown || !kbAllowed, shiftDown, tabDown, nowSec) && kbAllowed;
+                bool auxKey = _shortcutGuard.EvaluateActionKey(auxVk, IsVirtualKeyDown(auxVk), altDown, ctrlDown, winDown || !kbAllowed, shiftDown, tabDown, nowSec) && kbAllowed;
 
                 bool boost = boostKey || _diHub.IsButtonDown(bindings.BoostDeviceId, bindings.BoostDeviceName, bindings.BoostButton);
                 bool drift = driftKey || _diHub.IsButtonDown(bindings.DriftDeviceId, bindings.DriftDeviceName, bindings.DriftButton);
@@ -705,13 +719,14 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         return false;
     }
 
-    private bool IsActionKeyActive(int joyButton, int keyVk, bool allowKeyboardFallback)
+    private bool IsActionKeyActive(int joyButton, int keyVk, bool allowKeyboardFallback, bool? cachedKbAllowed = null)
     {
         if (keyVk <= 0)
             return false;
         if (!allowKeyboardFallback && joyButton > 0)
             return false;
 
+        bool kbAllowed = cachedKbAllowed ?? IsKeyboardInputAllowed();
         double nowSec = _clock.Elapsed.TotalSeconds;
         bool altDown = IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5);
         bool ctrlDown = IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3);
@@ -720,7 +735,9 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         bool tabDown = IsKeyDown(0x09);
 
         _shortcutGuard.UpdateFrame(altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
-        return _shortcutGuard.EvaluateActionKey(keyVk, IsVirtualKeyDown(keyVk), altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
+        // Latch any key already held while unfocused so Alt+Shift+Tab back into the game cannot fire Boost on frame 1
+        bool active = _shortcutGuard.EvaluateActionKey(keyVk, IsVirtualKeyDown(keyVk), altDown, ctrlDown, winDown || !kbAllowed, shiftDown, tabDown, nowSec);
+        return kbAllowed && active;
     }
 
     private static bool IsVirtualKeyDown(int vKey)

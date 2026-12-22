@@ -153,15 +153,22 @@ public sealed class ScreenImpactAnalyzer
                 thirdHighestDelta = sorted[1]; // 2nd smallest == 3rd highest of 4 edges
             }
 
+            // Reject whole-screen & browser scene cuts (e.g. Alt+Tab to bright desktop/browser, with dark bottom taskbar
+            // OR with BOTH a dark title/tab bar at top AND a dark taskbar at bottom leaving symmetric left/right bright edges!)
+            bool symmetricHorizontalBrightCut = dL > 0.45f && dR > 0.45f && MathF.Abs(dL - dR) < 0.28f;
+            bool symmetricVerticalBrightCut = dT > 0.45f && dB > 0.45f && MathF.Abs(dT - dB) < 0.28f;
+
             bool isUniformBrightCut =
                 redMean <= 0.045f &&
                 ((minDelta > 0.35f && (maxDelta - minDelta) < 0.28f) ||
-                 (thirdHighestDelta > 0.45f && (maxDelta - thirdHighestDelta) < 0.28f));
+                 (thirdHighestDelta > 0.45f && (maxDelta - thirdHighestDelta) < 0.28f) ||
+                 symmetricHorizontalBrightCut ||
+                 symmetricVerticalBrightCut);
 
             if (isUniformBrightCut)
             {
                 // Snap baselines immediately to the new window luminance so slow adaptation cannot
-                // cross minDelta <= 0.35 ~640 ms later and emit a delayed phantom flash!
+                // cross thresholds ~640 ms later and emit a delayed phantom flash!
                 _baseRedL = redL; _baseRedR = redR; _baseRedT = redT; _baseRedB = redB;
                 _baseLumaL = lumL; _baseLumaR = lumR; _baseLumaT = lumT; _baseLumaB = lumB;
                 return;
@@ -248,10 +255,10 @@ public sealed class ScreenImpactAnalyzer
 
         lock (_lock)
         {
-            // Reject pitch-black loading screens AND dark-mode desktop/browser Alt-Tab cutouts
-            // (where an active HUD bar collapses straight to ~0% with low luminance & near-zero color saturation)
-            if (_shieldInitialized && _smoothedShieldFill > 0.35f &&
-                (avgLuma < 0.015f || (fill < 0.02f && avgLuma < 0.14f && avgSat < 0.04f)))
+            // Reject pitch-black loading screens AND dark-mode desktop/IDE/Discord Alt-Tab cutouts
+            // (where an active HUD bar collapses straight to ~0% with low luminance & low color saturation)
+            if (_shieldInitialized && _smoothedShieldFill > 0.15f &&
+                (avgLuma < 0.015f || (fill < 0.02f && avgLuma < 0.22f && avgSat < 0.08f)))
             {
                 return;
             }

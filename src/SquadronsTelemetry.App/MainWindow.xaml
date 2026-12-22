@@ -11,7 +11,7 @@
         WindowStartupLocation="CenterScreen">
 
     <Window.InputBindings>
-        <KeyBinding Key="F12" Command="{Binding EmergencyParkCommand}"/>
+        <KeyBinding Key="F12" Command="{Binding EngageEmergencyParkCommand}"/>
     </Window.InputBindings>
 
     <Grid Margin="14">
@@ -93,15 +93,27 @@
                         </Button.Style>
                     </Button>
 
-                    <!-- Soft E-STOP / Park Rig Button -->
+                    <!-- Soft E-STOP / Park Rig Button (visually distinct when latched per ISO 13850) -->
                     <Button Grid.Column="3"
                             Content="{Binding EmergencyParkButtonText}"
                             Command="{Binding EmergencyParkCommand}"
-                            Background="#991B1B"
-                            BorderBrush="#EF4444"
-                            Foreground="#FFFFFF"
                             FontWeight="Bold"
-                            MinWidth="145"/>
+                            MinWidth="155">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                <Setter Property="Background" Value="#991B1B"/>
+                                <Setter Property="BorderBrush" Value="#EF4444"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsEmergencyParked}" Value="True">
+                                        <Setter Property="Background" Value="#D97706"/>
+                                        <Setter Property="BorderBrush" Value="#FDE68A"/>
+                                        <Setter Property="Foreground" Value="#111827"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                 </Grid>
 
                 <!-- Row 2: 3-Pill Readiness Bar (Clickable Traffic-Light Pills: SimHub · Controls · Output Gate / Focus) -->

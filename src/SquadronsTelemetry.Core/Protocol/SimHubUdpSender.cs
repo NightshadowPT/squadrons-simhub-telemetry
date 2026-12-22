@@ -24,7 +24,7 @@ public sealed class SimHubUdpSender : IDisposable
     private readonly ulong _emitterInstanceId;
     private ulong _sessionId;
     private ulong _packetsCounter;
-    private uint _discontinuityCounter;
+    private int _discontinuityCounter;
 
     private readonly Stopwatch _sessionClock = Stopwatch.StartNew();
     private readonly Stopwatch _rateWindow = Stopwatch.StartNew();
@@ -44,23 +44,23 @@ public sealed class SimHubUdpSender : IDisposable
     }
 
     public ulong PacketsSent => _packetsCounter;
-    public uint DiscontinuityCounter => _discontinuityCounter;
+    public uint DiscontinuityCounter => unchecked((uint)Volatile.Read(ref _discontinuityCounter));
 
     public void StartNewSession()
     {
         _sessionId = GenerateNonZeroId();
         _sessionClock.Restart();
-        _discontinuityCounter++;
+        Interlocked.Increment(ref _discontinuityCounter);
     }
 
     public void SignalDiscontinuity()
     {
-        _discontinuityCounter++;
+        Interlocked.Increment(ref _discontinuityCounter);
     }
 
-    public bool Send(TelemetryFrame frame, SimHubOutputSettings settings)
+    public bool Send(TelemetryFrame frame, SimHubOutputSettings settings, bool forceSend = false)
     {
-        if (!settings.OutputEnabled)
+        if (!forceSend && !settings.OutputEnabled)
             return false;
 
         try
@@ -68,9 +68,10 @@ public sealed class SimHubUdpSender : IDisposable
             IPEndPoint endpoint = ResolveEndpoint(settings.Host, settings.Port);
 
             if (frame.DiscontinuityTriggered)
-                _discontinuityCounter++;
+                Interlocked.Increment(ref _discontinuityCounter);
 
             _packetsCounter++;
+            uint disc = unchecked((uint)Volatile.Read(ref _discontinuityCounter));
 
             var packet = SimHubTelemetryPacket.FromFrame(
                 frame,
@@ -79,7 +80,7 @@ public sealed class SimHubUdpSender : IDisposable
                 _sessionId,
                 _packetsCounter,
                 _sessionClock.Elapsed.TotalSeconds,
-                _discontinuityCounter);
+                disc);
 
             byte[] bytes = packet.ToBytes();
             _udp.Send(bytes, bytes.Length, endpoint);

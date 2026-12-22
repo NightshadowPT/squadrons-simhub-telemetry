@@ -312,7 +312,7 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
             }
 
             float dt = hasPrev
-                ? (float)System.Math.Clamp((timestampUtc - prevPacketUtc).TotalSeconds, 0.005, 0.2)
+                ? (float)System.Math.Clamp((timestampUtc - prevPacketUtc).TotalSeconds, 0.005, Safety.UniversalMotionSafetyGuard.StaleHookThresholdSeconds)
                 : 0.016f;
 
             float pitch = SanitizeFinite(GetFloat(root, "pitch", 0f), 0f);
@@ -353,17 +353,22 @@ public sealed class ExternalHookUdpSource : ITelemetrySource
                 ? SanitizeFinite(hg * 9.80665f, 0f)
                 : (TryGetFiniteFloat(root, "az", out float az) ? az : derivedHeave);
 
+            // Guard derived Euler roll/yaw rates against ±90 deg vertical-loop gimbal flips
+            bool nearVerticalGimbal =
+                MathF.Abs(MathF.Cos(pitch * AngleMath.DegToRad)) < 0.2588f ||
+                MathF.Abs(MathF.Cos(prevPitch * AngleMath.DegToRad)) < 0.2588f;
+
             float pitchRate = TryGetFiniteFloat(root, "pitch_rate", out float pr)
                 ? pr
-                : (activeFlight && hasPrev ? SanitizeFinite(AngleMath.ShortestAngleDeltaDeg(pitch, prevPitch) / dt, 0f) : 0f);
+                : (activeFlight && hasPrev ? System.Math.Clamp(SanitizeFinite(AngleMath.ShortestAngleDeltaDeg(pitch, prevPitch) / dt, 0f), -720f, 720f) : 0f);
 
             float rollRate = TryGetFiniteFloat(root, "roll_rate", out float rr)
                 ? rr
-                : (activeFlight && hasPrev ? SanitizeFinite(AngleMath.ShortestAngleDeltaDeg(roll, prevRoll) / dt, 0f) : 0f);
+                : (activeFlight && hasPrev && !nearVerticalGimbal ? System.Math.Clamp(SanitizeFinite(AngleMath.ShortestAngleDeltaDeg(roll, prevRoll) / dt, 0f), -720f, 720f) : 0f);
 
             float yawRate = TryGetFiniteFloat(root, "yaw_rate", out float yr)
                 ? yr
-                : (activeFlight && hasPrev ? SanitizeFinite(AngleMath.ShortestAngleDeltaDeg(yaw, prevYaw) / dt, 0f) : 0f);
+                : (activeFlight && hasPrev && !nearVerticalGimbal ? System.Math.Clamp(SanitizeFinite(AngleMath.ShortestAngleDeltaDeg(yaw, prevYaw) / dt, 0f), -720f, 720f) : 0f);
 
             if (!activeFlight)
             {

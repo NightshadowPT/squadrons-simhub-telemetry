@@ -167,11 +167,13 @@ public static class GameWindowMonitor
             }
         }
 
-        // 3. Window title keyword fallback (protects against anti-cheat or emulator wrappers; skips Motion Forge itself)
+        // 3. Window title keyword fallback (protects against anti-cheat or emulator wrappers;
+        //    skips Motion Forge itself AND browsers/chat/shell/IDE apps so Chrome/Discord tabs never spoof game focus!)
         if (windowTitleKeywords != null &&
             windowTitleKeywords.Count > 0 &&
             !string.IsNullOrEmpty(fgTitle) &&
-            !IsMotionForgeSelfProcess(fgNorm))
+            !IsMotionForgeSelfProcess(fgNorm) &&
+            !IsNonGameDesktopProcess(fgNorm))
         {
             foreach (string keyword in windowTitleKeywords)
             {
@@ -186,6 +188,19 @@ public static class GameWindowMonitor
 
         return false;
     }
+
+    private static readonly HashSet<string> NonGameDesktopProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "iexplore",
+        "discord", "slack", "teams", "ms-teams", "telegram", "whatsapp", "signal", "skype",
+        "explorer", "searchhost", "shellexperiencehost", "startmenuexperiencehost", "applicationframehost",
+        "code", "devenv", "rider64", "idea64", "notepad", "notepad++", "sublime_text",
+        "windowsterminal", "wt", "powershell", "pwsh", "cmd", "conhost",
+        "spotify", "vlc", "obs64", "obs32", "simhubwpf", "taskmgr", "mmc", "regedit"
+    };
+
+    private static bool IsNonGameDesktopProcess(string normalizedProcessName) =>
+        !string.IsNullOrEmpty(normalizedProcessName) && NonGameDesktopProcesses.Contains(normalizedProcessName);
 
     public static bool IsAnyGameProcessFocused(IReadOnlyList<string> processNames)
     {

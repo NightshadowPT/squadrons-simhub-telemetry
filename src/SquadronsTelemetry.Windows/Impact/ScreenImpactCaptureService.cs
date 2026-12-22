@@ -205,7 +205,14 @@ public sealed class ScreenImpactCaptureService : IDisposable
                         bool okShield = StretchBlt(memDc, 0, 0, ShieldWidth, ShieldHeight, screenDc, rx, ry, rw, rh, SRCCOPY);
                         SelectObject(memDc, prevS);
 
-                        if (okShield && _shouldCapture())
+                        if (!_shouldCapture())
+                        {
+                            _analyzer.Reset();
+                            _isCapturing = false;
+                            _statusText = "Paused (Game not focused — shielded against desktop cuts)";
+                            continue;
+                        }
+                        if (okShield)
                         {
                             var sSpan = new ReadOnlySpan<byte>(shieldBits.ToPointer(), ShieldWidth * ShieldHeight * 4);
                             _analyzer.AnalyzeShieldBar(sSpan, ShieldWidth, ShieldHeight);

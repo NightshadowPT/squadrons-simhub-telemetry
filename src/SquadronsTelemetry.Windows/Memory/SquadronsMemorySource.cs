@@ -110,6 +110,7 @@ public sealed class SquadronsMemorySource : ITelemetrySource
 
             if (_resolvedMatrixAddress == IntPtr.Zero)
             {
+                _kinematics.Reset();
                 _status = $"Attached to {_process?.ProcessName} — press F9 in-game (or click Auto-Detect Ship) to lock live motion";
                 return CreateInactiveFrame(_status, game);
             }
@@ -220,6 +221,7 @@ public sealed class SquadronsMemorySource : ITelemetrySource
         _process = null;
         _moduleBase = IntPtr.Zero;
         _resolvedMatrixAddress = IntPtr.Zero;
+        _kinematics.Reset();
     }
 
     private static TelemetryFrame CreateInactiveFrame(string status, GameProfile? game) => new()

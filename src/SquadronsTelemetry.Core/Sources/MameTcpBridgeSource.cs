@@ -54,6 +54,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private double _posE;
     private double _posU;
     private float _simTime;
+    private bool _wasStale;
 
     public MameTcpBridgeSource(Func<HookSettings> getHookSettings)
     {
@@ -462,6 +463,13 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
             lock (_sync)
             {
+                if (_packetsReceived == 0 ||
+                    (_lastPacketUtc != DateTime.MinValue &&
+                     (timestampUtc - _lastPacketUtc).TotalSeconds > Safety.UniversalMotionSafetyGuard.StaleHookThresholdSeconds))
+                {
+                    _wasStale = true;
+                }
+
                 _latest = pkt;
                 _activeRom = pkt.Rom;
                 _activeRomFamily = romInfo.RomFamily;
@@ -572,6 +580,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         // blindly while UniversalMotionSafetyGuard smoothly decays the rig to flat.
         if (packetAgeSec > Safety.UniversalMotionSafetyGuard.StaleHookThresholdSeconds)
         {
+            _wasStale = true;
             return new TelemetryFrame
             {
                 SourceMode = TelemetrySourceMode.MameTcpHook,
@@ -595,11 +604,14 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             };
         }
 
+        bool resumingFromStale = _wasStale;
+        _wasStale = false;
+
         var frame = romInfo.Genre switch
         {
-            GameGenre.ArcadeMotorcycle => SampleArcadeMotorcycle(dt, pkt, romInfo),
-            GameGenre.CombatJet or GameGenre.SpaceFlight => SampleFlightOrSpace(dt, pkt, romInfo),
-            _ => SampleArcadeRacing(dt, pkt, romInfo)
+            GameGenre.ArcadeMotorcycle => SampleArcadeMotorcycle(dt, pkt, romInfo, resumingFromStale),
+            GameGenre.CombatJet or GameGenre.SpaceFlight => SampleFlightOrSpace(dt, pkt, romInfo, resumingFromStale),
+            _ => SampleArcadeRacing(dt, pkt, romInfo, resumingFromStale)
         };
         return frame with { PacketAgeSeconds = double.IsFinite(packetAgeSec) ? packetAgeSec : 0.0 };
     }
@@ -628,8 +640,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         lock (_sync)
             _latestOutRunConditioned = conditioned;
 
-        float pitchRate = (conditioned.PitchDegrees - _smoothPitchDeg) / dt;
-        float rollRate = (conditioned.RollDegrees - _smoothRollDeg) / dt;
+        float pitchRate = System.Math.Clamp((conditioned.PitchDegrees - _smoothPitchDeg) / dt, -500f, 500f);
+        float rollRate = System.Math.Clamp((conditioned.RollDegrees - _smoothRollDeg) / dt, -500f, 500f);
         _smoothPitchDeg = conditioned.PitchDegrees;
         _smoothRollDeg = conditioned.RollDegrees;
 
@@ -704,7 +716,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         };
     }
 
-    private TelemetryFrame SampleArcadeRacing(float dt, MamePacket pkt, MameRomInfo rom)
+    private TelemetryFrame SampleArcadeRacing(float dt, MamePacket pkt, MameRomInfo rom, bool resumingFromStale)
     {
         bool boost = pkt.Boost || pkt.Turbo;
         float crash = System.Math.Max(pkt.Crash, pkt.Hit);
@@ -717,7 +729,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         float speedMps = speedKmh / 3.6f;
 
         // Longitudinal acceleration (Surge) + braking pitch dive / throttle squat / turbo kick
-        float rawAccelMs2 = (speedMps - _prevSpeedMps) / dt;
+        // MED-7 fix: re-anchor baseline cleanly when resuming after a stale stall (> 0.45 s) so speed delta never spikes!
+        float rawAccelMs2 = resumingFromStale ? 0f : (speedMps - _prevSpeedMps) / dt;
         _prevSpeedMps = speedMps;
 
         float accelHint = (pkt.Throttle * 9.5f) - (pkt.Brake * 15.0f) + (boost ? 9.0f : 0f);
@@ -745,10 +758,12 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         _headingDeg = AngleMath.Wrap360(_headingDeg + yawRate * dt);
 
         // Car body pitch (+nose down under braking, -nose up under acceleration) & roll (+tilt right on left turn)
+        // MED-7 fix: clamp derived racing Euler rates to ±500 deg/s (and 0 on stale resume) so hard arcade reversals
+        // never exceed UniversalMotionSafetyGuard's 2000 deg/s sanity ceiling!
         float pitchDeg = System.Math.Clamp(-surgeMs2 * 0.48f + pkt.MotorY * 4.5f, -14f, 14f);
         float rollDeg = System.Math.Clamp(-lateralTurn * cornerFactor * 13.5f + pkt.MotorX * 3.5f, -18f, 18f);
-        float pitchRate = (pitchDeg - _smoothPitchDeg) / dt;
-        float rollRate = (rollDeg - _smoothRollDeg) / dt;
+        float pitchRate = resumingFromStale ? 0f : System.Math.Clamp((pitchDeg - _smoothPitchDeg) / dt, -500f, 500f);
+        float rollRate = resumingFromStale ? 0f : System.Math.Clamp((rollDeg - _smoothRollDeg) / dt, -500f, 500f);
         _smoothPitchDeg = pitchDeg;
         _smoothRollDeg = rollDeg;
 
@@ -816,7 +831,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         };
     }
 
-    private TelemetryFrame SampleArcadeMotorcycle(float dt, MamePacket pkt, MameRomInfo rom)
+    private TelemetryFrame SampleArcadeMotorcycle(float dt, MamePacket pkt, MameRomInfo rom, bool resumingFromStale)
     {
         bool turbo = pkt.Boost || pkt.Turbo;
         float crash = System.Math.Max(pkt.Crash, pkt.Hit);
@@ -829,7 +844,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         float speedMps = speedKmh / 3.6f;
 
         // Longitudinal surge: crisp sportbike acceleration + turbo wheelie surge + front-fork braking dive
-        float rawAccelMs2 = (speedMps - _prevSpeedMps) / dt;
+        float rawAccelMs2 = resumingFromStale ? 0f : (speedMps - _prevSpeedMps) / dt;
         _prevSpeedMps = speedMps;
 
         float accelHint = (pkt.Throttle * 11.0f) - (pkt.Brake * 16.5f) + (turbo ? 10.5f : 0f);
@@ -849,7 +864,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         float targetLeanDeg = System.Math.Clamp(leanWithMotor * (8f + 22f * speedNorm), -32f, 32f);
         float leanAlpha = 1f - MathF.Exp(-14f * dt);
         float nextLeanDeg = _smoothLeanDeg + (targetLeanDeg - _smoothLeanDeg) * leanAlpha;
-        float rollRate = (nextLeanDeg - _smoothLeanDeg) / dt;
+        float rollRate = resumingFromStale ? 0f : System.Math.Clamp((nextLeanDeg - _smoothLeanDeg) / dt, -500f, 500f);
         _smoothLeanDeg = nextLeanDeg;
         _smoothRollDeg = nextLeanDeg;
 
@@ -872,7 +887,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         float targetPitchDeg = System.Math.Clamp(-surgeMs2 * 0.55f + wheelieBias + riderPitch + pkt.MotorY * 5.0f, -18f, 16f);
         float pitchAlpha = 1f - MathF.Exp(-14f * dt);
         float nextPitchDeg = _smoothPitchDeg + (targetPitchDeg - _smoothPitchDeg) * pitchAlpha;
-        float pitchRate = (nextPitchDeg - _smoothPitchDeg) / dt;
+        float pitchRate = resumingFromStale ? 0f : System.Math.Clamp((nextPitchDeg - _smoothPitchDeg) / dt, -500f, 500f);
         _smoothPitchDeg = nextPitchDeg;
 
         // Road & off-road / motocross jump heave
@@ -940,7 +955,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         };
     }
 
-    private TelemetryFrame SampleFlightOrSpace(float dt, MamePacket pkt, MameRomInfo rom)
+    private TelemetryFrame SampleFlightOrSpace(float dt, MamePacket pkt, MameRomInfo rom, bool resumingFromStale)
     {
         bool isJet = rom.Genre == GameGenre.CombatJet;
         bool afterburner = pkt.Boost || pkt.Turbo;
@@ -964,8 +979,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         float attAlpha = 1f - MathF.Exp(-12f * dt);
         float nextPitchDeg = _smoothPitchDeg + (targetPitchDeg - _smoothPitchDeg) * attAlpha;
         float nextRollDeg = _smoothRollDeg + (targetRollDeg - _smoothRollDeg) * attAlpha;
-        float pitchRate = (nextPitchDeg - _smoothPitchDeg) / dt;
-        float rollRate = (nextRollDeg - _smoothRollDeg) / dt;
+        float pitchRate = resumingFromStale ? 0f : System.Math.Clamp((nextPitchDeg - _smoothPitchDeg) / dt, -500f, 500f);
+        float rollRate = resumingFromStale ? 0f : System.Math.Clamp((nextRollDeg - _smoothRollDeg) / dt, -500f, 500f);
         _smoothPitchDeg = nextPitchDeg;
         _smoothRollDeg = nextRollDeg;
 
@@ -994,7 +1009,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         float speedNorm = System.Math.Clamp(speedKmh / System.Math.Max(200f, rom.MaxSpeedKmh), 0f, 1.35f);
         float speedMps = speedKmh / 3.6f;
 
-        float rawAccelMs2 = (speedMps - _prevSpeedMps) / dt;
+        float rawAccelMs2 = resumingFromStale ? 0f : (speedMps - _prevSpeedMps) / dt;
         _prevSpeedMps = speedMps;
 
         // Smooth continuous world position & altitude
@@ -1101,6 +1116,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         _smoothYawRate = 0f;
         _smoothLeanDeg = 0f;
         _posU = altitudeMeters;
+        // Re-anchor derivative baselines on the first active frame after pause/attract/reset so unpause never spikes surge!
+        _wasStale = true;
     }
 
     private void RecordParseError(string capturedRaw)
