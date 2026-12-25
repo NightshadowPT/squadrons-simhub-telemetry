@@ -28,6 +28,7 @@ public sealed class HybridImpactDetector
 
     private readonly object _lock = new();
     private float _selfFireSuppressTimer;
+    private float _voiceCueSuppressTimer;
     private bool _prevBoost;
     private bool _hasFocusState;
     private bool _prevGameFocused;
@@ -57,6 +58,23 @@ public sealed class HybridImpactDetector
 
     public void TriggerTestHitImpact() => _testHitRequested = true;
 
+    /// <summary>
+    /// Temporarily suppresses audio-band impact triggers (while keeping visual screen-damage detection active)
+    /// whenever Motion Forge plays an audible voice cue (e.g. "Motion Activated" / "Motion Deactivated"),
+    /// preventing WASAPI desktop loopback from mistaking our own cockpit voice for an incoming weapon hit.
+    /// </summary>
+    public void SuppressAudioForVoiceCue(float durationSeconds = 2.2f)
+    {
+        if (!float.IsFinite(durationSeconds) || durationSeconds <= 0f)
+            return;
+        lock (_lock)
+        {
+            _voiceCueSuppressTimer = System.Math.Max(_voiceCueSuppressTimer, System.Math.Clamp(durationSeconds, 0.05f, 5.0f));
+            _recentAudioWindow = 0f;
+            _recentAudioScore = 0f;
+        }
+    }
+
     public void Reset()
     {
         lock (_lock)
@@ -64,6 +82,7 @@ public sealed class HybridImpactDetector
             Audio.Reset();
             Screen.Reset();
             _selfFireSuppressTimer = 0f;
+            _voiceCueSuppressTimer = 0f;
             _prevBoost = false;
             _hasFocusState = false;
             _prevGameFocused = false;
@@ -99,6 +118,8 @@ public sealed class HybridImpactDetector
                 _refractoryTimer = System.Math.Max(0f, _refractoryTimer - dt);
             if (_selfFireSuppressTimer > 0f)
                 _selfFireSuppressTimer = System.Math.Max(0f, _selfFireSuppressTimer - dt);
+            if (_voiceCueSuppressTimer > 0f)
+                _voiceCueSuppressTimer = System.Math.Max(0f, _voiceCueSuppressTimer - dt);
             if (_focusChangeBlankTimer > 0f)
                 _focusChangeBlankTimer = System.Math.Max(0f, _focusChangeBlankTimer - dt);
             if (_recentAudioWindow > 0f)
@@ -153,7 +174,8 @@ public sealed class HybridImpactDetector
                     _selfFireSuppressTimer = System.Math.Max(_selfFireSuppressTimer, 0.28f);
             }
 
-            bool suppressed = settings.SuppressDuringSelfFire && _selfFireSuppressTimer > 0.001f;
+            bool voiceCueSuppressed = _voiceCueSuppressTimer > 0.001f;
+            bool suppressed = (settings.SuppressDuringSelfFire && _selfFireSuppressTimer > 0.001f) || voiceCueSuppressed;
 
             // 3. Focus Gate + Focus-Transition Blanking (keeps Alt+Tab / desktop flashes from ever jolting the rig)
             if ((settings.RequireGameFocus && !isGameFocused) || _focusChangeBlankTimer > 0.001f)

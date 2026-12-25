@@ -122,6 +122,8 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
     private string _motionToggleDeviceId = string.Empty;
     private string _motionToggleDeviceName = string.Empty;
     private bool _motionHotkeyRequiresGameFocus = true;
+    private bool _motionHotkeyVoiceEnabled = true;
+    private float _motionHotkeyVoiceVolume = 0.85f;
 
     private bool _enableEngineRpmVibration = true;
     private bool _enableBoostGearKick = true;
@@ -267,6 +269,17 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
     /// </summary>
     public bool MotionHotkeyRequiresGameFocus { get => _motionHotkeyRequiresGameFocus; set => SetField(ref _motionHotkeyRequiresGameFocus, value); }
 
+    /// <summary>
+    /// When true (default), plays the sci-fi female cockpit voice confirmation ("Motion Activated" / "Motion Deactivated")
+    /// whenever the in-game hotkey engages or disengages motion (while automatically suppressing WASAPI audio impact detection).
+    /// </summary>
+    public bool MotionHotkeyVoiceEnabled { get => _motionHotkeyVoiceEnabled; set => SetField(ref _motionHotkeyVoiceEnabled, value); }
+
+    /// <summary>
+    /// Playback volume (0.10..1.00, default 0.85) for the sci-fi female voice confirmation cues.
+    /// </summary>
+    public float MotionHotkeyVoiceVolume { get => _motionHotkeyVoiceVolume; set => SetField(ref _motionHotkeyVoiceVolume, value); }
+
     public string FormatMotionToggleHotkeyDisplay()
     {
         if (MotionToggleButton > 0)
@@ -333,6 +346,8 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
         _motionToggleDeviceId = _motionToggleDeviceId,
         _motionToggleDeviceName = _motionToggleDeviceName,
         _motionHotkeyRequiresGameFocus = _motionHotkeyRequiresGameFocus,
+        _motionHotkeyVoiceEnabled = _motionHotkeyVoiceEnabled,
+        _motionHotkeyVoiceVolume = _motionHotkeyVoiceVolume,
         _enableEngineRpmVibration = _enableEngineRpmVibration,
         _enableBoostGearKick = _enableBoostGearKick,
         _enableWeaponAbsHaptics = _enableWeaponAbsHaptics,
@@ -389,6 +404,8 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
         MotionToggleDeviceId = source.MotionToggleDeviceId;
         MotionToggleDeviceName = source.MotionToggleDeviceName;
         MotionHotkeyRequiresGameFocus = source.MotionHotkeyRequiresGameFocus;
+        MotionHotkeyVoiceEnabled = source.MotionHotkeyVoiceEnabled;
+        MotionHotkeyVoiceVolume = source.MotionHotkeyVoiceVolume;
         EnableEngineRpmVibration = source.EnableEngineRpmVibration;
         EnableBoostGearKick = source.EnableBoostGearKick;
         EnableWeaponAbsHaptics = source.EnableWeaponAbsHaptics;
@@ -1776,6 +1793,7 @@ public sealed class AppConfig
             t.MotionToggleKeyVk = MotionTuningSettings.DefaultMotionToggleKeyVk;
         t.MotionToggleButton = System.Math.Clamp(t.MotionToggleButton, 0, 192);
         t.MotionToggleJoystickIndex = System.Math.Clamp(t.MotionToggleJoystickIndex, -1, 15);
+        t.MotionHotkeyVoiceVolume = ClampFinite(t.MotionHotkeyVoiceVolume, 0.10f, 1.00f, 0.85f);
     }
 
     public static void SanitizeStickFfbSafetyBounds(StickFfbSettings s)

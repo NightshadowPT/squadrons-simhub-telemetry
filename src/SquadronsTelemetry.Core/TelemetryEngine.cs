@@ -194,6 +194,20 @@ public sealed class TelemetryEngine : IDisposable
     public int DiagnosticTraceCount { get { lock (_traceLock) return _traceCount; } }
 
     /// <summary>
+    /// Raised outside locks whenever the in-game hotkey or manual toggle button engages (true) or disengages (false)
+    /// motion in ManualHotkey mode. Audio-band impact detection is automatically suppressed before invoking subscribers
+    /// when voice confirmation is enabled so WASAPI loopback never mistakes the cockpit voice for an incoming hit.
+    /// </summary>
+    public event Action<bool>? ManualMotionToggled;
+
+    /// <summary>
+    /// Suppresses WASAPI audio-band impact detection for <paramref name="durationSeconds"/> while a voice cue plays
+    /// (screen damage flash / shield drop detection stays active).
+    /// </summary>
+    public void SuppressAudioImpactForVoiceCue(float durationSeconds = 2.2f) =>
+        _impactDetector.SuppressAudioForVoiceCue(durationSeconds);
+
+    /// <summary>
     /// Explicitly arms or disarms in-game motion when OutputGateMode == ManualHotkey.
     /// ISO 13850 interlock: arming (active == true) is strictly refused while Soft E-STOP is latched
     /// or while OutputState is not Transmitting; disarming (active == false) is always permitted.
@@ -215,7 +229,21 @@ public sealed class TelemetryEngine : IDisposable
         }
     }
 
-    public void ToggleManualMotion() => SetManualMotionActive(!_manualMotionActive);
+    public void ToggleManualMotion()
+    {
+        bool previous = _manualMotionActive;
+        SetManualMotionActive(!previous);
+        bool current = _manualMotionActive;
+        if (current != previous)
+            NotifyManualMotionToggled(current);
+    }
+
+    private void NotifyManualMotionToggled(bool activated)
+    {
+        if (Config.Tuning.MotionHotkeyVoiceEnabled)
+            _impactDetector.SuppressAudioForVoiceCue(2.2f);
+        try { ManualMotionToggled?.Invoke(activated); } catch { }
+    }
 
     /// <summary>
     /// Polls the optional modifier-agnostic hardware E-Stop key callback (e.g. physical VK_F12) on rising edges.
@@ -264,6 +292,7 @@ public sealed class TelemetryEngine : IDisposable
             // Disarming to flat menu-safe state is always allowed immediately
             _manualMotionActive = false;
             _lastMotionToggleTimeSec = nowSec;
+            NotifyManualMotionToggled(false);
             return;
         }
 
@@ -281,7 +310,10 @@ public sealed class TelemetryEngine : IDisposable
 
         SetManualMotionActive(true);
         if (_manualMotionActive)
+        {
             _lastMotionToggleTimeSec = nowSec;
+            NotifyManualMotionToggled(true);
+        }
     }
 
     // Existing direct Stick FFB test helpers (work in Safe Standby, strictly blocked while E-STOP or StoppingToFlat is active)

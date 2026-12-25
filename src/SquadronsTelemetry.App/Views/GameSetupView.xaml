@@ -220,6 +220,42 @@
                                   ToolTip="Recommended: only accepts the hotkey while the game window is focused, and automatically disarms &amp; parks flat if you Alt+Tab out of the game."/>
                     </Grid>
 
+                    <!-- Row 2b: Sci-Fi Female Voice Confirmation ("Motion Activated" / "Motion Deactivated") -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <CheckBox Grid.Column="0"
+                                  IsChecked="{Binding Config.Tuning.MotionHotkeyVoiceEnabled}"
+                                  VerticalAlignment="Center"
+                                  Content="Sci-Fi Voice Confirmation (&quot;Motion Activated&quot; / &quot;Motion Deactivated&quot;)"
+                                  ToolTip="Plays a high-quality sci-fi female cockpit voice when the hotkey engages or disengages motion (automatically mutes WASAPI audio impact detection during playback so it never false-triggers hits)."/>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,0"
+                                    IsEnabled="{Binding Config.Tuning.MotionHotkeyVoiceEnabled}">
+                            <TextBlock Text="{Binding Config.Tuning.MotionHotkeyVoiceVolume, StringFormat='Voice Vol: {0:P0}'}"
+                                       Style="{StaticResource MutedLabel}" Width="86" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <Slider Minimum="0.10" Maximum="1.00" Width="115" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                                    Value="{Binding Config.Tuning.MotionHotkeyVoiceVolume}" VerticalAlignment="Center"
+                                    ToolTip="Adjust cockpit voice announcement volume (10%–100%). Saved per game."/>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button Content="▶ Preview Activated"
+                                    Command="{Binding PreviewVoiceActivatedCommand}"
+                                    Padding="9,4" FontSize="10" Margin="0,0,6,0"
+                                    ToolTip="Play the sci-fi female &quot;Motion Activated&quot; cockpit voice cue at the current volume."/>
+                            <Button Content="▶ Preview Deactivated"
+                                    Command="{Binding PreviewVoiceDeactivatedCommand}"
+                                    Padding="9,4" FontSize="10"
+                                    ToolTip="Play the sci-fi female &quot;Motion Deactivated&quot; cockpit voice cue at the current volume."/>
+                        </StackPanel>
+                    </Grid>
+
                     <!-- Row 3: Interactive Hint & Safety Note -->
                     <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="9,6">
                         <TextBlock Text="{Binding MotionToggleHintText}" FontSize="11" TextWrapping="Wrap">

@@ -10,6 +10,7 @@ using SquadronsTelemetry.Core.Impact;
 using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Core.Protocol;
 using SquadronsTelemetry.Core.Sources;
+using SquadronsTelemetry.Windows.Audio;
 using SquadronsTelemetry.Windows.Impact;
 using SquadronsTelemetry.Windows.Input;
 using SquadronsTelemetry.Windows.Memory;
@@ -54,6 +55,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly DirectInputFfbService _stickFfbService;
     private readonly WasapiAudioImpactMonitor _audioImpactMonitor;
     private readonly ScreenImpactCaptureService _screenImpactCapture;
+    private readonly VoiceCuePlayer _voiceCuePlayer;
     private readonly MatrixMemoryScanner _scanner = new();
     private readonly string _ownProcessName;
 
@@ -185,6 +187,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _engine.RegisterSource(_mameSource);
         _engine.RegisterSource(_externalUdpSource);
 
+        // Preload bundled 48 kHz sci-fi female voice cues ("Motion Activated" / "Motion Deactivated") in RAM
+        _voiceCuePlayer = new VoiceCuePlayer();
+        _voiceCuePlayer.Preload();
+        _engine.ManualMotionToggled += OnEngineManualMotionToggled;
+
         // Hybrid Impact Detection capture services (WASAPI Audio Loopback + 25 Hz Screen Edge & Shield Bar)
         // HIGH-6 + NEW-MED-3 fix: always evaluate Win32 foreground focus synchronously on the 25 Hz capture worker
         // (zero 100 ms Alt+Tab lag, zero unfocused SelectedTabIndex == 2 desktop capture pollution!).
@@ -211,6 +218,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         BindMotionToggleHotkeyCommand = new RelayCommand(() => StartBindSlot("MotionToggle"));
         ResetMotionToggleHotkeyCommand = new RelayCommand(ResetMotionToggleHotkeyToDefault);
         ClearMotionToggleHotkeyCommand = new RelayCommand(() => ClearBindSlot("MotionToggle"));
+        PreviewVoiceActivatedCommand = new RelayCommand(() => PreviewVoiceCue(true));
+        PreviewVoiceDeactivatedCommand = new RelayCommand(() => PreviewVoiceCue(false));
         OpenLiveHudTabCommand = new RelayCommand(() => SelectedTabIndex = 0);
         OpenGameSetupTabCommand = new RelayCommand(() => SelectedTabIndex = 1);
         OpenTuningTabCommand = new RelayCommand(() => SelectedTabIndex = 2);
@@ -295,7 +304,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.20.0-alpha.1";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.21.0-alpha.1";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -794,6 +803,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand BindMotionToggleHotkeyCommand { get; }
     public RelayCommand ResetMotionToggleHotkeyCommand { get; }
     public RelayCommand ClearMotionToggleHotkeyCommand { get; }
+    public RelayCommand PreviewVoiceActivatedCommand { get; }
+    public RelayCommand PreviewVoiceDeactivatedCommand { get; }
     public RelayCommand OpenLiveHudTabCommand { get; }
     public RelayCommand OpenGameSetupTabCommand { get; }
     public RelayCommand OpenTuningTabCommand { get; }
@@ -1396,14 +1407,29 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
+    private void OnEngineManualMotionToggled(bool activated)
+    {
+        if (!Config.Tuning.MotionHotkeyVoiceEnabled)
+            return;
+        _voiceCuePlayer.PlayMotionStateCue(activated, Config.Tuning.MotionHotkeyVoiceVolume);
+    }
+
+    private void PreviewVoiceCue(bool activated)
+    {
+        _engine.SuppressAudioImpactForVoiceCue(2.2f);
+        _voiceCuePlayer.PlayMotionStateCue(activated, Config.Tuning.MotionHotkeyVoiceVolume);
+    }
+
     public void Dispose()
     {
+        _engine.ManualMotionToggled -= OnEngineManualMotionToggled;
         Config.Hotas.PropertyChanged -= OnHotasPropertyChanged;
         Config.Tuning.PropertyChanged -= OnTuningPropertyChanged;
         Config.StickFfb.PropertyChanged -= OnStickFfbPropertyChanged;
         Config.Impact.PropertyChanged -= OnImpactPropertyChanged;
         _scanCts?.Cancel();
         _scanCts?.Dispose();
+        _voiceCuePlayer.Dispose();
         _audioImpactMonitor.Dispose();
         _screenImpactCapture.Dispose();
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);

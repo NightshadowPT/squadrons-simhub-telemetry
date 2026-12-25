@@ -1044,5 +1044,113 @@ public sealed class OutputGateAndInlineTestBurstTests
         Assert.Equal(TelemetryOutputGateMode.GameFocusedAndPlaying, outrunTuning!.Tuning.OutputGateMode);
         Assert.Equal(0x78, outrunTuning.Tuning.MotionToggleKeyVk);
     }
+
+    [Fact]
+    public void ManualHotkey_EmitsToggledEvent_AndSuppressesAudioImpactDuringVoiceCue()
+    {
+        bool focused = true;
+        bool hotkeyDown = false;
+        var cfg = new AppConfig();
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.ManualHotkey;
+        cfg.Tuning.MotionHotkeyVoiceEnabled = true;
+        cfg.Tuning.MotionHotkeyVoiceVolume = 0.85f;
+        cfg.Impact.Enabled = true;
+        cfg.Impact.Mode = ImpactDetectionMode.AudioOnly;
+        cfg.Impact.AudioSensitivity = 0.90f;
+        cfg.Impact.RequireGameFocus = true;
+
+        using var engine = new TelemetryEngine(
+            cfg,
+            isGameFocused: () => focused,
+            isMotionToggleHotkeyPressed: () => hotkeyDown);
+
+        var announced = new List<bool>();
+        engine.ManualMotionToggled += activated => announced.Add(activated);
+
+        var flying = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            PitchDegrees = 10f,
+            RollDegrees = 8f,
+            Throttle = 0.6f,
+            EngineRpm = 5500f,
+            EngineMaxRpm = 10000f
+        };
+
+        // Engaging into Menu-Safe standby must NOT speak
+        engine.EngageOutput();
+        Assert.Empty(announced);
+
+        // Prime focus state cleanly (past 400ms focus-change blank window)
+        for (int i = 0; i < 60; i++)
+            engine.ProcessFrame(flying, Dt);
+
+        // 1. Hotkey engages motion -> emits true ("Motion Activated") and suppresses audio impact for 2.2s
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(1.00);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(1.05);
+        Assert.Equal(new[] { true }, announced);
+
+        // Feed a loud synthetic vocal-band + sub-bass transient simulating WASAPI loopback hearing our voice cue
+        const int sr = 48000;
+        var loudVoiceBurst = new float[sr / 10 * 2]; // 100 ms stereo
+        for (int i = 0; i < loudVoiceBurst.Length / 2; i++)
+        {
+            float t = i / (float)sr;
+            float s = 0.75f * MathF.Sin(2f * MathF.PI * 520f * t) + 0.55f * MathF.Sin(2f * MathF.PI * 95f * t);
+            loudVoiceBurst[i * 2] = s;
+            loudVoiceBurst[i * 2 + 1] = s;
+        }
+        engine.ImpactDetector.Audio.ProcessPcmSamples(loudVoiceBurst, 2, sr);
+        engine.ProcessFrame(flying, Dt);
+
+        // MUST NOT false-trigger an incoming hit while voice cue suppression is active!
+        Assert.Equal(0, engine.LatestImpactState.TotalHitsDetected);
+        Assert.True(engine.LatestImpactState.IsSelfFireSuppressed);
+
+        // 2. Advance past the 2.2 s voice cue suppression window -> real incoming audio hits detect normally again!
+        for (int i = 0; i < 240; i++)
+            engine.ProcessFrame(flying, Dt);
+        engine.ImpactDetector.Audio.ProcessPcmSamples(loudVoiceBurst, 2, sr);
+        engine.ProcessFrame(flying, Dt);
+        Assert.True(engine.LatestImpactState.TotalHitsDetected >= 1,
+            "Audio impact detection must resume normally after the 2.2 s voice cue suppression expires.");
+
+        // 3. Hotkey disengages motion -> emits false ("Motion Deactivated")
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(4.00);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(4.05);
+        Assert.Equal(new[] { true, false }, announced);
+
+        // 4. Silent safety resets (E-STOP / BeginStopToFlat) must NOT emit spurious hotkey voice events
+        engine.TriggerEmergencyPark();
+        engine.ClearEmergencyPark();
+        Assert.Equal(new[] { true, false }, announced);
+
+        // 5. Voice volume sanitizer & CopyFrom round-trip
+        var voiceCfg = new AppConfig();
+        voiceCfg.Tuning.MotionHotkeyVoiceEnabled = false;
+        voiceCfg.Tuning.MotionHotkeyVoiceVolume = float.NaN;
+        voiceCfg.SanitizeSafetyBounds();
+        Assert.Equal(0.85f, voiceCfg.Tuning.MotionHotkeyVoiceVolume, 3);
+
+        voiceCfg.Tuning.MotionHotkeyVoiceVolume = 3.5f;
+        voiceCfg.SanitizeSafetyBounds();
+        Assert.Equal(1.00f, voiceCfg.Tuning.MotionHotkeyVoiceVolume, 3);
+
+        voiceCfg.Tuning.MotionHotkeyVoiceVolume = 0.01f;
+        voiceCfg.SanitizeSafetyBounds();
+        Assert.Equal(0.10f, voiceCfg.Tuning.MotionHotkeyVoiceVolume, 3);
+
+        var cloned = voiceCfg.Tuning.Clone();
+        Assert.False(cloned.MotionHotkeyVoiceEnabled);
+        Assert.Equal(0.10f, cloned.MotionHotkeyVoiceVolume, 3);
+    }
 }
 
