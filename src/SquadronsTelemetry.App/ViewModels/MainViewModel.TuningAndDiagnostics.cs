@@ -73,10 +73,29 @@ public sealed partial class MainViewModel
     // ── Debounced 500 ms Per-Game Tuning Auto-Save Handlers ──────────────────
     private void OnTuningPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MotionTuningSettings.OutputGateMode) or nameof(MotionTuningSettings.CustomGameWindowOverride) or null)
+        if (e.PropertyName is
+            nameof(MotionTuningSettings.OutputGateMode) or
+            nameof(MotionTuningSettings.CustomGameWindowOverride) or
+            nameof(MotionTuningSettings.MotionToggleKeyVk) or
+            nameof(MotionTuningSettings.MotionToggleButton) or
+            nameof(MotionTuningSettings.MotionToggleJoystickIndex) or
+            nameof(MotionTuningSettings.MotionToggleDeviceId) or
+            nameof(MotionTuningSettings.MotionToggleDeviceName) or
+            nameof(MotionTuningSettings.MotionHotkeyRequiresGameFocus) or null)
         {
+            if (Config.Tuning.OutputGateMode != TelemetryOutputGateMode.ManualHotkey)
+                _engine.SetManualMotionActive(false);
+
             UpdateForegroundFocusCache(force: true);
             OnPropertyChanged(nameof(IsIdleStandbyEnabled));
+            OnPropertyChanged(nameof(UseManualMotionHotkey));
+            OnPropertyChanged(nameof(IsManualHotkeyMode));
+            OnPropertyChanged(nameof(IsManualMotionActive));
+            OnPropertyChanged(nameof(MotionToggleBindButtonText));
+            OnPropertyChanged(nameof(ManualMotionStatusBadgeText));
+            OnPropertyChanged(nameof(ManualMotionStatusLevel));
+            OnPropertyChanged(nameof(PauseSyncActive));
+            OnPropertyChanged(nameof(PauseSyncButtonText));
             OnPropertyChanged(nameof(OutputGateLiveReadout));
             OnPropertyChanged(nameof(OutputGateStateLevel));
             OnPropertyChanged(nameof(OutputGatePillState));

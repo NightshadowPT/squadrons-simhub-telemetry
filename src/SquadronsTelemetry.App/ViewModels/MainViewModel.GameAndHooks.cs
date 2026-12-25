@@ -56,6 +56,14 @@ public sealed partial class MainViewModel
             Config.ActiveGameId = value.Id;
             _activeTuningProfileKey = value.Id;
             _activeMameRomFamily = string.Empty;
+            _engine.SetManualMotionActive(false);
+            SyncActiveFocusAndShieldSnapshots();
+            OnPropertyChanged(nameof(UseManualMotionHotkey));
+            OnPropertyChanged(nameof(IsManualHotkeyMode));
+            OnPropertyChanged(nameof(IsManualMotionActive));
+            OnPropertyChanged(nameof(MotionToggleBindButtonText));
+            OnPropertyChanged(nameof(ManualMotionStatusBadgeText));
+            OnPropertyChanged(nameof(ManualMotionStatusLevel));
 
             // Update vehicle presets & restore last-flown ship + per-ship joystick profile for this game
             RefreshVehiclePresetsForProfile(value, preserveExistingIfValid: false);
@@ -482,6 +490,15 @@ public sealed partial class MainViewModel
     public bool IsListeningBtn3 => _listeningBindSlot == ActionBindSlot.Drift;
     public bool IsListeningBtn4 => _listeningBindSlot == ActionBindSlot.AuxFire;
     public bool IsListeningThrottle => _listeningBindSlot == ActionBindSlot.ThrottleAxis;
+    public bool IsListeningMotionToggle => _listeningBindSlot == ActionBindSlot.MotionToggle;
+
+    public string MotionToggleBindButtonText => IsListeningMotionToggle
+        ? "PRESS KEY / HOTAS BTN..."
+        : Config.Tuning.FormatMotionToggleHotkeyDisplay();
+
+    public string MotionToggleHintText => IsListeningMotionToggle
+        ? "Listening — press ANY keyboard key (except F12) or ANY button/hat on your HOTAS, throttle, wheel, or gamepad (Esc cancels, Del clears)..."
+        : "Click the hotkey button to bind any keyboard key or USB HOTAS/wheel button. Starts flat in menus; press once in-game to enable motion, press again to pause for menus. (F12 stays reserved for Soft E-STOP.)";
 
     public string ThrottleBindButtonText => IsListeningThrottle
         ? "MOVE THROTTLE..."
@@ -1066,7 +1083,8 @@ public sealed partial class MainViewModel
         ApplyClearBind(slot);
         FlushAutosaveNow();
         NotifyActionBindingDisplayProperties();
-        SaveBanner = $"Cleared {GetBindSlotDisplayName(slot)} binding (saved for {Config.Hotas.ShipPresetName})";
+        string clearScope = slot == ActionBindSlot.MotionToggle ? _selectedGameProfile.DisplayName : Config.Hotas.ShipPresetName;
+        SaveBanner = $"Cleared {GetBindSlotDisplayName(slot)} binding (saved for {clearScope})";
     }
 
     private void CancelBindListen(string? bannerMessage = null)
@@ -1095,7 +1113,7 @@ public sealed partial class MainViewModel
         // Always keep F12 reserved for Soft E-Stop safety!
         if (virtualKey == 0x7B)
         {
-            CancelBindListen();
+            CancelBindListen("F12 is reserved for Soft E-STOP and cannot be bound.");
             return false;
         }
 
@@ -1114,12 +1132,13 @@ public sealed partial class MainViewModel
         _bindBaseline = null;
         _inputReader.EndInputCapture();
 
+        string keyScope = slot == ActionBindSlot.MotionToggle ? _selectedGameProfile.DisplayName : Config.Hotas.ShipPresetName;
         if (virtualKey == 0x2E || virtualKey == 0x08) // Del / Backspace clears
         {
             ApplyClearBind(slot);
             FlushAutosaveNow();
             NotifyActionBindingDisplayProperties();
-            SaveBanner = $"Cleared {GetBindSlotDisplayName(slot)} binding (saved for {Config.Hotas.ShipPresetName})";
+            SaveBanner = $"Cleared {GetBindSlotDisplayName(slot)} binding (saved for {keyScope})";
             return true;
         }
 
@@ -1127,7 +1146,7 @@ public sealed partial class MainViewModel
         FlushAutosaveNow();
         NotifyActionBindingDisplayProperties();
         string keyName = HotasBindingSettings.FormatVirtualKeyName(virtualKey);
-        SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → Key: {keyName} (saved for {Config.Hotas.ShipPresetName})";
+        SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → Key: {keyName} (saved for {keyScope})";
         return true;
     }
 
@@ -1184,13 +1203,21 @@ public sealed partial class MainViewModel
         _bindBaseline = null;
         _inputReader.EndInputCapture();
 
+        string hitScope = slot == ActionBindSlot.MotionToggle ? _selectedGameProfile.DisplayName : Config.Hotas.ShipPresetName;
         if (hit.VirtualKey > 0)
         {
+            if (hit.VirtualKey == 0x7B)
+            {
+                NotifyActionBindingDisplayProperties();
+                SaveBanner = "F12 is reserved for Soft E-STOP and cannot be bound.";
+                return;
+            }
+
             ApplyKeyBind(slot, hit.VirtualKey);
             FlushAutosaveNow();
             NotifyActionBindingDisplayProperties();
             string keyName = HotasBindingSettings.FormatVirtualKeyName(hit.VirtualKey);
-            SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → Key: {keyName} (saved for {Config.Hotas.ShipPresetName})";
+            SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → Key: {keyName} (saved for {hitScope})";
             return;
         }
 
@@ -1204,7 +1231,7 @@ public sealed partial class MainViewModel
 
         string display = HotasBindingSettings.FormatBindingDisplay(
             hit.ButtonNumber, 0, joyIndexOverride, Config.Hotas.JoystickIndex, hit.DeviceName);
-        SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → {display} (saved for {Config.Hotas.ShipPresetName})";
+        SaveBanner = $"Bound {GetBindSlotDisplayName(slot)} → {display} (saved for {hitScope})";
     }
 
     private void ApplyJoystickBind(ActionBindSlot slot, int buttonNumber, int joyIndexOverride, string deviceId, string deviceName)
@@ -1237,6 +1264,14 @@ public sealed partial class MainViewModel
                     Config.Hotas.AuxFireJoystickIndex = joyIndexOverride;
                     Config.Hotas.AuxFireDeviceId = deviceId;
                     Config.Hotas.AuxFireDeviceName = deviceName;
+                    break;
+                case ActionBindSlot.MotionToggle:
+                    Config.Tuning.MotionToggleKeyVk = 0;
+                    Config.Tuning.MotionToggleButton = buttonNumber;
+                    Config.Tuning.MotionToggleJoystickIndex = joyIndexOverride;
+                    Config.Tuning.MotionToggleDeviceId = deviceId;
+                    Config.Tuning.MotionToggleDeviceName = deviceName;
+                    SyncActiveFocusAndShieldSnapshots();
                     break;
             }
         }
@@ -1281,6 +1316,17 @@ public sealed partial class MainViewModel
                     Config.Hotas.AuxFireDeviceName = string.Empty;
                     Config.Hotas.AuxFireKeyVk = virtualKey;
                     break;
+                case ActionBindSlot.MotionToggle:
+                    // F12 is strictly reserved for Soft E-STOP
+                    if (virtualKey == 0x7B)
+                        return;
+                    Config.Tuning.MotionToggleButton = 0;
+                    Config.Tuning.MotionToggleJoystickIndex = -1;
+                    Config.Tuning.MotionToggleDeviceId = string.Empty;
+                    Config.Tuning.MotionToggleDeviceName = string.Empty;
+                    Config.Tuning.MotionToggleKeyVk = virtualKey;
+                    SyncActiveFocusAndShieldSnapshots();
+                    break;
             }
         }
         finally
@@ -1324,6 +1370,15 @@ public sealed partial class MainViewModel
                     Config.Hotas.AuxFireDeviceName = string.Empty;
                     Config.Hotas.AuxFireKeyVk = 0;
                     break;
+                case ActionBindSlot.MotionToggle:
+                    Config.Tuning.MotionToggleButton = 0;
+                    Config.Tuning.MotionToggleJoystickIndex = -1;
+                    Config.Tuning.MotionToggleDeviceId = string.Empty;
+                    Config.Tuning.MotionToggleDeviceName = string.Empty;
+                    Config.Tuning.MotionToggleKeyVk = 0;
+                    _engine.SetManualMotionActive(false);
+                    SyncActiveFocusAndShieldSnapshots();
+                    break;
             }
         }
         finally
@@ -1332,12 +1387,27 @@ public sealed partial class MainViewModel
         }
     }
 
+    private void ResetMotionToggleHotkeyToDefault()
+    {
+        CancelBindListen();
+        Config.Tuning.MotionToggleButton = 0;
+        Config.Tuning.MotionToggleJoystickIndex = -1;
+        Config.Tuning.MotionToggleDeviceId = string.Empty;
+        Config.Tuning.MotionToggleDeviceName = string.Empty;
+        Config.Tuning.MotionToggleKeyVk = MotionTuningSettings.DefaultMotionToggleKeyVk;
+        SyncActiveFocusAndShieldSnapshots();
+        FlushAutosaveNow();
+        NotifyActionBindingDisplayProperties();
+        SaveBanner = $"Reset Motion Toggle Hotkey to Key: F10 (saved for {_selectedGameProfile.DisplayName}).";
+    }
+
     private static ActionBindSlot ParseBindSlot(object? parameter) => parameter?.ToString() switch
     {
         "1" => ActionBindSlot.PrimaryFire,
         "2" => ActionBindSlot.Boost,
         "3" => ActionBindSlot.Drift,
         "4" => ActionBindSlot.AuxFire,
+        "MotionToggle" => ActionBindSlot.MotionToggle,
         _ => ActionBindSlot.None
     };
 
@@ -1347,6 +1417,7 @@ public sealed partial class MainViewModel
         ActionBindSlot.Boost => Btn2Label,
         ActionBindSlot.Drift => Btn3Label,
         ActionBindSlot.AuxFire => Btn4Label,
+        ActionBindSlot.MotionToggle => "In-Game Motion Toggle Hotkey",
         _ => "Action"
     };
 
@@ -1358,11 +1429,16 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsListeningBtn3));
         OnPropertyChanged(nameof(IsListeningBtn4));
         OnPropertyChanged(nameof(IsListeningThrottle));
+        OnPropertyChanged(nameof(IsListeningMotionToggle));
         OnPropertyChanged(nameof(ThrottleBindButtonText));
         OnPropertyChanged(nameof(Btn1BindingDisplay));
         OnPropertyChanged(nameof(Btn2BindingDisplay));
         OnPropertyChanged(nameof(Btn3BindingDisplay));
         OnPropertyChanged(nameof(Btn4BindingDisplay));
+        OnPropertyChanged(nameof(MotionToggleBindButtonText));
+        OnPropertyChanged(nameof(MotionToggleHintText));
+        OnPropertyChanged(nameof(ManualMotionStatusBadgeText));
+        OnPropertyChanged(nameof(ManualMotionStatusLevel));
         OnPropertyChanged(nameof(BindListenHintText));
     }
 

@@ -143,15 +143,20 @@ public sealed class TelemetryEngine : IDisposable
 
     private readonly Func<bool> _isGameFocused;
     private readonly Func<bool>? _isHardwareEmergencyStopPressed;
+    private readonly Func<bool>? _isMotionToggleHotkeyPressed;
     private readonly IStickFfbService? _stickFfbService;
     private readonly StickFfbSynthesizer _stickFfbSynthesizer = new();
     private readonly HybridImpactDetector _impactDetector = new();
+    private readonly Stopwatch _hotkeyDebounceClock = Stopwatch.StartNew();
     private StickFfbCommand _latestFfbCommand = StickFfbCommand.Zero;
     private ImpactTelemetryState _latestImpactState;
     private volatile bool _emergencyParked;
     private volatile bool _pauseSyncActive;
+    private volatile bool _manualMotionActive;
     private volatile TelemetryOutputState _outputState;
     private bool _prevHwEmergencyStopPressed;
+    private bool _prevMotionTogglePressed;
+    private double _lastMotionToggleTimeSec = -10.0;
     private float _lastActiveDisplayRpm;
     private long _safetyInterventionCount;
 
@@ -159,12 +164,14 @@ public sealed class TelemetryEngine : IDisposable
         AppConfig config,
         Func<bool>? isGameFocused = null,
         IStickFfbService? stickFfbService = null,
-        Func<bool>? isHardwareEmergencyStopPressed = null)
+        Func<bool>? isHardwareEmergencyStopPressed = null,
+        Func<bool>? isMotionToggleHotkeyPressed = null)
     {
         Config = config;
         _isGameFocused = isGameFocused ?? (() => true);
         _stickFfbService = stickFfbService;
         _isHardwareEmergencyStopPressed = isHardwareEmergencyStopPressed;
+        _isMotionToggleHotkeyPressed = isMotionToggleHotkeyPressed;
         _activeMode = config.ActiveSource;
         _outputState = config.SimHub.OutputEnabled
             ? TelemetryOutputState.Transmitting
@@ -176,6 +183,7 @@ public sealed class TelemetryEngine : IDisposable
     public bool IsEmergencyParked => _emergencyParked;
     public bool PauseSyncActive { get => _pauseSyncActive; set => _pauseSyncActive = value; }
     public void TogglePauseSync() => _pauseSyncActive = !_pauseSyncActive;
+    public bool ManualMotionActive => _manualMotionActive;
     public TelemetryOutputState OutputState => _outputState;
     public long SafetyInterventionCount => Interlocked.Read(ref _safetyInterventionCount);
     public StickFfbCommand LatestFfbCommand { get { lock (_stateLock) return _latestFfbCommand; } }
@@ -184,6 +192,30 @@ public sealed class TelemetryEngine : IDisposable
     public InlineTestBurstKind ActiveTestBurst { get { lock (_stateLock) return _activeTestBurst; } }
     public bool IsInlineTestActive { get { lock (_stateLock) return _activeTestBurst != InlineTestBurstKind.None && _testBurstElapsedSec < _testBurstDurationSec; } }
     public int DiagnosticTraceCount { get { lock (_traceLock) return _traceCount; } }
+
+    /// <summary>
+    /// Explicitly arms or disarms in-game motion when OutputGateMode == ManualHotkey.
+    /// ISO 13850 interlock: arming (active == true) is strictly refused while Soft E-STOP is latched
+    /// or while OutputState is not Transmitting; disarming (active == false) is always permitted.
+    /// </summary>
+    public void SetManualMotionActive(bool active)
+    {
+        if (!active)
+        {
+            _manualMotionActive = false;
+            return;
+        }
+
+        lock (_stateLock)
+        {
+            if (_emergencyParked || _outputState != TelemetryOutputState.Transmitting)
+                return;
+            _pauseSyncActive = false;
+            _manualMotionActive = true;
+        }
+    }
+
+    public void ToggleManualMotion() => SetManualMotionActive(!_manualMotionActive);
 
     /// <summary>
     /// Polls the optional modifier-agnostic hardware E-Stop key callback (e.g. physical VK_F12) on rising edges.
@@ -199,6 +231,57 @@ public sealed class TelemetryEngine : IDisposable
         if (pressed && !_prevHwEmergencyStopPressed)
             TriggerEmergencyPark();
         _prevHwEmergencyStopPressed = pressed;
+    }
+
+    /// <summary>
+    /// Polls the per-game Manual In-Game Motion Toggle hotkey (keyboard key or USB HOTAS/wheel button) on rising edges
+    /// with 250 ms debounce. Strictly respects Soft E-STOP, Transmitting state, and optional game-focus requirement.
+    /// Public with optional timestamp override for deterministic unit testing.
+    /// </summary>
+    public void PollMotionToggleHotkey(double? nowSecondsOverride = null)
+    {
+        if (_isMotionToggleHotkeyPressed == null)
+            return;
+
+        bool pressed = false;
+        try { pressed = _isMotionToggleHotkeyPressed(); } catch { }
+
+        bool risingEdge = pressed && !_prevMotionTogglePressed;
+        _prevMotionTogglePressed = pressed;
+
+        if (!risingEdge)
+            return;
+
+        if (Config.Tuning.OutputGateMode != TelemetryOutputGateMode.ManualHotkey)
+            return;
+
+        double nowSec = nowSecondsOverride ?? _hotkeyDebounceClock.Elapsed.TotalSeconds;
+        if (nowSec - _lastMotionToggleTimeSec < 0.25)
+            return;
+
+        if (_manualMotionActive)
+        {
+            // Disarming to flat menu-safe state is always allowed immediately
+            _manualMotionActive = false;
+            _lastMotionToggleTimeSec = nowSec;
+            return;
+        }
+
+        // Arming requires live Transmitting output, no active E-STOP, and (if configured) game window focus
+        if (_emergencyParked || _outputState != TelemetryOutputState.Transmitting)
+            return;
+
+        if (Config.Tuning.MotionHotkeyRequiresGameFocus)
+        {
+            bool focused = false;
+            try { focused = _isGameFocused(); } catch { }
+            if (!focused)
+                return;
+        }
+
+        SetManualMotionActive(true);
+        if (_manualMotionActive)
+            _lastMotionToggleTimeSec = nowSec;
     }
 
     // Existing direct Stick FFB test helpers (work in Safe Standby, strictly blocked while E-STOP or StoppingToFlat is active)
@@ -330,6 +413,7 @@ public sealed class TelemetryEngine : IDisposable
 
             _flatSettleTimer = 0f;
             _idleStandbyTimer = 0f;
+            _manualMotionActive = false;
             _outputState = TelemetryOutputState.Transmitting;
             Config.SimHub.OutputEnabled = true;
         }
@@ -350,6 +434,7 @@ public sealed class TelemetryEngine : IDisposable
             _testBurstDurationSec = 0f;
             _testBurstElapsedSec = 0f;
             _testBurstActionTriggered = false;
+            _manualMotionActive = false;
             _outputState = TelemetryOutputState.StoppingToFlat;
             _flatSettleTimer = 0f;
             // Keep OutputEnabled = true while StoppingToFlat so SimHub receives the smooth return-to-flat packets!
@@ -364,6 +449,7 @@ public sealed class TelemetryEngine : IDisposable
         lock (_stateLock)
         {
             _emergencyParked = true;
+            _manualMotionActive = false;
             _activeTestBurst = InlineTestBurstKind.None;
             _testBurstDurationSec = 0f;
             _testBurstElapsedSec = 0f;
@@ -398,6 +484,7 @@ public sealed class TelemetryEngine : IDisposable
         lock (_stateLock)
         {
             _emergencyParked = false;
+            _manualMotionActive = false;
             _activeFade = 0f;
             _idleStandbyTimer = 0f;
             // ISO 13850 §4.1.4: Disengaging E-Stop NEVER auto-energizes live motion; if still StoppingToFlat
@@ -439,6 +526,7 @@ public sealed class TelemetryEngine : IDisposable
 
             _activeMode = mode;
             Config.ActiveSource = mode;
+            _manualMotionActive = false;
 
             // Keep slew-rate limiters continuous if currently transmitting so switching sources never jolts!
             if (_outputState == TelemetryOutputState.Standby)
@@ -785,6 +873,25 @@ public sealed class TelemetryEngine : IDisposable
                     outputGateStatus = (raw.IsSessionRunning && raw.IsDataValid && !raw.IsSessionPaused)
                         ? "Active (Always On)"
                         : "Waiting for Source";
+                    break;
+
+                case TelemetryOutputGateMode.ManualHotkey:
+                    if (tuning.MotionHotkeyRequiresGameFocus && !gameFocused)
+                    {
+                        // Auto-disarm on focus loss so Alt-Tabbing back into a game's pause menu stays safely flat!
+                        _manualMotionActive = false;
+                        isOutputGatedPaused = true;
+                        outputGateStatus = "Paused — Game Not Focused (Hotkey Disarmed)";
+                    }
+                    else if (!_manualMotionActive)
+                    {
+                        isOutputGatedPaused = true;
+                        outputGateStatus = $"Paused — Menu Safe (Press {tuning.FormatMotionToggleHotkeyDisplay()})";
+                    }
+                    else
+                    {
+                        outputGateStatus = $"Active — Manual Hotkey ON ({tuning.FormatMotionToggleHotkeyDisplay()})";
+                    }
                     break;
 
                 default: // Fail safe on corrupted enum values -> require game focus
@@ -1780,6 +1887,8 @@ public sealed class TelemetryEngine : IDisposable
         {
             // HIGH-3 fix: modifier-agnostic 100 Hz hardware F12 E-Stop monitor (works during Shift+F12 & fullscreen overlays!)
             PollHardwareEmergencyStop();
+            // Per-game Manual In-Game Motion Toggle hotkey monitor (100 Hz rising edge + 250 ms debounce; E-Stop strictly wins)
+            PollMotionToggleHotkey();
 
             int targetHz = System.Math.Clamp(Config.SimHub.TargetHz, 60, 200);
             double frameInterval = 1.0 / targetHz;

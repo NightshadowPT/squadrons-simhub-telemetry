@@ -80,7 +80,8 @@ public enum TelemetryOutputGateMode
 {
     AlwaysWhenStarted = 0,     // Streams whenever telemetry output is engaged
     OnlyWhenGameFocused = 1,   // Smoothly pauses to flat when game loses focus; soft-starts back on focus return
-    GameFocusedAndPlaying = 2  // Requires focus + active play (pauses smoothly on menu/pause/idle standby/PauseSync)
+    GameFocusedAndPlaying = 2, // Requires focus + active play (pauses smoothly on menu/pause/idle standby/PauseSync)
+    ManualHotkey = 3           // Starts flat/paused in menus; user activates/deactivates motion in-game via hotkey or HOTAS/wheel button
 }
 
 public sealed class MotionTuningSettings : System.ComponentModel.INotifyPropertyChanged
@@ -112,6 +113,15 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
     private TelemetryOutputGateMode _outputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
     private float _idleStandbySeconds = 15.0f;
     private string _customGameWindowOverride = string.Empty;
+
+    // Per-game manual in-game motion toggle hotkey (keyboard VK or USB HOTAS/wheel/gamepad button; default F10 = 0x79)
+    public const int DefaultMotionToggleKeyVk = 0x79; // VK_F10 (never collides with F9 Auto-Detect or F12 Soft E-STOP)
+    private int _motionToggleKeyVk = DefaultMotionToggleKeyVk;
+    private int _motionToggleButton = 0;
+    private int _motionToggleJoystickIndex = -1;
+    private string _motionToggleDeviceId = string.Empty;
+    private string _motionToggleDeviceName = string.Empty;
+    private bool _motionHotkeyRequiresGameFocus = true;
 
     private bool _enableEngineRpmVibration = true;
     private bool _enableBoostGearKick = true;
@@ -226,6 +236,46 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
     /// </summary>
     public string CustomGameWindowOverride { get => _customGameWindowOverride; set => SetField(ref _customGameWindowOverride, value ?? string.Empty); }
 
+    /// <summary>
+    /// Windows Virtual-Key code for toggling in-game motion ON/OFF when OutputGateMode == ManualHotkey (default F10 = 0x79; F12 reserved for E-STOP).
+    /// </summary>
+    public int MotionToggleKeyVk { get => _motionToggleKeyVk; set => SetField(ref _motionToggleKeyVk, value); }
+
+    /// <summary>
+    /// Optional 1-based USB DirectInput/WinMM controller button/hat slot for toggling in-game motion ON/OFF (0 = unbound).
+    /// </summary>
+    public int MotionToggleButton { get => _motionToggleButton; set => SetField(ref _motionToggleButton, value); }
+
+    /// <summary>
+    /// Optional WinMM joystick index override (0..15) for MotionToggleButton (-1 = DirectInput / auto).
+    /// </summary>
+    public int MotionToggleJoystickIndex { get => _motionToggleJoystickIndex; set => SetField(ref _motionToggleJoystickIndex, value); }
+
+    /// <summary>
+    /// DirectInput device instance GUID for MotionToggleButton (empty = any / WinMM / keyboard).
+    /// </summary>
+    public string MotionToggleDeviceId { get => _motionToggleDeviceId; set => SetField(ref _motionToggleDeviceId, value ?? string.Empty); }
+
+    /// <summary>
+    /// Friendly DirectInput/WinMM device name for MotionToggleButton display.
+    /// </summary>
+    public string MotionToggleDeviceName { get => _motionToggleDeviceName; set => SetField(ref _motionToggleDeviceName, value ?? string.Empty); }
+
+    /// <summary>
+    /// When true (default), ManualHotkey mode automatically pauses and disarms motion whenever the game loses focus
+    /// so Alt-Tabbing to desktop or returning to a pause menu stays flat until you press the hotkey again.
+    /// </summary>
+    public bool MotionHotkeyRequiresGameFocus { get => _motionHotkeyRequiresGameFocus; set => SetField(ref _motionHotkeyRequiresGameFocus, value); }
+
+    public string FormatMotionToggleHotkeyDisplay()
+    {
+        if (MotionToggleButton > 0)
+            return HotasBindingSettings.FormatBindingDisplay(MotionToggleButton, 0, MotionToggleJoystickIndex, 0, MotionToggleDeviceName);
+        if (MotionToggleKeyVk > 0)
+            return $"Key: {HotasBindingSettings.FormatVirtualKeyName(MotionToggleKeyVk)}";
+        return "Not Bound (Click to Bind)";
+    }
+
     public bool EnableEngineRpmVibration { get => _enableEngineRpmVibration; set => SetField(ref _enableEngineRpmVibration, value); }
     public bool EnableBoostGearKick { get => _enableBoostGearKick; set => SetField(ref _enableBoostGearKick, value); }
     public bool EnableWeaponAbsHaptics { get => _enableWeaponAbsHaptics; set => SetField(ref _enableWeaponAbsHaptics, value); }
@@ -277,6 +327,12 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
         _outputGateMode = _outputGateMode,
         _idleStandbySeconds = _idleStandbySeconds,
         _customGameWindowOverride = _customGameWindowOverride,
+        _motionToggleKeyVk = _motionToggleKeyVk,
+        _motionToggleButton = _motionToggleButton,
+        _motionToggleJoystickIndex = _motionToggleJoystickIndex,
+        _motionToggleDeviceId = _motionToggleDeviceId,
+        _motionToggleDeviceName = _motionToggleDeviceName,
+        _motionHotkeyRequiresGameFocus = _motionHotkeyRequiresGameFocus,
         _enableEngineRpmVibration = _enableEngineRpmVibration,
         _enableBoostGearKick = _enableBoostGearKick,
         _enableWeaponAbsHaptics = _enableWeaponAbsHaptics,
@@ -327,6 +383,12 @@ public sealed class MotionTuningSettings : System.ComponentModel.INotifyProperty
         OutputGateMode = source.OutputGateMode;
         IdleStandbySeconds = source.IdleStandbySeconds;
         CustomGameWindowOverride = source.CustomGameWindowOverride;
+        MotionToggleKeyVk = source.MotionToggleKeyVk;
+        MotionToggleButton = source.MotionToggleButton;
+        MotionToggleJoystickIndex = source.MotionToggleJoystickIndex;
+        MotionToggleDeviceId = source.MotionToggleDeviceId;
+        MotionToggleDeviceName = source.MotionToggleDeviceName;
+        MotionHotkeyRequiresGameFocus = source.MotionHotkeyRequiresGameFocus;
         EnableEngineRpmVibration = source.EnableEngineRpmVibration;
         EnableBoostGearKick = source.EnableBoostGearKick;
         EnableWeaponAbsHaptics = source.EnableWeaponAbsHaptics;
@@ -1708,6 +1770,12 @@ public sealed class AppConfig
             t.OutputGateMode = TelemetryOutputGateMode.OnlyWhenGameFocused;
         if (!Enum.IsDefined(t.ButtKickerLayout))
             t.ButtKickerLayout = ButtKickerLayoutMode.SingleUnderSeat;
+
+        // Sanitize manual motion toggle hotkey: strictly forbid F12 (0x7B, reserved for Soft E-STOP) and out-of-range slots
+        if (t.MotionToggleKeyVk < 0 || t.MotionToggleKeyVk > 0xFE || t.MotionToggleKeyVk == 0x7B)
+            t.MotionToggleKeyVk = MotionTuningSettings.DefaultMotionToggleKeyVk;
+        t.MotionToggleButton = System.Math.Clamp(t.MotionToggleButton, 0, 192);
+        t.MotionToggleJoystickIndex = System.Math.Clamp(t.MotionToggleJoystickIndex, -1, 15);
     }
 
     public static void SanitizeStickFfbSafetyBounds(StickFfbSettings s)

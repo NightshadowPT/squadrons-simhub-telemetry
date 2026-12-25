@@ -85,12 +85,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool _isCapturingGameWindow;
     private DateTime _windowCaptureDeadlineUtc = DateTime.MinValue;
     private bool _prevEmergencyParked;
+    private bool _prevManualMotionActive;
     private string _emergencyStopHotkeyLabel = "F12";
     private sealed record FocusTargetSnapshot(string[] ProcessNames, string[] WindowKeywords, string CustomOverride);
+    private sealed record MotionToggleSnapshot(int KeyVk, int Button, int JoyIndex, string DeviceId, string DeviceName, bool RequiresFocus);
     private volatile NormalizedScreenRect? _cachedActiveShieldRegion;
     private volatile FocusTargetSnapshot _focusTargets = new(Array.Empty<string>(), Array.Empty<string>(), string.Empty);
+    private volatile MotionToggleSnapshot _motionToggleSnapshot = new(MotionTuningSettings.DefaultMotionToggleKeyVk, 0, -1, string.Empty, string.Empty, true);
 
-    private enum ActionBindSlot { None = 0, PrimaryFire = 1, Boost = 2, Drift = 3, AuxFire = 4, ThrottleAxis = 5 }
+    private enum ActionBindSlot { None = 0, PrimaryFire = 1, Boost = 2, Drift = 3, AuxFire = 4, ThrottleAxis = 5, MotionToggle = 6 }
     private ActionBindSlot _listeningBindSlot = ActionBindSlot.None;
     private DateTime _bindListenExpiresUtc = DateTime.MinValue;
     private WindowsInputReader.ButtonCaptureBaseline? _bindBaseline;
@@ -151,7 +154,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _isTestRigMode = Config.ActiveSource == TelemetrySourceMode.TestSimulator;
         Config.ActiveSource = _isTestRigMode ? TelemetrySourceMode.TestSimulator : _selectedConnectionOption.Mode;
 
-        // Prime lock-free focus & shield snapshots before starting background input/capture workers
+        // Prime lock-free focus, shield, and motion-toggle hotkey snapshots before starting background workers
         SyncActiveFocusAndShieldSnapshots();
         UpdateForegroundFocusCache(force: true);
 
@@ -169,12 +172,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         if (_selectedGameProfile.Genre.IsGroundVehicle())
             _simSource.ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
 
-        // HIGH-3 fix: attach modifier-agnostic hardware F12 monitor directly to the 100 Hz telemetry loop
+        // HIGH-3 fix: attach modifier-agnostic hardware F12 E-STOP + per-game Manual Motion Toggle hotkey monitors
         _engine = new TelemetryEngine(
             Config,
             IsSelectedGameFocusedCached,
             _stickFfbService,
-            GlobalHotkeyRegistration.IsPhysicalF12Pressed);
+            GlobalHotkeyRegistration.IsPhysicalF12Pressed,
+            IsMotionToggleHotkeyPressedCallback);
         _engine.RegisterSource(_memorySource);
         _engine.RegisterSource(_flightModelSource);
         _engine.RegisterSource(_simSource);
@@ -204,6 +208,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         TogglePauseSyncCommand = new RelayCommand(TogglePauseSync);
         CaptureCurrentWindowCommand = new RelayCommand(ToggleCaptureCurrentWindow);
         ClearWindowOverrideCommand = new RelayCommand(ClearWindowOverride);
+        BindMotionToggleHotkeyCommand = new RelayCommand(() => StartBindSlot("MotionToggle"));
+        ResetMotionToggleHotkeyCommand = new RelayCommand(ResetMotionToggleHotkeyToDefault);
+        ClearMotionToggleHotkeyCommand = new RelayCommand(() => ClearBindSlot("MotionToggle"));
         OpenLiveHudTabCommand = new RelayCommand(() => SelectedTabIndex = 0);
         OpenGameSetupTabCommand = new RelayCommand(() => SelectedTabIndex = 1);
         OpenTuningTabCommand = new RelayCommand(() => SelectedTabIndex = 2);
@@ -288,7 +295,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.19.0-alpha.3";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.20.0-alpha.1";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -413,6 +420,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             if (_liveFrame.IsOutputGatedPaused)
             {
                 string status = _liveFrame.OutputGateStatus ?? string.Empty;
+                if (status.Contains("Menu Safe", StringComparison.OrdinalIgnoreCase))
+                    return "Gate: Menu Safe (Hotkey)";
                 if (!_cachedGameFocused || status.Contains("Not Focused", StringComparison.OrdinalIgnoreCase))
                     return "Gate: Paused (Unfocused)";
                 if (status.Contains("Idle", StringComparison.OrdinalIgnoreCase))
@@ -421,6 +430,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                     return "Gate: Paused (Manual)";
                 return "Gate: Paused (Menu)";
             }
+            if (IsManualHotkeyMode && _engine.ManualMotionActive)
+                return "Gate: Active (Hotkey ON)";
             return _cachedGameFocused ? "Gate: Active (Focused)" : "Gate: Active";
         }
     }
@@ -430,12 +441,68 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     [
         new(TelemetryOutputGateMode.AlwaysWhenStarted, "Always When Started", "Streams whenever START MOTION is active (best for desk testing)."),
         new(TelemetryOutputGateMode.OnlyWhenGameFocused, "Only When Game Focused", "Smoothly pauses to flat whenever the game window loses focus."),
-        new(TelemetryOutputGateMode.GameFocusedAndPlaying, "Game Focused + Playing", "Pauses when unfocused, in game menus/paused, or after idle timeout.")
+        new(TelemetryOutputGateMode.GameFocusedAndPlaying, "Game Focused + Playing", "Pauses when unfocused, in game menus/paused, or after idle timeout."),
+        new(TelemetryOutputGateMode.ManualHotkey, "Manual In-Game Hotkey (Menu Safe)", "Starts flat/paused in menus; press your configured key or HOTAS/wheel button in-game to activate or pause motion.")
     ];
 
     public bool IsIdleStandbyEnabled => Config.Tuning.OutputGateMode == TelemetryOutputGateMode.GameFocusedAndPlaying;
-    public bool PauseSyncActive => _engine.PauseSyncActive;
-    public string PauseSyncButtonText => _engine.PauseSyncActive ? "RESUME SYNC (PAUSED)" : "PAUSE SYNC";
+    public bool IsManualHotkeyMode => Config.Tuning.OutputGateMode == TelemetryOutputGateMode.ManualHotkey;
+    public bool IsManualMotionActive => _engine.ManualMotionActive;
+
+    public bool UseManualMotionHotkey
+    {
+        get => Config.Tuning.OutputGateMode == TelemetryOutputGateMode.ManualHotkey;
+        set
+        {
+            TelemetryOutputGateMode target = value
+                ? TelemetryOutputGateMode.ManualHotkey
+                : TelemetryOutputGateMode.OnlyWhenGameFocused;
+            if (Config.Tuning.OutputGateMode == target)
+                return;
+
+            Config.Tuning.OutputGateMode = target;
+            _engine.SetManualMotionActive(false);
+            FlushAutosaveNow();
+            SaveBanner = value
+                ? $"Manual In-Game Hotkey enabled for {_selectedGameProfile.DisplayName} — starts flat in menus; press {Config.Tuning.FormatMotionToggleHotkeyDisplay()} in-game to toggle motion."
+                : $"Switched {_selectedGameProfile.DisplayName} back to automatic Focus Gate (Only When Game Focused).";
+        }
+    }
+
+    public string ManualMotionStatusLevel
+    {
+        get
+        {
+            if (!IsManualHotkeyMode)
+                return "Off";
+            if (IsEmergencyParked)
+                return "EStop";
+            if (!OutputEnabled)
+                return "Standby";
+            return _engine.ManualMotionActive ? "Active" : "Paused";
+        }
+    }
+
+    public string ManualMotionStatusBadgeText
+    {
+        get
+        {
+            if (!IsManualHotkeyMode)
+                return "OFF — Using Auto Focus Gate";
+            if (IsEmergencyParked)
+                return "E-STOP LATCHED";
+            if (!OutputEnabled)
+                return $"READY (STANDBY) — {Config.Tuning.FormatMotionToggleHotkeyDisplay()}";
+            return _engine.ManualMotionActive
+                ? $"MOTION ACTIVE — Press {Config.Tuning.FormatMotionToggleHotkeyDisplay()} to Pause"
+                : $"PAUSED IN MENUS — Press {Config.Tuning.FormatMotionToggleHotkeyDisplay()} to Activate";
+        }
+    }
+
+    public bool PauseSyncActive => IsManualHotkeyMode ? !_engine.ManualMotionActive : _engine.PauseSyncActive;
+    public string PauseSyncButtonText => IsManualHotkeyMode
+        ? (_engine.ManualMotionActive ? "PAUSE MOTION (HOTKEY ON)" : "ACTIVATE MOTION (MENU SAFE)")
+        : (_engine.PauseSyncActive ? "RESUME SYNC (PAUSED)" : "PAUSE SYNC");
     public bool IsGameCurrentlyFocused => Volatile.Read(ref _cachedGameFocused);
     public bool IsCapturingGameWindow => _isCapturingGameWindow;
     public string CaptureWindowButtonText => _isCapturingGameWindow ? "Switch to Game... (Cancel)" : "Use Current Window";
@@ -495,7 +562,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             if (_liveFrame.IsOutputGatedPaused)
                 return $"PAUSED — Foreground: {fgShort} ({_liveFrame.OutputGateStatus})";
 
-            return $"ACTIVE — {fgShort}";
+            return IsManualHotkeyMode
+                ? $"ACTIVE (Manual Hotkey ON) — {fgShort}"
+                : $"ACTIVE — {fgShort}";
         }
     }
 
@@ -505,8 +574,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool IsSelectedGameFocusedCached() => Volatile.Read(ref _cachedGameFocused);
 
     /// <summary>
-    /// Refreshes thread-safe volatile snapshots of focus targets and active shield ROI on the UI thread
-    /// so background capture workers never touch unsynchronized Dictionaries or mutable profile references.
+    /// Refreshes thread-safe volatile snapshots of focus targets, active shield ROI, and manual motion hotkey
+    /// on the UI thread so background capture/input workers never touch unsynchronized Dictionaries or mutable properties.
     /// </summary>
     private void SyncActiveFocusAndShieldSnapshots()
     {
@@ -516,9 +585,33 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             profile.WindowTitleKeywords ?? Array.Empty<string>(),
             Config.Tuning.CustomGameWindowOverride ?? string.Empty);
 
+        _motionToggleSnapshot = new MotionToggleSnapshot(
+            Config.Tuning.MotionToggleKeyVk,
+            Config.Tuning.MotionToggleButton,
+            Config.Tuning.MotionToggleJoystickIndex,
+            Config.Tuning.MotionToggleDeviceId ?? string.Empty,
+            Config.Tuning.MotionToggleDeviceName ?? string.Empty,
+            Config.Tuning.MotionHotkeyRequiresGameFocus);
+
         _cachedActiveShieldRegion = Config.Impact.PerGameShieldRegions.TryGetValue(profile.Id, out var rect) && rect.IsValid
             ? rect
             : null;
+    }
+
+    private bool IsMotionToggleHotkeyPressedCallback()
+    {
+        // Never toggle motion while the user is actively binding a key or button in the UI!
+        if (_listeningBindSlot != ActionBindSlot.None)
+            return false;
+
+        var snap = _motionToggleSnapshot;
+        return _inputReader.IsMotionToggleHotkeyDown(
+            snap.KeyVk,
+            snap.Button,
+            snap.JoyIndex,
+            snap.DeviceId,
+            snap.DeviceName,
+            snap.RequiresFocus);
     }
 
     /// <summary>
@@ -619,6 +712,35 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private void TogglePauseSync()
     {
+        if (IsManualHotkeyMode)
+        {
+            if (IsEmergencyParked)
+            {
+                SaveBanner = "SOFT E-STOP ACTIVE — Click 'CLEAR E-STOP (STANDBY)' first before activating motion.";
+                return;
+            }
+            if (_engine.OutputState != TelemetryOutputState.Transmitting)
+            {
+                SaveBanner = "Click 'START MOTION' first — then use your hotkey or this button to activate motion in-game.";
+                return;
+            }
+            _engine.ToggleManualMotion();
+            _prevManualMotionActive = _engine.ManualMotionActive;
+            OnPropertyChanged(nameof(IsManualMotionActive));
+            OnPropertyChanged(nameof(ManualMotionStatusBadgeText));
+            OnPropertyChanged(nameof(ManualMotionStatusLevel));
+            OnPropertyChanged(nameof(PauseSyncActive));
+            OnPropertyChanged(nameof(PauseSyncButtonText));
+            OnPropertyChanged(nameof(OutputGateLiveReadout));
+            OnPropertyChanged(nameof(OutputGateStateLevel));
+            OnPropertyChanged(nameof(OutputGatePillState));
+            OnPropertyChanged(nameof(OutputGatePillText));
+            SaveBanner = _engine.ManualMotionActive
+                ? $"In-game motion ACTIVATED (press {Config.Tuning.FormatMotionToggleHotkeyDisplay()} to pause for menus)."
+                : $"In-game motion PAUSED (Menu Safe — platform smoothly leveled to flat; press {Config.Tuning.FormatMotionToggleHotkeyDisplay()} to resume).";
+            return;
+        }
+
         _engine.TogglePauseSync();
         OnPropertyChanged(nameof(PauseSyncActive));
         OnPropertyChanged(nameof(PauseSyncButtonText));
@@ -669,6 +791,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand TogglePauseSyncCommand { get; }
     public RelayCommand CaptureCurrentWindowCommand { get; }
     public RelayCommand ClearWindowOverrideCommand { get; }
+    public RelayCommand BindMotionToggleHotkeyCommand { get; }
+    public RelayCommand ResetMotionToggleHotkeyCommand { get; }
+    public RelayCommand ClearMotionToggleHotkeyCommand { get; }
     public RelayCommand OpenLiveHudTabCommand { get; }
     public RelayCommand OpenGameSetupTabCommand { get; }
     public RelayCommand OpenTuningTabCommand { get; }
@@ -1046,6 +1171,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(OutputGateStateLevel));
         OnPropertyChanged(nameof(PauseSyncActive));
         OnPropertyChanged(nameof(PauseSyncButtonText));
+        OnPropertyChanged(nameof(IsManualMotionActive));
+        OnPropertyChanged(nameof(ManualMotionStatusBadgeText));
+        OnPropertyChanged(nameof(ManualMotionStatusLevel));
         OnPropertyChanged(nameof(IsInlineTestActive));
         OnPropertyChanged(nameof(ActiveTestBurstText));
         OnPropertyChanged(nameof(DiagnosticTraceBufferText));
@@ -1060,6 +1188,18 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(IsOutputTransmitting));
         OnPropertyChanged(nameof(IsOutputStopping));
         OnPropertyChanged(nameof(OutputButtonText));
+
+        bool currentManualActive = _engine.ManualMotionActive;
+        if (currentManualActive != _prevManualMotionActive)
+        {
+            _prevManualMotionActive = currentManualActive;
+            if (IsManualHotkeyMode && OutputEnabled && !_engine.IsEmergencyParked)
+            {
+                SaveBanner = currentManualActive
+                    ? $"In-game motion ACTIVATED via {Config.Tuning.FormatMotionToggleHotkeyDisplay()} (smooth Soft-Start)."
+                    : $"In-game motion PAUSED via {Config.Tuning.FormatMotionToggleHotkeyDisplay()} (Menu Safe — leveled flat).";
+            }
+        }
 
         bool currentEmergencyParked = _engine.IsEmergencyParked;
         if (currentEmergencyParked != _prevEmergencyParked)

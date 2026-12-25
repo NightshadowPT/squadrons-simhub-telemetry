@@ -59,7 +59,7 @@
 
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
                         <TextBlock Text="OUTPUT GATE:" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <ComboBox Width="210"
+                        <ComboBox Width="248"
                                   ItemsSource="{Binding OutputGateModeOptions}"
                                   DisplayMemberPath="DisplayName"
                                   SelectedValuePath="Value"

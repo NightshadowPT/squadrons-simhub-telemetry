@@ -75,6 +75,170 @@
                 </Grid>
             </Border>
 
+            <!-- IN-GAME MOTION ACTIVATION & HOTKEY (Visible for ALL games & ALL hook methods — per-game autosaved) -->
+            <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <!-- Live Manual Hotkey Status Pill -->
+                        <Border DockPanel.Dock="Right" BorderThickness="1" CornerRadius="4" Padding="9,3" Margin="12,0,0,0" VerticalAlignment="Center">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="#0B1018"/>
+                                    <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Active">
+                                            <Setter Property="Background" Value="#14532D"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBrush}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Paused">
+                                            <Setter Property="Background" Value="#78350F"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Standby">
+                                            <Setter Property="Background" Value="#1E293B"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="EStop">
+                                            <Setter Property="Background" Value="#991B1B"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource AccentRedBrush}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding ManualMotionStatusBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Active">
+                                                <Setter Property="Foreground" Value="#4ADE80"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Paused">
+                                                <Setter Property="Foreground" Value="#FBBF24"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Standby">
+                                                <Setter Property="Foreground" Value="#FBBF24"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="EStop">
+                                                <Setter Property="Foreground" Value="#F87171"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Border>
+
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="IN-GAME MOTION ACTIVATION &amp; HOTKEY (MENU SAFE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,2"/>
+                            <TextBlock Text="Keep the platform flat &amp; silent while navigating menus or hangars, then toggle motion live in-game with any keyboard key or HOTAS / wheel / gamepad button."
+                                       Foreground="{StaticResource TextMutedBrush}" FontSize="11" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Row 1: Manual Hotkey Checkbox + Synced Output Gate Selector -->
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <CheckBox Grid.Column="0"
+                                  IsChecked="{Binding UseManualMotionHotkey}"
+                                  VerticalAlignment="Center"
+                                  FontWeight="SemiBold"
+                                  Content="Activate / Deactivate Motion with In-Game Hotkey (instead of auto-enabling on game focus)"
+                                  ToolTip="Starts flat &amp; silent even when the game window has focus. Press your configured hotkey once you are seated in the cockpit or on the track to smoothly ramp motion in, and press again to smoothly park flat in menus."/>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                            <TextBlock Text="OUTPUT GATE:" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox Width="255"
+                                      ItemsSource="{Binding OutputGateModeOptions}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding Config.Tuning.OutputGateMode}"
+                                      ToolTip="Synced with the Live HUD Output Gate. Saved automatically per game."/>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Row 2: Hotkey Capture Button + Reset/Clear + Focus Safety Guard -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0" Text="MOTION TOGGLE HOTKEY:" FontSize="10" FontWeight="Bold"
+                                   Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+
+                        <Button Grid.Column="1"
+                                Content="{Binding MotionToggleBindButtonText}"
+                                Command="{Binding BindMotionToggleHotkeyCommand}"
+                                MinWidth="245" Padding="12,6"
+                                FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold"
+                                VerticalAlignment="Center"
+                                ToolTip="Click, then press ANY keyboard key (except F12) or ANY USB HOTAS / MOZA AB9 / VKB STECS / steering wheel / gamepad button to bind.">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsListeningMotionToggle}" Value="True">
+                                            <Setter Property="Background" Value="#B45309"/>
+                                            <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+
+                        <Button Grid.Column="2"
+                                Content="Cancel"
+                                Command="{Binding CancelBindListenCommand}"
+                                Visibility="{Binding IsListeningMotionToggle, Converter={StaticResource BoolToVis}}"
+                                Padding="9,6" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"/>
+
+                        <Button Grid.Column="3"
+                                Content="Reset (F10)"
+                                Command="{Binding ResetMotionToggleHotkeyCommand}"
+                                Padding="10,6" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
+                                ToolTip="Reset the in-game motion toggle hotkey back to keyboard F10 for this game."/>
+
+                        <Button Grid.Column="4"
+                                Content="Clear"
+                                Command="{Binding ClearMotionToggleHotkeyCommand}"
+                                Padding="10,6" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
+                                ToolTip="Unbind the hotkey for this game (you can still toggle from the Live HUD button)."/>
+
+                        <CheckBox Grid.Column="5"
+                                  IsChecked="{Binding Config.Tuning.MotionHotkeyRequiresGameFocus}"
+                                  IsEnabled="{Binding IsManualHotkeyMode}"
+                                  HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0,0,0"
+                                  Content="Auto-Pause on Alt+Tab (Require Game Focus)"
+                                  ToolTip="Recommended: only accepts the hotkey while the game window is focused, and automatically disarms &amp; parks flat if you Alt+Tab out of the game."/>
+                    </Grid>
+
+                    <!-- Row 3: Interactive Hint & Safety Note -->
+                    <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="9,6">
+                        <TextBlock Text="{Binding MotionToggleHintText}" FontSize="11" TextWrapping="Wrap">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsListeningMotionToggle}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                </StackPanel>
+            </Border>
+
             <!-- PANEL A: MAME LUA PLUGIN (Visible ONLY for MAME Arcade Classics + MameTcpHook) -->
             <Border Style="{StaticResource HudCard}" Visibility="{Binding ShowMameHookPanel, Converter={StaticResource BoolToVis}}">
                 <Grid>

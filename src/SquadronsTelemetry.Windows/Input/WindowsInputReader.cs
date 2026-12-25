@@ -114,6 +114,7 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
 
     private readonly DirectInputButtonHub _diHub = new();
     private readonly SquadronsTelemetry.Core.Safety.ShortcutModifierGuard _shortcutGuard = new();
+    private readonly SquadronsTelemetry.Core.Safety.ShortcutModifierGuard _hotkeyShortcutGuard = new();
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private readonly Func<bool>? _isGameFocused;
     private float _keyboardThrottle = 0.5f;
@@ -738,6 +739,73 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         // Latch any key already held while unfocused so Alt+Shift+Tab back into the game cannot fire Boost on frame 1
         bool active = _shortcutGuard.EvaluateActionKey(keyVk, IsVirtualKeyDown(keyVk), altDown, ctrlDown, winDown || !kbAllowed, shiftDown, tabDown, nowSec);
         return kbAllowed && active;
+    }
+
+    /// <summary>
+    /// Polls the user's configured in-game motion toggle hotkey (either a USB DirectInput/WinMM HOTAS/wheel/gamepad button
+    /// or a keyboard key) across ALL telemetry sources (ControllerPhysics, MemoryReader, MAME, ExternalUDP).
+    /// Strictly forbids VK_F12 (Soft E-STOP) and uses a dedicated ShortcutModifierGuard to reject OS shortcut chords.
+    /// </summary>
+    public bool IsMotionToggleHotkeyDown(
+        int keyVk,
+        int buttonNumber,
+        int winMmJoyIndex,
+        string? deviceGuid,
+        string? deviceName,
+        bool requireGameFocus)
+    {
+        try
+        {
+            if (buttonNumber > 0)
+            {
+                _diHub.PollAll();
+                if (_diHub.IsButtonDown(deviceGuid, deviceName, buttonNumber))
+                    return true;
+
+                if (winMmJoyIndex >= 0 && buttonNumber <= 32)
+                {
+                    var info = new JOYINFOEX
+                    {
+                        dwSize = (uint)Marshal.SizeOf<JOYINFOEX>(),
+                        dwFlags = JOY_RETURNALL
+                    };
+                    if (joyGetPosEx((uint)winMmJoyIndex, ref info) == JOYERR_NOERROR &&
+                        IsJoyButtonDown(info.dwButtons, buttonNumber))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            // Strictly reserve VK_F12 (0x7B) for Soft E-STOP
+            if (keyVk <= 0 || keyVk == 0x7B)
+                return false;
+
+            bool kbAllowed = !requireGameFocus || IsKeyboardInputAllowed();
+            double nowSec = _clock.Elapsed.TotalSeconds;
+            bool altDown = IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5);
+            bool ctrlDown = IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3);
+            bool winDown = IsKeyDown(0x5B) || IsKeyDown(0x5C);
+            bool shiftDown = IsKeyDown(0x10) || IsKeyDown(0xA0) || IsKeyDown(0xA1);
+            bool tabDown = IsKeyDown(0x09);
+
+            _hotkeyShortcutGuard.UpdateFrame(altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
+            bool active = _hotkeyShortcutGuard.EvaluateActionKey(
+                keyVk,
+                IsVirtualKeyDown(keyVk),
+                altDown,
+                ctrlDown,
+                winDown || !kbAllowed,
+                shiftDown,
+                tabDown,
+                nowSec);
+            return kbAllowed && active;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static bool IsVirtualKeyDown(int vKey)

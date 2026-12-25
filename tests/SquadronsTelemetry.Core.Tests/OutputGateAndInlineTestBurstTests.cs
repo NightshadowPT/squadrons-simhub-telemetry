@@ -705,4 +705,344 @@ public sealed class OutputGateAndInlineTestBurstTests
         Assert.True(resumed.EngineRpm > 5000f);
         Assert.True(resumedFfb.IsActive);
     }
+
+    [Fact]
+    public void ManualHotkey_StartsFlatInMenus_TogglesOnSmoothly_TogglesOffToFlat_AndAutoDisarmsOnFocusLoss()
+    {
+        bool focused = true;
+        bool hotkeyDown = false;
+        var cfg = new AppConfig();
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.ManualHotkey;
+        cfg.Tuning.MotionHotkeyRequiresGameFocus = true;
+        cfg.Tuning.MotionToggleKeyVk = MotionTuningSettings.DefaultMotionToggleKeyVk; // F10
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.HapticsStrength = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.40f;
+        cfg.Tuning.MaxAngleSlewDegPerSec = 100f; // Max 1.0 deg per 10ms frame
+        cfg.Tuning.MaxAccelSlewGPerSec = 8.0f;   // Max 0.08 G per 10ms frame
+        cfg.Tuning.EngineRpmMotionStrength = 0f; // Isolate pure tilt/surge ramp checks cleanly
+        cfg.Tuning.WeaponRecoilMotionStrength = 0f;
+        cfg.StickFfb.Enabled = true;
+        cfg.StickFfb.MasterGain = 0.60f;
+
+        using var engine = new TelemetryEngine(
+            cfg,
+            isGameFocused: () => focused,
+            isMotionToggleHotkeyPressed: () => hotkeyDown);
+        var synth = new StickFfbSynthesizer();
+        engine.EngageOutput();
+
+        var flying = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            PitchDegrees = 18f,
+            RollDegrees = 22f,
+            LocalSurgeMs2 = 12f,
+            Throttle = 0.85f,
+            EngineRpm = 7600f,
+            EngineMaxRpm = 10000f,
+            WeaponsFiring = true
+        };
+
+        // 1. Starts flat & silent even though game is focused and live inputs are arriving (Menu Safe!)
+        TelemetryFrame menuFrame = flying;
+        StickFfbCommand menuFfb = StickFfbCommand.Zero;
+        for (int i = 0; i < 40; i++)
+        {
+            menuFrame = engine.ProcessFrame(flying, Dt);
+            menuFfb = synth.Synthesize(flying, menuFrame, cfg.StickFfb, false, Dt, 1.0f, motionEnabled: true);
+        }
+
+        Assert.False(engine.ManualMotionActive);
+        Assert.True(menuFrame.IsOutputGatedPaused);
+        Assert.True(menuFrame.IsSessionPaused);
+        Assert.Contains("Paused", menuFrame.OutputGateStatus, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0f, menuFrame.PitchDegrees, 4);
+        Assert.Equal(0f, menuFrame.RollDegrees, 4);
+        Assert.Equal(0f, menuFrame.SurgeG, 4);
+        Assert.Equal(0f, menuFrame.SuspVelFL, 5);
+        Assert.Equal(0f, menuFrame.EngineRpm, 5);
+        Assert.False(menuFfb.IsActive);
+
+        // 2. Press hotkey (rising edge at t = 1.0s) -> activates motion; holding key must NOT re-toggle
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(1.00);
+        Assert.True(engine.ManualMotionActive);
+        engine.PollMotionToggleHotkey(1.05); // still held
+        Assert.True(engine.ManualMotionActive);
+        engine.PollMotionToggleHotkey(1.50); // still held past debounce
+        Assert.True(engine.ManualMotionActive);
+
+        // Rapid bounce (< 0.25s after toggle at t = 1.00) -> MUST NOT toggle off
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(1.10);
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(1.18); // 180ms < 250ms debounce
+        Assert.True(engine.ManualMotionActive);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(1.22);
+
+        // Frame 1 after activation must Soft-Start gently (no step jump!)
+        TelemetryFrame firstActive = engine.ProcessFrame(flying, Dt);
+        Assert.False(firstActive.IsOutputGatedPaused);
+        Assert.False(firstActive.IsSessionPaused);
+        Assert.True(MathF.Abs(firstActive.PitchDegrees) < 1.2f,
+            $"Hotkey activation must Soft-Start smoothly from 0, got {firstActive.PitchDegrees:F2} deg on frame 1.");
+
+        TelemetryFrame activeFrame = firstActive;
+        StickFfbCommand activeFfb = StickFfbCommand.Zero;
+        float activePeakSusp = 0f;
+        for (int i = 0; i < 100; i++)
+        {
+            activeFrame = engine.ProcessFrame(flying, Dt);
+            activeFfb = synth.Synthesize(flying, activeFrame, cfg.StickFfb, false, Dt, 1.0f, motionEnabled: true);
+            activePeakSusp = System.Math.Max(activePeakSusp, activeFrame.SuspVelFL);
+        }
+
+        Assert.False(activeFrame.IsOutputGatedPaused);
+        Assert.Contains("Active", activeFrame.OutputGateStatus, StringComparison.OrdinalIgnoreCase);
+        Assert.True(activeFrame.PitchDegrees > 12f);
+        Assert.True(activeFrame.RollDegrees > 14f);
+        Assert.True(activeFrame.SurgeG > 0.8f);
+        Assert.True(activePeakSusp > 0.3f);
+        Assert.True(activeFrame.EngineRpm > 5500f);
+        Assert.True(activeFfb.IsActive);
+
+        // 3. Second rising edge at t = 2.0s (>= 250ms debounce) -> toggles OFF and smoothly parks flat
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(2.00);
+        Assert.False(engine.ManualMotionActive);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(2.05);
+
+        TelemetryFrame prev = activeFrame;
+        TelemetryFrame p1 = engine.ProcessFrame(flying, Dt);
+        StickFfbCommand p1Ffb = synth.Synthesize(flying, p1, cfg.StickFfb, false, Dt, 1.0f, motionEnabled: true);
+        Assert.True(p1.IsOutputGatedPaused);
+        Assert.True(p1.IsSessionPaused);
+        Assert.True(p1.PitchDegrees > activeFrame.PitchDegrees * 0.7f,
+            $"Hotkey pause snapped pitch instead of ramping smoothly ({activeFrame.PitchDegrees:F2} -> {p1.PitchDegrees:F2}).");
+        Assert.True(p1Ffb.VisualIntensity < activeFfb.VisualIntensity,
+            "Hotkey pause must begin decaying Stick FFB smoothly.");
+
+        float maxPitchStep = MathF.Abs(p1.PitchDegrees - prev.PitchDegrees);
+        float maxSurgeStep = MathF.Abs(p1.SurgeG - prev.SurgeG);
+        prev = p1;
+
+        TelemetryFrame parked = p1;
+        StickFfbCommand lastFfb = p1Ffb;
+        for (int i = 0; i < 160; i++)
+        {
+            parked = engine.ProcessFrame(flying, Dt);
+            lastFfb = synth.Synthesize(flying, parked, cfg.StickFfb, false, Dt, 1.0f, motionEnabled: true);
+            maxPitchStep = System.Math.Max(maxPitchStep, MathF.Abs(parked.PitchDegrees - prev.PitchDegrees));
+            maxSurgeStep = System.Math.Max(maxSurgeStep, MathF.Abs(parked.SurgeG - prev.SurgeG));
+            prev = parked;
+        }
+
+        Assert.True(maxPitchStep <= cfg.Tuning.MaxAngleSlewDegPerSec * Dt + 0.05f,
+            $"Pitch step exceeded slew cap on hotkey pause: {maxPitchStep:F3} deg/frame");
+        Assert.True(maxSurgeStep <= cfg.Tuning.MaxAccelSlewGPerSec * Dt + 0.02f,
+            $"Surge step exceeded slew cap on hotkey pause: {maxSurgeStep:F4} G/frame");
+        Assert.InRange(MathF.Abs(parked.PitchDegrees), 0f, 0.01f);
+        Assert.InRange(MathF.Abs(parked.RollDegrees), 0f, 0.01f);
+        Assert.InRange(MathF.Abs(parked.SurgeG), 0f, 0.01f);
+        Assert.Equal(0f, parked.SuspVelFL, 5);
+        Assert.Equal(0f, parked.EngineRpm, 5);
+        Assert.False(lastFfb.IsActive);
+
+        // 4. Re-activate via hotkey, ramp up, then simulate Alt+Tab focus loss -> MUST auto-disarm!
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(3.00);
+        Assert.True(engine.ManualMotionActive);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(3.05);
+
+        for (int i = 0; i < 80; i++)
+            activeFrame = engine.ProcessFrame(flying, Dt);
+        Assert.True(activeFrame.PitchDegrees > 10f);
+
+        focused = false;
+        TelemetryFrame lostFocus = engine.ProcessFrame(flying, Dt);
+        Assert.False(engine.ManualMotionActive); // Auto-disarmed on Alt+Tab!
+        Assert.True(lostFocus.IsOutputGatedPaused);
+        Assert.Contains("Not Focused", lostFocus.OutputGateStatus, StringComparison.OrdinalIgnoreCase);
+
+        for (int i = 0; i < 160; i++)
+            parked = engine.ProcessFrame(flying, Dt);
+        Assert.InRange(MathF.Abs(parked.PitchDegrees), 0f, 0.01f);
+
+        // Returning focus without pressing hotkey MUST remain safely flat (menu-safe!)
+        focused = true;
+        for (int i = 0; i < 40; i++)
+            parked = engine.ProcessFrame(flying, Dt);
+        Assert.False(engine.ManualMotionActive);
+        Assert.True(parked.IsOutputGatedPaused);
+        Assert.InRange(MathF.Abs(parked.PitchDegrees), 0f, 0.01f);
+    }
+
+    [Fact]
+    public void ManualHotkey_RespectsEStop_Standby_StoppingToFlat_FocusOffMode_AndConfigSanitizer()
+    {
+        bool focused = true;
+        bool hotkeyDown = false;
+        var cfg = new AppConfig();
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.ManualHotkey;
+        cfg.Tuning.MotionHotkeyRequiresGameFocus = true;
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.SoftStartSeconds = 0.10f;
+
+        using var engine = new TelemetryEngine(
+            cfg,
+            isGameFocused: () => focused,
+            isMotionToggleHotkeyPressed: () => hotkeyDown);
+
+        // 1. In Standby: hotkey MUST NEVER arm motion
+        Assert.Equal(TelemetryOutputState.Standby, engine.OutputState);
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(1.00);
+        Assert.False(engine.ManualMotionActive);
+        engine.SetManualMotionActive(true);
+        Assert.False(engine.ManualMotionActive);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(1.05);
+
+        // 2. Engage -> arm -> TriggerEmergencyPark (ISO 13850): MUST disarm immediately & refuse re-arm while E-Stop latched
+        engine.EngageOutput();
+        Assert.False(engine.ManualMotionActive);
+
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(2.00);
+        Assert.True(engine.ManualMotionActive);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(2.05);
+
+        engine.TriggerEmergencyPark();
+        Assert.True(engine.IsEmergencyParked);
+        Assert.False(engine.ManualMotionActive);
+
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(3.00); // MUST NOT clear E-Stop or arm motion
+        Assert.True(engine.IsEmergencyParked);
+        Assert.False(engine.ManualMotionActive);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(3.05);
+
+        engine.ClearEmergencyPark();
+        Assert.False(engine.IsEmergencyParked);
+        Assert.False(engine.ManualMotionActive); // Still disarmed after clearing E-Stop
+
+        // Finish leveling from StoppingToFlat -> Standby (ISO 13850 refuses EngageOutput until flat & Standby!)
+        var flatFrame = new TelemetryFrame { SourceMode = TelemetrySourceMode.ControllerPhysics, IsSessionRunning = true, IsDataValid = true };
+        for (int i = 0; i < 80 && engine.OutputState != TelemetryOutputState.Standby; i++)
+            engine.ProcessFrame(flatFrame, Dt);
+        Assert.Equal(TelemetryOutputState.Standby, engine.OutputState);
+
+        // 3. During StoppingToFlat: hotkey MUST NOT arm motion
+        engine.EngageOutput();
+        Assert.Equal(TelemetryOutputState.Transmitting, engine.OutputState);
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(4.00);
+        Assert.True(engine.ManualMotionActive);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(4.05);
+
+        engine.BeginStopToFlat();
+        Assert.Equal(TelemetryOutputState.StoppingToFlat, engine.OutputState);
+        Assert.False(engine.ManualMotionActive);
+
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(5.00);
+        Assert.False(engine.ManualMotionActive);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(5.05);
+
+        // Finish StoppingToFlat -> Standby before engaging for focus guard test
+        for (int i = 0; i < 80 && engine.OutputState != TelemetryOutputState.Standby; i++)
+            engine.ProcessFrame(flatFrame, Dt);
+        Assert.Equal(TelemetryOutputState.Standby, engine.OutputState);
+
+        // 4. Focus guard on vs off
+        engine.EngageOutput();
+        Assert.Equal(TelemetryOutputState.Transmitting, engine.OutputState);
+        focused = false;
+        cfg.Tuning.MotionHotkeyRequiresGameFocus = true;
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(6.00); // Ignored while unfocused when RequireGameFocus == true
+        Assert.False(engine.ManualMotionActive);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(6.05);
+
+        cfg.Tuning.MotionHotkeyRequiresGameFocus = false;
+        hotkeyDown = true;
+        engine.PollMotionToggleHotkey(7.00); // Allowed while unfocused when RequireGameFocus == false
+        Assert.True(engine.ManualMotionActive);
+        hotkeyDown = false;
+        engine.PollMotionToggleHotkey(7.05);
+
+        var flying = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            DirectStickAngles = true,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            PitchDegrees = 16f,
+            RollDegrees = 18f,
+            Throttle = 0.7f,
+            EngineRpm = 6000f,
+            EngineMaxRpm = 10000f
+        };
+        TelemetryFrame liveUnfocused = flying;
+        for (int i = 0; i < 60; i++)
+            liveUnfocused = engine.ProcessFrame(flying, Dt);
+        Assert.False(liveUnfocused.IsOutputGatedPaused);
+        Assert.True(liveUnfocused.PitchDegrees > 8f);
+
+        // 5. Config safety sanitizer (F12 forbidden) + per-game profile persistence + JSON round-trip
+        var configCheck = new AppConfig();
+        configCheck.ActiveGameId = "rebel_galaxy_outlaw";
+        configCheck.Tuning.OutputGateMode = TelemetryOutputGateMode.ManualHotkey;
+        configCheck.Tuning.MotionToggleKeyVk = 0x7B; // Forbidden F12 E-Stop key!
+        configCheck.Tuning.MotionHotkeyRequiresGameFocus = false;
+        configCheck.SanitizeSafetyBounds();
+        Assert.Equal(MotionTuningSettings.DefaultMotionToggleKeyVk, configCheck.Tuning.MotionToggleKeyVk);
+
+        // Bind a custom HOTAS button on RGO, switch to OutRun (first visit), customize OutRun differently, switch back -> preserved per game!
+        configCheck.Tuning.MotionToggleKeyVk = 0;
+        configCheck.Tuning.MotionToggleButton = 14;
+        configCheck.Tuning.MotionToggleDeviceId = "guid-vkb-stecs";
+        configCheck.Tuning.MotionToggleDeviceName = "VKB STECS";
+        Assert.False(configCheck.SwitchGameTuningProfile("rebel_galaxy_outlaw", "mame_outrun"));
+
+        configCheck.Tuning.OutputGateMode = TelemetryOutputGateMode.GameFocusedAndPlaying;
+        configCheck.Tuning.MotionToggleButton = 0;
+        configCheck.Tuning.MotionToggleDeviceId = string.Empty;
+        configCheck.Tuning.MotionToggleDeviceName = string.Empty;
+        configCheck.Tuning.MotionToggleKeyVk = 0x78; // F9
+        configCheck.Tuning.MotionHotkeyRequiresGameFocus = true;
+
+        Assert.True(configCheck.SwitchGameTuningProfile("mame_outrun", "rebel_galaxy_outlaw"));
+        Assert.Equal(TelemetryOutputGateMode.ManualHotkey, configCheck.Tuning.OutputGateMode);
+        Assert.Equal(14, configCheck.Tuning.MotionToggleButton);
+        Assert.Equal("VKB STECS", configCheck.Tuning.MotionToggleDeviceName);
+        Assert.False(configCheck.Tuning.MotionHotkeyRequiresGameFocus);
+
+        string json = System.Text.Json.JsonSerializer.Serialize(configCheck);
+        var roundTripped = System.Text.Json.JsonSerializer.Deserialize<AppConfig>(json);
+        Assert.NotNull(roundTripped);
+        roundTripped!.SanitizeSafetyBounds();
+        Assert.Equal(TelemetryOutputGateMode.ManualHotkey, roundTripped.Tuning.OutputGateMode);
+        Assert.Equal(14, roundTripped.Tuning.MotionToggleButton);
+        Assert.Equal("guid-vkb-stecs", roundTripped.Tuning.MotionToggleDeviceId);
+        Assert.Equal("VKB STECS", roundTripped.Tuning.MotionToggleDeviceName);
+        Assert.True(roundTripped.PerGameTuningProfiles.TryGetValue("mame_outrun", out var outrunTuning));
+        Assert.Equal(TelemetryOutputGateMode.GameFocusedAndPlaying, outrunTuning!.Tuning.OutputGateMode);
+        Assert.Equal(0x78, outrunTuning.Tuning.MotionToggleKeyVk);
+    }
 }
+
