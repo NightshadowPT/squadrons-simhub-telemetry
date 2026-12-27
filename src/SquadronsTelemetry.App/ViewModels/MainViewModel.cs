@@ -176,12 +176,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
         // HIGH-5 + MED-NEW-2 fix: synchronously check Win32 foreground focus for keyboard/mouse action fallback
         // so desktop typing & dual-monitor clicks never suffer 100 ms cache bleed into live rig/AB9 cues.
+        _stickFfbService = new DirectInputFfbService();
+        _stickFfbService.SetRacingMode(_selectedGameProfile.Genre.IsGroundVehicle());
         _inputReader = new WindowsInputReader(
             EvaluateGameFocusedSynchronously,
             () => Config.Controllers,
-            () => ActiveEffectiveGenre);
-        _stickFfbService = new DirectInputFfbService();
-        _stickFfbService.SetRacingMode(_selectedGameProfile.Genre.IsGroundVehicle());
+            () => ActiveEffectiveGenre,
+            () => _stickFfbService.TryGetLatestWheelAxisX(out float wheelX, out string wheelName)
+                ? (true, wheelX, wheelName)
+                : (false, 0f, string.Empty));
         _memorySource = new SquadronsMemorySource(() => Config.MemoryProfile, () => Config.Tuning, () => _selectedGameProfile);
         _flightModelSource = new FlightModelTelemetrySource(_inputReader, () => Config.Hotas, () => _selectedGameProfile);
         _simSource = new SimulatorTelemetrySource();
@@ -339,7 +342,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.1";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.2";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)

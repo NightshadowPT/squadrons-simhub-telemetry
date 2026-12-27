@@ -119,6 +119,7 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     private readonly Func<bool>? _isGameFocused;
     private readonly Func<ControllerAssignmentSettings>? _getControllers;
     private readonly Func<GameGenre>? _getGenre;
+    private readonly Func<(bool Ok, float ValueSigned, string DeviceName)>? _readFfbWheelAxisX;
     private float _keyboardThrottle = 0.5f;
     private float _keyboardOverlayThrottle;
     private double _lctrlSoloStartSec = -1.0;
@@ -137,11 +138,13 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     public WindowsInputReader(
         Func<bool>? isGameFocused = null,
         Func<ControllerAssignmentSettings>? getControllers = null,
-        Func<GameGenre>? getGenre = null)
+        Func<GameGenre>? getGenre = null,
+        Func<(bool Ok, float ValueSigned, string DeviceName)>? readFfbWheelAxisX = null)
     {
         _isGameFocused = isGameFocused;
         _getControllers = getControllers;
         _getGenre = getGenre;
+        _readFfbWheelAxisX = readFfbWheelAxisX;
     }
 
     private bool IsKeyboardInputAllowed() => _isGameFocused == null || _isGameFocused();
@@ -368,12 +371,30 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         if (isRacing && controllers != null)
         {
             // Steering Wheel (Simagic Alpha / Mini / U / Evo or user-selected wheel) -> Axis X (or configured RollAxis)
+            // Combines DirectInputButtonHub + DirectInputFfbService's already-acquired Exclusive FFB handle so Exclusive
+            // FFB acquisition NEVER locks out steering wheel motion!
             int wheelAxisIdx = System.Math.Clamp(bindings.RollAxis, 0, DirectInputButtonHub.AxisCount - 1);
             if (_diHub.TryGetSignedAxisForRole(controllers.RacingWheelDevice, DirectInputButtonHub.ControllerHardwareRole.RacingWheel, wheelAxisIdx, out float rawWheel, out string wName))
             {
                 hasDiWheel = true;
                 diWheelName = wName;
                 diWheelSteer = ApplyDeadzone(rawWheel, bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f);
+            }
+
+            if (_readFfbWheelAxisX != null && !ControllerAssignmentSettings.IsDisabledSelection(controllers.RacingWheelDevice))
+            {
+                var ffbWheel = _readFfbWheelAxisX();
+                if (ffbWheel.Ok)
+                {
+                    float ffbSteer = ApplyDeadzone(ffbWheel.ValueSigned, bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f);
+                    if (!hasDiWheel || (MathF.Abs(diWheelSteer) < 0.005f && MathF.Abs(ffbSteer) >= 0.005f))
+                    {
+                        hasDiWheel = true;
+                        diWheelSteer = ffbSteer;
+                        if (!string.IsNullOrWhiteSpace(ffbWheel.DeviceName))
+                            diWheelName = ffbWheel.DeviceName;
+                    }
+                }
             }
 
             // Explicit DirectInput Gas / Brake axis overrides take top priority if bound by user

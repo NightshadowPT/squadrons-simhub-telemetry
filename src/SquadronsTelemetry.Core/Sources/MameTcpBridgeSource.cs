@@ -149,7 +149,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 CrashFlag: pkt.CrashFlag || crash > 0.15f,
                 TurboBoost: pkt.Boost || pkt.Turbo,
                 RoadCurve: System.Math.Clamp(SanitizeFinite(pkt.RoadCurve, 0f), -1f, 1f),
-                MotorX: System.Math.Clamp(SanitizeFinite(pkt.MotorX, 0f), -1f, 1f));
+                MotorX: System.Math.Clamp(SanitizeFinite(pkt.MotorX, 0f), -1f, 1f),
+                Steer: System.Math.Clamp(SanitizeFinite(pkt.Steer, 0f), -1f, 1f));
         }
     }
 

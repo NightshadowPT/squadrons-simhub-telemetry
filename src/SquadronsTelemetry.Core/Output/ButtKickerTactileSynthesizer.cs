@@ -274,12 +274,12 @@ public sealed class ButtKickerTactileSynthesizer
         _prevCrashActive = crashNow;
         float crashEnv = isRacing ? _crashImpulse.Step(dt) : 0f;
 
-        // 1c. Gear Shift Thump (rising edge on ShiftKickImpulse > 0.02 with 150–250 ms cooldown)
+        // 1c. Gear Shift Thump (rising edge on ShiftKickImpulse > 0.02 with crisp 18 ms attack, 70 ms decay, 260 ms cooldown)
         bool shiftNow = isRacing && raw.ShiftKickImpulse > 0.02f;
         if (shiftNow && !_prevShiftActive)
         {
             float shiftMag = ClampFinite(raw.ShiftKickImpulse, 0.35f, 1.0f, 0.5f);
-            _gearShiftImpulse.Trigger(shiftMag, ClampFinite(cfg.GearShiftAttackMs, 10f, 60f, 16f), ClampFinite(cfg.GearShiftDecayMs, 60f, 500f, 130f), ClampFinite(cfg.GearShiftCooldownMs, 80f, 2000f, 200f));
+            _gearShiftImpulse.Trigger(shiftMag, ClampFinite(cfg.GearShiftAttackMs, 10f, 60f, 18f), ClampFinite(cfg.GearShiftDecayMs, 45f, 350f, 70f), ClampFinite(cfg.GearShiftCooldownMs, 80f, 2000f, 260f));
         }
         else if (shiftNow)
         {
@@ -351,8 +351,8 @@ public sealed class ButtKickerTactileSynthesizer
                 transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(gunEnv * weaponShakerScale, 0f, 1f));
             if (crashEnv > 0.01f && offRoadScale > 0.001f)
                 transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(crashEnv * offRoadScale, 0f, 1f));
-            if (shiftEnv > 0.01f)
-                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(shiftEnv * 0.75f, 0f, 1f));
+            if (shiftEnv > 0.01f && boostKickShakerScale > 0.005f && tuning.EnableBoostGearKick)
+                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(shiftEnv * 0.45f, 0f, 1f));
         }
 
         float duckRate = transientPriority > _singleSeatDuckAmount ? 55.0f : 8.0f;
@@ -485,11 +485,10 @@ public sealed class ButtKickerTactileSynthesizer
                 activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
             }
 
-            // 5e. Gear-Shift Thump (Damped impulse, 32 Hz band, 200 ms cooldown)
-            if (tuning.EnableSuspensionHaptics && shiftEnv > 0.005f && hScale > 0.001f)
+            // 5e. Gear-Shift Thump (Damped impulse, 32 Hz band, crisp 70 ms decay, 260 ms cooldown; honors 0.00x slider & checkbox)
+            if (tuning.EnableSuspensionHaptics && tuning.EnableBoostGearKick && shiftEnv > 0.005f && boostKickShakerScale > 0.005f && hScale > 0.001f)
             {
-                float shiftScale = System.Math.Max(0.35f, boostKickShakerScale);
-                float shiftAmp = shiftEnv * cfg.GearShiftGain * shiftScale * hScale;
+                float shiftAmp = shiftEnv * cfg.GearShiftGain * boostKickShakerScale * hScale;
                 AddSymmetricOrWeighted(isSingleUnderSeat, shiftAmp, frontWeight: 0.35f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
                 activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
             }

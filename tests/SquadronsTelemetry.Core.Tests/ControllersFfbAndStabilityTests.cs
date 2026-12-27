@@ -330,6 +330,124 @@ public sealed class ControllersFfbAndStabilityTests
         Assert.Contains("SecondaryPedalsFfbStatusText", tuningXaml);
     }
 
+    [Fact]
+    public void MameHybridRacing_FusesMameSteerFallbackWhenDirectWheelZero_AndProducesCrispSteeringRollAndSway()
+    {
+        var cfg = new AppConfig
+        {
+            ActiveGameId = AppConfig.MameGameId,
+            ActiveSource = TelemetrySourceMode.MameHybridRacing
+        };
+        cfg.SimHub.OutputEnabled = true;
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+        cfg.Tuning.MasterGain = 0.80f;
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+
+        // Simulate DirectInput wheel returning 0.0 while MAME :ADC.0 streams active steering (steer=+0.85)
+        var input = new StubInputProvider
+        {
+            Current = new FlightControlInput { Roll = 0.0f, Throttle = 0.90f, Brake = 0.0f, ActiveDeviceName = "Simagic P1000", HasActiveDevice = true }
+        };
+
+        using var mameBridge = new MameTcpBridgeSource(() => cfg.Hooks);
+        var hybrid = new MameHybridRacingSource(input, () => cfg.Hotas, mameBridge, () => cfg.Hooks);
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+        engine.RegisterSource(hybrid);
+
+        TelemetryFrame outRight = new();
+        for (int i = 0; i < 45; i++)
+        {
+            mameBridge.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":220,"speed":0.7509,"steer":0.85,"rpm_norm":0.80,"gear":"2","gear_high":1,"skid":0.0,"offroad":0.0,"crash":0.0,"crash_flag":0}""",
+                DateTime.UtcNow);
+            outRight = engine.ProcessFrame(hybrid.Sample(0.01f), 0.01f);
+        }
+
+        Assert.True(outRight.RollDegrees < -4.0f, $"Expected right turn roll <-4.0 deg via MAME steer fusion, got {outRight.RollDegrees:F2}");
+        Assert.True(outRight.LocalSwayMs2 > 4.0f, $"Expected right turn sway >4.0 m/s^2 via MAME steer fusion, got {outRight.LocalSwayMs2:F2}");
+        Assert.True(hybrid.LastInput.Roll > 0.70f, $"Expected LastInput.Roll to reflect fused steer, got {hybrid.LastInput.Roll:F2}");
+
+        // Now reverse steering left via MAME :ADC.0
+        TelemetryFrame outLeft = new();
+        for (int i = 0; i < 55; i++)
+        {
+            mameBridge.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":220,"speed":0.7509,"steer":-0.85,"rpm_norm":0.80,"gear":"2","gear_high":1,"skid":0.0,"offroad":0.0,"crash":0.0,"crash_flag":0}""",
+                DateTime.UtcNow);
+            outLeft = engine.ProcessFrame(hybrid.Sample(0.01f), 0.01f);
+        }
+
+        Assert.True(outLeft.RollDegrees > 4.0f, $"Expected left turn roll >4.0 deg via MAME steer fusion, got {outLeft.RollDegrees:F2}");
+        Assert.True(outLeft.LocalSwayMs2 < -4.0f, $"Expected left turn sway <-4.0 m/s^2 via MAME steer fusion, got {outLeft.LocalSwayMs2:F2}");
+    }
+
+    [Fact]
+    public void GearShiftButtKicker_IsCrispNonHarshAndHonorsZeroSliderAndCheckbox()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.HapticsStrength = 1.0f;
+        cfg.Tuning.EngineRpmIntensity = 0f;
+        cfg.Tuning.RoadRumbleStrength = 0f;
+        cfg.Tuning.DriftBuffetShakerIntensity = 0f;
+        cfg.Tuning.BoostShakerIntensity = 1.0f;
+        cfg.Tuning.EnableBoostGearKick = true;
+
+        // 1. Default parameters must be crisp & refined (moderate gain, short 70 ms decay, >=250 ms cooldown)
+        Assert.InRange(cfg.Tactile.GearShiftGain, 0.22f, 0.40f);
+        Assert.InRange(cfg.Tactile.GearShiftDecayMs, 50f, 90f);
+        Assert.True(cfg.Tactile.GearShiftCooldownMs >= 240f);
+
+        // 2. When BoostShakerIntensity == 0.00x, Gear Shift ButtKicker MUST be completely silent (0.00)!
+        cfg.Tuning.BoostShakerIntensity = 0.0f;
+        using (var engine = new TelemetryEngine(cfg, isGameFocused: () => true))
+        {
+            engine.EngageOutput();
+            var idle = new TelemetryFrame
+            {
+                SourceMode = TelemetrySourceMode.MameHybridRacing,
+                Genre = GameGenre.ArcadeRacing,
+                IsSessionRunning = true,
+                IsDataValid = true
+            };
+            for (int i = 0; i < 20; i++)
+                engine.ProcessFrame(idle, 0.01f);
+
+            float peakMuted = 0f;
+            for (int i = 0; i < 20; i++)
+            {
+                var p = engine.ProcessFrame(i == 0 ? idle with { ShiftKickImpulse = 1.0f } : idle, 0.01f);
+                peakMuted = MathF.Max(peakMuted, p.SuspVelFL);
+            }
+            Assert.Equal(0f, peakMuted, 4);
+        }
+
+        // 3. When EnableBoostGearKick == false, Gear Shift ButtKicker MUST be completely silent (0.00)!
+        cfg.Tuning.BoostShakerIntensity = 1.0f;
+        cfg.Tuning.EnableBoostGearKick = false;
+        using (var engine = new TelemetryEngine(cfg, isGameFocused: () => true))
+        {
+            engine.EngageOutput();
+            var idle = new TelemetryFrame
+            {
+                SourceMode = TelemetrySourceMode.MameHybridRacing,
+                Genre = GameGenre.ArcadeRacing,
+                IsSessionRunning = true,
+                IsDataValid = true
+            };
+            for (int i = 0; i < 20; i++)
+                engine.ProcessFrame(idle, 0.01f);
+
+            float peakDisabled = 0f;
+            for (int i = 0; i < 20; i++)
+            {
+                var p = engine.ProcessFrame(i == 0 ? idle with { ShiftKickImpulse = 1.0f } : idle, 0.01f);
+                peakDisabled = MathF.Max(peakDisabled, p.SuspVelFL);
+            }
+            Assert.Equal(0f, peakDisabled, 4);
+        }
+    }
+
     private sealed class StubInputProvider : IFlightInputProvider
     {
         public FlightControlInput Current { get; set; } = new();

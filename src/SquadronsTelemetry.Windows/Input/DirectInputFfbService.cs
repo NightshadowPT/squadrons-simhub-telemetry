@@ -58,6 +58,9 @@ public sealed class DirectInputFfbService : IStickFfbService
     private volatile bool _isSecondaryPedalsConnected;
     private volatile string _secondaryPedalsStatusText = "Not active";
     private volatile int _connectGeneration;
+    private volatile bool _hasPrimaryAxisX;
+    private volatile float _latestPrimaryAxisX;
+    private JoystickState _ffbWheelState = new();
 
     private string _lastPreferredSetting = StickFfbSettings.AutoDetectDeviceLabel;
     private long _lastConnectAttemptTicks;
@@ -84,6 +87,23 @@ public sealed class DirectInputFfbService : IStickFfbService
     public bool IsSecondaryPedalsConnected => _isSecondaryPedalsConnected;
     public string SecondaryPedalsStatusText => _secondaryPedalsStatusText;
     public int ConnectGeneration => _connectGeneration;
+
+    /// <summary>
+    /// Lock-free readback of the primary FFB steering wheel X-axis (-1..+1) sampled directly from the
+    /// already-acquired Exclusive FFB handle so Exclusive DirectInput FFB never locks out steering reads!
+    /// </summary>
+    public bool TryGetLatestWheelAxisX(out float valueSigned, out string deviceName)
+    {
+        if (_isRacingMode && _isConnected && _hasPrimaryAxisX)
+        {
+            valueSigned = _latestPrimaryAxisX;
+            deviceName = _connectedDeviceName;
+            return true;
+        }
+        valueSigned = 0f;
+        deviceName = string.Empty;
+        return false;
+    }
 
     private static double ElapsedSeconds(long sinceTicks) =>
         sinceTicks == 0 ? double.PositiveInfinity : Stopwatch.GetElapsedTime(sinceTicks).TotalSeconds;
@@ -242,6 +262,10 @@ public sealed class DirectInputFfbService : IStickFfbService
                 _lastSendTicks = 0;
                 return;
             }
+
+            // Sample live steering X-axis directly from the already-acquired Exclusive FFB wheel handle (zero conflict!)
+            if (_isRacingMode)
+                SamplePrimaryAxisXLocked();
 
             // Always run hardware-boundary NaN/Infinity sanitization + 0.75 composite torque ceiling
             // and 18-60 Hz periodic frequency clamp before touching DirectInput actuators.
@@ -866,6 +890,23 @@ public sealed class DirectInputFfbService : IStickFfbService
         return anyFailed;
     }
 
+    private void SamplePrimaryAxisXLocked()
+    {
+        if (_joystick == null)
+            return;
+        try
+        {
+            try { _joystick.Poll(); } catch { }
+            _joystick.GetCurrentState(ref _ffbWheelState);
+            _latestPrimaryAxisX = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_ffbWheelState.X);
+            _hasPrimaryAxisX = true;
+        }
+        catch
+        {
+            // Never interrupt FFB updates on transient poll errors
+        }
+    }
+
     private void ReleaseDeviceLocked()
     {
         StopPlayingEffectsLocked();
@@ -887,6 +928,8 @@ public sealed class DirectInputFfbService : IStickFfbService
         _primaryGuid = Guid.Empty;
         _isConnected = false;
         _connectedDeviceName = string.Empty;
+        _hasPrimaryAxisX = false;
+        _latestPrimaryAxisX = 0f;
 
         _pedalsPeriodicEffect = null;
         _pedalsJoystick = null;

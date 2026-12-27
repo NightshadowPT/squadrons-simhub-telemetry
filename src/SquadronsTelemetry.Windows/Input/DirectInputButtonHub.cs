@@ -260,6 +260,7 @@ public sealed class DirectInputButtonHub : IDisposable
 
     /// <summary>
     /// Reads a signed -1..+1 axis value from a controller matched by explicit selection or hardware role.
+    /// Supports both standard unsigned 0..65535 (center 32767.5) and signed -32768..+32767 DirectInput drivers.
     /// </summary>
     public bool TryGetSignedAxisForRole(string? selection, ControllerHardwareRole role, int axisIndex, out float valueSigned, out string resolvedName)
     {
@@ -274,14 +275,20 @@ public sealed class DirectInputButtonHub : IDisposable
                 return false;
 
             DeviceEntry? match = FindDeviceForRoleLocked(selection, role);
-            if (match == null || !match.IsValid)
+            if (match == null || !match.IsValid || match.AxisCount <= 0)
                 return false;
 
-            valueSigned = System.Math.Clamp((match.Axes[axisIndex] / 32767.5f) - 1f, -1f, 1f);
+            int raw = match.Axes[axisIndex];
+            valueSigned = NormalizeDirectInputAxisSigned(raw);
             resolvedName = match.ProductName;
             return true;
         }
     }
+
+    public static float NormalizeDirectInputAxisSigned(int raw) =>
+        raw < 0
+            ? System.Math.Clamp(raw / 32768f, -1f, 1f)
+            : System.Math.Clamp((raw / 32767.5f) - 1f, -1f, 1f);
 
     /// <summary>
     /// Reads raw 0..65535 DirectInput axes from a controller matched by explicit selection or hardware role
@@ -396,6 +403,7 @@ public sealed class DirectInputButtonHub : IDisposable
         bool isPedals = ContainsAny(name, "p1000", "p2000", "p500", "pedal", "heusinkveld", "crp", "sr-p", "tlcm", "t-lcm", "csl pedal", "clubsport pedal");
         bool isShifter = ContainsAny(name, "ds-8x", "ds8x", "q1s", "q1 ", "shifter", "tb-1", "tb1", "th8a", "th8s", "shh", "handbrake", "sequential");
         bool isSimagic = ContainsAny(name, "simagic");
+        bool isSimagicWheelbase = isSimagic && !isPedals && !isShifter && ContainsAny(name, "alpha", "evo", "mini", "ultimate", "m10", "base", "wheelbase");
         bool isWheel = !isPedals && !isShifter && (
             isSimagic ||
             ContainsAny(name, "alpha", "wheel", "gt neo", "gts", "fx ", "evo", "fanatec", "dd1", "dd2", "csl dd", "moza r", "r5", "r9", "r12", "r16", "r21", "g29", "g920", "g923", "t300", "t500", "t818", "ts-pc", "simucube", "asetek"));
@@ -413,8 +421,11 @@ public sealed class DirectInputButtonHub : IDisposable
                 ContainsAny(name, "stecs") ? 120 :
                 isThrottle ? 95 : 0,
 
+            // Steering wheel MUST expose >= 1 analog axis (prevents 0-axis Simagic rims/USB hubs from hijacking steering!)
             ControllerHardwareRole.RacingWheel =>
-                (isSimagic && !isPedals && !isShifter) ? 120 :
+                axisCount <= 0 ? 0 :
+                isSimagicWheelbase ? 135 :
+                (isSimagic && !isPedals && !isShifter) ? 115 :
                 (isWheel && !isFlightStick && !isThrottle) ? 90 : 0,
 
             ControllerHardwareRole.RacingPedals =>

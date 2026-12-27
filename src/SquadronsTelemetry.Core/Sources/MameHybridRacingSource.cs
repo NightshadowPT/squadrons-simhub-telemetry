@@ -26,11 +26,12 @@ public readonly record struct MameHybridTelemetrySnapshot(
     bool CrashFlag,
     bool TurboBoost,
     float RoadCurve,
-    float MotorX);
+    float MotorX,
+    float Steer = 0f);
 
 /// <summary>
 /// MAME Racing Hybrid Telemetry Source (Simagic Wheel &amp; Pedals + Live MAME Game Telemetry):
-///   - Steering Wheel (direct 100 Hz Windows controller input) -> Left/Right movement (Roll + Sway + Yaw), scaled by real game speed
+///   - Steering Wheel (direct 100 Hz Windows controller input + MAME :ADC.0 fusion) -> Left/Right movement (Roll + Sway + Yaw), scaled by real game speed
 ///   - Gas &amp; Brake Pedals (direct 100 Hz Windows controller input) -> Accelerate / Brake motion (Surge + Pitch squat/dive)
 ///   - Live MAME Game Telemetry (60 Hz verified Lua plugin) -> Real Speed, Engine RPM, Gear Shift Kick, Skidding, Off-Road &amp; Crash Impacts
 /// Smoothly decays to flat whenever MAME is paused, in attract/title menus, disconnected, or stale.
@@ -141,11 +142,35 @@ public sealed class MameHybridRacingSource : ITelemetrySource
 
         HotasBindingSettings bindings = _getBindings();
         FlightControlInput ctrl = _inputProvider.ReadInput(bindings);
-        LastInput = ctrl;
         MameHybridTelemetrySnapshot snap = _mameSource.GetHybridSnapshot();
 
         // Direct 100 Hz Wheel & Pedals inputs (Simagic / DirectInput / WinMM / XInput)
-        float wheelSteer = System.Math.Clamp(SanitizeFinite(ctrl.Roll, 0f), -1f, 1f);
+        // fused with MAME's calibrated :ADC.0 steering lock so 900-deg wheels and Exclusive FFB drivers
+        // ALWAYS produce crisp, responsive left/right cornering motion!
+        float directWheelRaw = System.Math.Clamp(SanitizeFinite(ctrl.Roll, 0f), -1f, 1f);
+        float directWheelCurved = MathF.Abs(directWheelRaw) > 0.001f
+            ? MathF.Sign(directWheelRaw) * MathF.Pow(MathF.Abs(directWheelRaw), 0.72f)
+            : 0f;
+        float mameSteer = System.Math.Clamp(SanitizeFinite(snap.Steer, 0f), -1f, 1f) * (bindings.InvertRollAxis ? -1f : 1f);
+
+        float wheelSteer;
+        if (MathF.Abs(directWheelCurved) >= 0.02f)
+        {
+            // Prefer instant 100 Hz direct wheel, and smoothly scale up when MAME's 270-deg arcade lock reaches higher deflection in the same direction
+            wheelSteer = (MathF.Sign(mameSteer) == MathF.Sign(directWheelCurved) && MathF.Abs(mameSteer) > MathF.Abs(directWheelCurved))
+                ? mameSteer
+                : directWheelCurved;
+        }
+        else if (MathF.Abs(mameSteer) >= 0.02f)
+        {
+            wheelSteer = mameSteer;
+        }
+        else
+        {
+            wheelSteer = directWheelCurved;
+        }
+
+        LastInput = ctrl with { Roll = wheelSteer };
         float gasPedal = System.Math.Clamp(SanitizeFinite(ctrl.Throttle, 0f), 0f, 1f);
         float brakePedal = System.Math.Clamp(SanitizeFinite(ctrl.Brake, 0f), 0f, 1f);
 
@@ -253,6 +278,7 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             }
 
             // 2. GEAR SHIFT KICK from MAME Game Telemetry (Low <-> High or 1..4) OR hardware Shifter slot change
+            //    320 ms deduplication cooldown guarantees physical shifter + MAME :SERVICE never double-fire back-to-back!
             string currentGear = string.IsNullOrWhiteSpace(snap.Gear) ? "1" : snap.Gear;
             bool mameGearChanged = _hasPrevGameState && !string.Equals(currentGear, _prevGear, StringComparison.Ordinal);
             bool hwShifterChanged = _hasPrevGameState && ctrl.ShifterActiveSlot > 0 && ctrl.ShifterActiveSlot != _prevShifterSlot;
@@ -263,7 +289,7 @@ public sealed class MameHybridRacingSource : ITelemetrySource
                     : ctrl.ShifterActiveSlot >= _prevShifterSlot;
                 _shiftKickElapsed = 0f;
                 _shiftKickDir = upshift ? 1f : -0.78f;
-                _shiftCooldownRemaining = 0.18f;
+                _shiftCooldownRemaining = 0.32f;
             }
             if (ctrl.ShifterActiveSlot > 0)
                 _prevShifterSlot = ctrl.ShifterActiveSlot;
