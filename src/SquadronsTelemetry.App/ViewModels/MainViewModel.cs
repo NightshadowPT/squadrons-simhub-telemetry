@@ -70,11 +70,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private DateTime _lastGameDetectUtc = DateTime.MinValue;
     private string? _lastAutoDetectedGameId;
     private SimHubHealthReport _simHubHealth;
+    private MameConfigurationReport _mameHealth;
     private bool _suppressHotasAutosave;
     private bool _suppressTuningAutosave;
     private bool _autosaveDirty;
     private DateTime _autosaveDeadlineUtc = DateTime.MaxValue;
-    private string _perShipAutosaveStatus = "Auto-Save Per Ship: Active";
+    private string _perShipAutosaveStatus = "Per-Game Auto-Save: Active";
     private string _tuningAutosaveStatus = "Per-Game Tuning Auto-Save: Active";
     private string _activeTuningProfileKey = string.Empty;
     private string _activeMameRomFamily = string.Empty;
@@ -241,11 +242,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         TestHitImpactCommand = new RelayCommand(TestHitImpact);
         CancelTestBurstCommand = new RelayCommand(CancelInlineTestBurst);
 
-        // SimHub Commands
+        // Application Configuration Commands (SimHub & MAME)
         SyncSimHubCommand = new RelayCommand(async () => await SyncSimHubAsync(), () => !IsBusy);
         RecheckSimHubCommand = new RelayCommand(RefreshSimHubHealthCheck);
         ReloadSimDefCommand = new RelayCommand(ReloadSimDef);
         OpenShakeItProfileFolderCommand = new RelayCommand(OpenShakeItProfileFolder);
+        BrowseSimHubFolderCommand = new RelayCommand(BrowseSimHubFolder);
+        BrowseMameFolderCommand = new RelayCommand(BrowseMameFolder);
+        RecheckMameCommand = new RelayCommand(RefreshMameHealthCheck);
 
         // Memory, Hooks & Input Commands
         ForceReResolveCommand = new RelayCommand(() => _memorySource.ForceReResolve());
@@ -272,6 +276,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
         _simHubHealth = SimHubInstallerService.InspectSimHubInstallation(Config.SimHub, _lastSimHubSyncUtc);
         PopulateHealthChecks(_simHubHealth);
+        _mameHealth = MamePluginInstallerService.InspectMameInstallation(Config.Hooks.MameInstallPath);
+        PopulateMameHealthChecks(_mameHealth);
 
         // 500 ms debounced auto-save whenever HOTAS, Motion/ButtKicker Tuning, Stick FFB, or Hybrid Impact settings change
         Config.Hotas.PropertyChanged += OnHotasPropertyChanged;
@@ -304,7 +310,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.21.0-alpha.3";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.22.0-alpha.1";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -327,7 +333,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 _selectedTabIndex = value;
                 OnPropertyChanged();
                 if (value == 3)
+                {
                     RefreshSimHubHealthCheck();
+                    RefreshMameHealthCheck();
+                }
             }
         }
     }
@@ -827,6 +836,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand RecheckSimHubCommand { get; }
     public RelayCommand ReloadSimDefCommand { get; }
     public RelayCommand OpenShakeItProfileFolderCommand { get; }
+    public RelayCommand BrowseSimHubFolderCommand { get; }
+    public RelayCommand BrowseMameFolderCommand { get; }
+    public RelayCommand RecheckMameCommand { get; }
     public RelayCommand ForceReResolveCommand { get; }
     public RelayCommand AutoDetectShipCommand { get; }
     public RelayCommand ScanMemoryCommand { get; }
@@ -1373,7 +1385,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
         Config.SaveActiveGameTuningProfile(tuningKey, tuningName);
         Config.Save(_configPath);
-        PerShipAutosaveStatus = $"Saved for {Config.Hotas.ShipPresetName} at {DateTime.Now:HH:mm:ss}";
+        PerShipAutosaveStatus = $"Saved for {_selectedGameProfile.DisplayName} at {DateTime.Now:HH:mm:ss}";
         TuningAutosaveStatus = AppConfig.TryParseMameRomProfileKey(tuningKey, out _)
             ? $"Per-ROM Tuning Active: {tuningName} ({tuningKey}) — Saved {DateTime.Now:HH:mm:ss}"
             : $"Saved tuning for {tuningName} at {DateTime.Now:HH:mm:ss}";
@@ -1395,7 +1407,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
         Config.SaveActiveGameTuningProfile(tuningKey, tuningName);
         Config.Save(_configPath);
-        PerShipAutosaveStatus = $"Auto-saved for {Config.Hotas.ShipPresetName} at {DateTime.Now:HH:mm:ss}";
+        PerShipAutosaveStatus = $"Auto-saved for {_selectedGameProfile.DisplayName} at {DateTime.Now:HH:mm:ss}";
         TuningAutosaveStatus = AppConfig.TryParseMameRomProfileKey(tuningKey, out _)
             ? $"Per-ROM Tuning Active: {tuningName} ({tuningKey}) — Auto-saved {DateTime.Now:HH:mm:ss}"
             : $"Auto-saved tuning for {tuningName} at {DateTime.Now:HH:mm:ss}";

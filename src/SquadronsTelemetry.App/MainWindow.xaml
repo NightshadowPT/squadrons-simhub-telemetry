@@ -125,7 +125,7 @@
                         <Button Style="{StaticResource ReadinessPillButton}"
                                 Command="{Binding OpenSimHubTabCommand}"
                                 Margin="0,0,8,0"
-                                ToolTip="Click to open Tab 4: SimHub &amp; Health Check">
+                                ToolTip="Click to open Tab 4: Configure Applications">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Ellipse.Style>
@@ -288,7 +288,7 @@
                 <views:TuningOutputsView/>
             </TabItem>
 
-            <TabItem Header="4. SIMHUB &amp; HEALTH CHECK">
+            <TabItem Header="4. CONFIGURE APPLICATIONS">
                 <views:SimHubHealthView/>
             </TabItem>
         </TabControl>

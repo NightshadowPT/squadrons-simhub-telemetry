@@ -1134,6 +1134,80 @@ public sealed class MameMultiGenreScalabilityTests
         }
     }
 
+    [Fact]
+    public void UiCleanupAndSimHubBanner_MatchRequestedLayoutAndHalfHeightDimensions()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+
+        // 1. Verify simhub/icon.jpg is a valid 128x64 JPEG (exact half height of old 128x128 square icon)
+        string iconPath = Path.Combine(repoRoot, "simhub", "icon.jpg");
+        Assert.True(File.Exists(iconPath), $"Missing {iconPath}");
+        byte[] jpg = File.ReadAllBytes(iconPath);
+        Assert.True(TryReadJpegDimensions(jpg, out int width, out int height), "simhub/icon.jpg must be a valid JPEG.");
+        Assert.Equal(128, width);
+        Assert.Equal(64, height);
+
+        // 2. Verify Tab 4 renamed to Configure Applications
+        string mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "MainWindow.xaml"));
+        Assert.Contains("4. CONFIGURE APPLICATIONS", mainWindowXaml);
+        Assert.DoesNotContain("SIMHUB &amp; HEALTH CHECK", mainWindowXaml);
+
+        // 3. Verify Configure Applications view has MAME directory browse + 1-click configuration + health checks
+        string appConfigXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "Views", "SimHubHealthView.xaml"));
+        Assert.Contains("BrowseMameFolderCommand", appConfigXaml);
+        Assert.Contains("InstallMamePluginCommand", appConfigXaml);
+        Assert.Contains("MameHealthChecks", appConfigXaml);
+        Assert.Contains("BrowseSimHubFolderCommand", appConfigXaml);
+
+        // 4. Verify Vehicle Preset selector, duplicate hotkey checkbox, and voice preview buttons are removed from GameSetupView
+        string gameSetupXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "Views", "GameSetupView.xaml"));
+        Assert.DoesNotContain("VehiclePresetNames", gameSetupXaml);
+        Assert.DoesNotContain("SelectedVehiclePresetName", gameSetupXaml);
+        Assert.DoesNotContain("UseManualMotionHotkey", gameSetupXaml);
+        Assert.DoesNotContain("PreviewVoiceActivatedCommand", gameSetupXaml);
+        Assert.DoesNotContain("PreviewVoiceDeactivatedCommand", gameSetupXaml);
+        Assert.Contains("OutputGateMode", gameSetupXaml);
+    }
+
+    private static bool TryReadJpegDimensions(byte[] data, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8)
+            return false;
+
+        int i = 2;
+        while (i + 9 < data.Length)
+        {
+            if (data[i] != 0xFF)
+                return false;
+            while (i < data.Length && data[i] == 0xFF)
+                i++;
+            if (i >= data.Length)
+                return false;
+
+            byte marker = data[i++];
+            if (marker == 0xD9 || marker == 0xDA)
+                break;
+
+            if (i + 2 > data.Length)
+                return false;
+            int segmentLen = (data[i] << 8) | data[i + 1];
+            if (segmentLen < 2 || i + segmentLen > data.Length)
+                return false;
+
+            // SOF0 / SOF1 / SOF2 markers carry image height & width
+            if (marker is 0xC0 or 0xC1 or 0xC2)
+            {
+                height = (data[i + 3] << 8) | data[i + 4];
+                width = (data[i + 5] << 8) | data[i + 6];
+                return true;
+            }
+            i += segmentLen;
+        }
+        return false;
+    }
+
     private sealed class StaticFlightInputProvider : IFlightInputProvider
     {
         private readonly FlightControlInput _input;

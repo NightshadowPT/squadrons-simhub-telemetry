@@ -763,8 +763,8 @@ public sealed partial class MainViewModel
                 _suppressHotasAutosave = false;
             }
             PerShipAutosaveStatus = restored
-                ? $"Auto-Save ON — Loaded profile for {chosenShip}"
-                : $"Auto-Save ON — Active ship: {chosenShip}";
+                ? $"Auto-Save ON — Loaded profile for {profile.DisplayName}"
+                : $"Auto-Save ON — Active game: {profile.DisplayName}";
         }
 
         OnPropertyChanged(nameof(SelectedVehiclePresetName));
@@ -829,8 +829,9 @@ public sealed partial class MainViewModel
         if (result.Success)
         {
             Config.Save(_configPath);
-            SaveBanner = "MAME simhub_bridge Lua plugin & modular game adapters installed & enabled in plugin.ini!";
+            SaveBanner = "MAME configured — simhub_bridge Lua plugin, game adapters & plugin.ini updated!";
         }
+        RefreshMameHealthCheck();
     }
 
     private void OpenHooksFolder()
@@ -1485,7 +1486,7 @@ public sealed partial class MainViewModel
         }
 
         FlushAutosaveNow();
-        SaveBanner = $"Reset stick feel defaults for {Config.Hotas.ShipPresetName} (hardware axes/buttons preserved)";
+        SaveBanner = $"Reset stick feel defaults for {_selectedGameProfile.DisplayName} (hardware axes/buttons preserved)";
     }
 
     private void RefreshInputDevices()

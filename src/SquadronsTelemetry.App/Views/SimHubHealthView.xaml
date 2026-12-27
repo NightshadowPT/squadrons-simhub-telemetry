@@ -3,183 +3,317 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="14"/>
-                <ColumnDefinition Width="470"/>
-            </Grid.ColumnDefinitions>
+        <StackPanel>
+            <!-- ══════════════════════════════════════════════════════════════════ -->
+            <!-- APPLICATION 1: SIMHUB MOTION & SHAKEIT CONFIGURATION              -->
+            <!-- ══════════════════════════════════════════════════════════════════ -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="14"/>
+                    <ColumnDefinition Width="480"/>
+                </Grid.ColumnDefinitions>
 
-            <!-- LEFT: Automated Configuration Verification Checklist (includes ShakeIt ButtKicker Profile row) -->
-            <Border Grid.Column="0" Style="{StaticResource HudCard}">
-                <StackPanel>
-                    <DockPanel Margin="0,0,0,8">
-                        <Button DockPanel.Dock="Right" Content="Re-Check Now" Command="{Binding RecheckSimHubCommand}" Padding="10,4" FontSize="11"/>
-                        <TextBlock Text="AUTOMATED SIMHUB CONFIGURATION VERIFICATION" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
-                    </DockPanel>
+                <!-- LEFT: Automated SimHub Verification Checklist -->
+                <Border Grid.Column="0" Style="{StaticResource HudCard}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Content="Re-Check Now" Command="{Binding RecheckSimHubCommand}" Padding="10,4" FontSize="11"/>
+                            <TextBlock Text="SIMHUB — AUTOMATED CONFIGURATION VERIFICATION" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
+                        </DockPanel>
 
-                    <!-- Overall Health Summary Box -->
-                    <Border Background="#0B1018" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsSimHubReady}" Value="True">
-                                        <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBrush}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <StackPanel>
-                            <TextBlock Text="{Binding SimHubHealthBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="Bold">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsSimHubReady}" Value="True">
-                                                <Setter Property="Foreground" Value="{StaticResource AccentGreenBrush}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                            <TextBlock Text="{Binding SimHubHealthSummaryDetail}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                <TextBlock Text="Installed in SimHub: " Style="{StaticResource MutedLabel}" FontSize="10"/>
-                                <TextBlock Text="{Binding SimHubInstalledNameText}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentCyanBrush}"/>
+                        <!-- Overall SimHub Health Summary Box -->
+                        <Border Background="#0B1018" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsSimHubReady}" Value="True">
+                                            <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBrush}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <TextBlock Text="{Binding SimHubHealthBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="Bold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSimHubReady}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentGreenBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding SimHubHealthSummaryDetail}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                    <TextBlock Text="Installed in SimHub: " Style="{StaticResource MutedLabel}" FontSize="10"/>
+                                    <TextBlock Text="{Binding SimHubInstalledNameText}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentCyanBrush}"/>
+                                </StackPanel>
                             </StackPanel>
+                        </Border>
+
+                        <!-- Itemized Live SimHub Checks -->
+                        <ItemsControl ItemsSource="{Binding SimHubHealthChecks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="9,7" Margin="0,0,0,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="52"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <Border Grid.Column="0" CornerRadius="4" Padding="4,2" VerticalAlignment="Top" HorizontalAlignment="Left" MinWidth="42">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#7F1D1D"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding StatusBadge}" Value="OK">
+                                                                <Setter Property="Background" Value="#14532D"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding StatusBadge}" Value="WARN">
+                                                                <Setter Property="Background" Value="#78350F"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding StatusBadge}" HorizontalAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                            </Border>
+
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- RIGHT: 1-Click SimHub Sync, ShakeIt Profile & Checklist -->
+                <StackPanel Grid.Column="2">
+                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="1-CLICK SIMHUB SYNC &amp; INSTALL" Style="{StaticResource SectionHeader}"/>
+
+                            <TextBlock Text="SimHub Installation Folder (contains SimHub.Plugins.dll)" Style="{StaticResource MutedLabel}"/>
+                            <Grid Margin="0,3,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding Config.SimHub.SimHubInstallPath}"/>
+                                <Button Grid.Column="1" Content="Browse..." Command="{Binding BrowseSimHubFolderCommand}" Padding="10,4" Margin="6,0,0,0"/>
+                            </Grid>
+
+                            <TextBlock Text="Bundled Definition File (auto-resolved to this version)" Style="{StaticResource MutedLabel}"/>
+                            <TextBox Text="{Binding Config.SimHub.DefinitionFilePath}" IsReadOnly="True" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,10"/>
+
+                            <UniformGrid Columns="3" Margin="0,0,0,10">
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Text="UDP Host" Style="{StaticResource MutedLabel}"/>
+                                    <TextBox Text="{Binding Config.SimHub.Host}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="3,0">
+                                    <TextBlock Text="UDP Port" Style="{StaticResource MutedLabel}"/>
+                                    <TextBox Text="{Binding Config.SimHub.Port}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="6,0,0,0">
+                                    <TextBlock Text="Rate (Hz)" Style="{StaticResource MutedLabel}"/>
+                                    <TextBox Text="{Binding Config.SimHub.TargetHz}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </UniformGrid>
+
+                            <UniformGrid Columns="2" Margin="0,0,0,12">
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Text="GameSignature" Style="{StaticResource MutedLabel}"/>
+                                    <TextBox Text="{Binding GameSignatureHex, UpdateSourceTrigger=LostFocus}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <StackPanel Margin="6,0,0,0">
+                                    <TextBlock Text="TelemetrySignature" Style="{StaticResource MutedLabel}"/>
+                                    <TextBox Text="{Binding TelemetrySignatureHex, UpdateSourceTrigger=LostFocus}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </UniformGrid>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <Button Style="{StaticResource PrimaryButton}" Content="1-Click Sync &amp; Install to SimHub" Command="{Binding SyncSimHubCommand}" Padding="14,9" Margin="0,0,8,0"/>
+                                <Button Content="Save" Command="{Binding SaveConfigCommand}"/>
+                            </StackPanel>
+
+                            <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="9">
+                                <TextBlock Text="{Binding SimHubSyncMessage}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
+                            </Border>
                         </StackPanel>
                     </Border>
 
-                    <!-- Itemized Live Checks -->
-                    <ItemsControl ItemsSource="{Binding SimHubHealthChecks}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="9,7" Margin="0,0,0,6">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="52"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
+                    <!-- ShakeIt ButtKicker Profile Integration Card -->
+                    <Border Style="{StaticResource HudCard}" BorderBrush="#EA580C">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="SINGLE UNDER-SEAT BUTTKICKER — SHAKEIT PROFILE" Style="{StaticResource SectionHeader}" Foreground="#FB923C" Margin="0" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding ShakeItProfileFileNameText}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#FB923C" VerticalAlignment="Center"/>
+                            </DockPanel>
 
-                                        <Border Grid.Column="0" CornerRadius="4" Padding="4,2" VerticalAlignment="Top" HorizontalAlignment="Left" MinWidth="42">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="Background" Value="#7F1D1D"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding StatusBadge}" Value="OK">
-                                                            <Setter Property="Background" Value="#14532D"/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding StatusBadge}" Value="WARN">
-                                                            <Setter Property="Background" Value="#78350F"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <TextBlock Text="{Binding StatusBadge}" HorizontalAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF"/>
-                                        </Border>
+                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" LineHeight="18" Margin="0,0,0,10">
+                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Step 1:"/>
+                                <Run Text=" Close SimHub, click '1-Click Sync &amp; Install to SimHub' above (installs the definition, new 2:1 banner tile, and MotionForge.siprofile with automatic backup)."/>
+                                <LineBreak/><LineBreak/>
+                                <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Step 2:"/>
+                                <Run Text=" Reopen SimHub → ShakeIt Bass Shakers → Profiles manager, select or Import 'MotionForge', and assign your single under-seat ButtKicker output (Mono, 25–55 Hz)."/>
+                            </TextBlock>
 
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}"/>
-                                            <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                            <Button Style="{StaticResource PrimaryButton}"
+                                    Content="Open / Import ShakeIt Profile"
+                                    Command="{Binding OpenShakeItProfileFolderCommand}"
+                                    HorizontalAlignment="Left"
+                                    Padding="14,7"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
-            </Border>
+            </Grid>
 
-            <!-- RIGHT: 1-Click Sync, ShakeIt Profile Import & Setup Checklist -->
-            <StackPanel Grid.Column="2">
-                <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
+            <!-- ══════════════════════════════════════════════════════════════════ -->
+            <!-- APPLICATION 2: MAME ARCADE CLASSICS CONFIGURATION                 -->
+            <!-- ══════════════════════════════════════════════════════════════════ -->
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="14"/>
+                    <ColumnDefinition Width="480"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- LEFT: Automated MAME Verification Checklist -->
+                <Border Grid.Column="0" Style="{StaticResource HudCard}">
                     <StackPanel>
-                        <TextBlock Text="1-CLICK SIMHUB SYNC &amp; INSTALL" Style="{StaticResource SectionHeader}"/>
+                        <DockPanel Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Content="Re-Check Now" Command="{Binding RecheckMameCommand}" Padding="10,4" FontSize="11"/>
+                            <TextBlock Text="MAME ARCADE — AUTOMATED CONFIGURATION VERIFICATION" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
+                        </DockPanel>
 
-                        <TextBlock Text="SimHub Installation Folder (contains SimHub.Plugins.dll)" Style="{StaticResource MutedLabel}"/>
-                        <TextBox Text="{Binding Config.SimHub.SimHubInstallPath}" Margin="0,3,0,8"/>
+                        <!-- Overall MAME Health Summary Box -->
+                        <Border Background="#0B1018" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsMameConfigured}" Value="True">
+                                            <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBrush}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <TextBlock Text="{Binding MameHealthBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="Bold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsMameConfigured}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentGreenBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding MameHealthSummaryDetail}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                    <TextBlock Text="Installed Lua Bridge: " Style="{StaticResource MutedLabel}" FontSize="10"/>
+                                    <TextBlock Text="{Binding MameInstalledVersionText}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentCyanBrush}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
 
-                        <TextBlock Text="Bundled Definition File (auto-resolved to this version)" Style="{StaticResource MutedLabel}"/>
-                        <TextBox Text="{Binding Config.SimHub.DefinitionFilePath}" IsReadOnly="True" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,10"/>
+                        <!-- Itemized Live MAME Checks -->
+                        <ItemsControl ItemsSource="{Binding MameHealthChecks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="9,7" Margin="0,0,0,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="52"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
 
-                        <UniformGrid Columns="3" Margin="0,0,0,10">
-                            <StackPanel Margin="0,0,6,0">
-                                <TextBlock Text="UDP Host" Style="{StaticResource MutedLabel}"/>
-                                <TextBox Text="{Binding Config.SimHub.Host}" Margin="0,3,0,0"/>
-                            </StackPanel>
-                            <StackPanel Margin="3,0">
-                                <TextBlock Text="UDP Port" Style="{StaticResource MutedLabel}"/>
-                                <TextBox Text="{Binding Config.SimHub.Port}" Margin="0,3,0,0"/>
-                            </StackPanel>
-                            <StackPanel Margin="6,0,0,0">
-                                <TextBlock Text="Rate (Hz)" Style="{StaticResource MutedLabel}"/>
-                                <TextBox Text="{Binding Config.SimHub.TargetHz}" Margin="0,3,0,0"/>
-                            </StackPanel>
-                        </UniformGrid>
+                                            <Border Grid.Column="0" CornerRadius="4" Padding="4,2" VerticalAlignment="Top" HorizontalAlignment="Left" MinWidth="42">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#7F1D1D"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding StatusBadge}" Value="OK">
+                                                                <Setter Property="Background" Value="#14532D"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding StatusBadge}" Value="WARN">
+                                                                <Setter Property="Background" Value="#78350F"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding StatusBadge}" HorizontalAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                            </Border>
 
-                        <UniformGrid Columns="2" Margin="0,0,0,12">
-                            <StackPanel Margin="0,0,6,0">
-                                <TextBlock Text="GameSignature" Style="{StaticResource MutedLabel}"/>
-                                <TextBox Text="{Binding GameSignatureHex, UpdateSourceTrigger=LostFocus}" Margin="0,3,0,0"/>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                                <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- RIGHT: MAME Directory Picker & 1-Click Full Configuration -->
+                <Border Grid.Column="2" Style="{StaticResource HudCard}">
+                    <StackPanel>
+                        <TextBlock Text="1-CLICK MAME CONFIGURATION" Style="{StaticResource SectionHeader}"/>
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource MutedLabel}" FontSize="11" Margin="0,0,0,10"
+                                   Text="Point to your stock MAME directory (0.240–0.290+) and click once to install simhub_bridge/init.lua, all modular games/*.lua adapters (OutRun, Chase HQ, After Burner, Galaxy Force, etc.), enable simhub_bridge in plugin.ini, and ensure plugins are enabled in mame.ini."/>
+
+                        <TextBlock Text="MAME Installation Directory (contains mame.exe)" Style="{StaticResource MutedLabel}"/>
+                        <Grid Margin="0,3,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" Text="{Binding Config.Hooks.MameInstallPath}"/>
+                            <Button Grid.Column="1" Content="Browse..." Command="{Binding BrowseMameFolderCommand}" Padding="10,4" Margin="6,0,0,0"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="TCP Bridge Base Port" Style="{StaticResource MutedLabel}"/>
+                                <TextBox Text="{Binding Config.Hooks.MameTcpPort}" Margin="0,3,0,0"/>
                             </StackPanel>
-                            <StackPanel Margin="6,0,0,0">
-                                <TextBlock Text="TelemetrySignature" Style="{StaticResource MutedLabel}"/>
-                                <TextBox Text="{Binding TelemetrySignatureHex, UpdateSourceTrigger=LostFocus}" Margin="0,3,0,0"/>
-                            </StackPanel>
-                        </UniformGrid>
+                            <Border Grid.Column="1" Background="#0A1815" BorderBrush="#15803D" BorderThickness="1" CornerRadius="4" Padding="8,5" Margin="12,14,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding MameBundledAdapterCountText}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#4ADE80" TextWrapping="Wrap"/>
+                            </Border>
+                        </Grid>
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                            <Button Style="{StaticResource PrimaryButton}" Content="1-Click Sync &amp; Install to SimHub" Command="{Binding SyncSimHubCommand}" Padding="14,9" Margin="0,0,8,0"/>
+                            <Button Style="{StaticResource PrimaryButton}"
+                                    Content="1-Click Configure MAME"
+                                    Command="{Binding InstallMamePluginCommand}"
+                                    Padding="16,9" Margin="0,0,8,0"/>
+                            <Button Content="Open Hooks Folder" Command="{Binding OpenHooksFolderCommand}" Margin="0,0,8,0"/>
                             <Button Content="Save" Command="{Binding SaveConfigCommand}"/>
                         </StackPanel>
 
                         <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="9">
-                            <TextBlock Text="{Binding SimHubSyncMessage}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
+                            <TextBlock Text="{Binding MameInstallMessage}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
                         </Border>
                     </StackPanel>
                 </Border>
-
-                <!-- ShakeIt ButtKicker Profile Integration Card -->
-                <Border Style="{StaticResource HudCard}" BorderBrush="#EA580C" Margin="0,0,0,12">
-                    <StackPanel>
-                        <DockPanel Margin="0,0,0,6">
-                            <TextBlock Text="SINGLE UNDER-SEAT BUTTKICKER — SHAKEIT PROFILE" Style="{StaticResource SectionHeader}" Foreground="#FB923C" Margin="0" VerticalAlignment="Center"/>
-                            <TextBlock Text="{Binding ShakeItProfileFileNameText}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#FB923C" VerticalAlignment="Center"/>
-                        </DockPanel>
-
-                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" LineHeight="18" Margin="0,0,0,10">
-                            <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Step 1:"/>
-                            <Run Text=" Click '1-Click Sync &amp; Install to SimHub' above (auto-installs MotionForge.siprofile into SimHub's ShakeIt Bass Shakers folder with automatic backup), or click below to open the profile folder."/>
-                            <LineBreak/><LineBreak/>
-                            <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Step 2:"/>
-                            <Run Text=" In SimHub → ShakeIt Bass Shakers → Profiles manager, select or Import 'MotionForge', assign your single under-seat ButtKicker sound output (Mono, 25–55 Hz), and keep 'Single Under-Seat ButtKicker' selected on Tab 3."/>
-                        </TextBlock>
-
-                        <Button Style="{StaticResource PrimaryButton}"
-                                Content="Open / Import ShakeIt Profile"
-                                Command="{Binding OpenShakeItProfileFolderCommand}"
-                                HorizontalAlignment="Left"
-                                Padding="14,7"/>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource HudCard}">
-                    <StackPanel>
-                        <TextBlock Text="UPGRADE &amp; FIRST-TIME CHECKLIST" Style="{StaticResource SectionHeader}"/>
-                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" LineHeight="19">
-                            <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="1."/>
-                            <Run Text=" Close SimHub completely (right-click SimHub icon in Windows system tray → Exit)."/>
-                            <LineBreak/><LineBreak/>
-                            <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="2."/>
-                            <Run Text=" Click '1-Click Sync &amp; Install to SimHub' above. Verify every health check on the left turns green (OK)."/>
-                            <LineBreak/><LineBreak/>
-                            <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="3."/>
-                            <Run Text=" Reopen SimHub — your game tile will appear as 'Motion Forge (Racing • Flight • Space)' with your ShakeIt profile ready and all existing profiles intact!"/>
-                        </TextBlock>
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-        </Grid>
+            </Grid>
+        </StackPanel>
     </ScrollViewer>
 </UserControl>

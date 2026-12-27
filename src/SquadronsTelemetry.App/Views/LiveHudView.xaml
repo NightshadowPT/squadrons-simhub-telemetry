@@ -22,7 +22,7 @@
             <DockPanel>
                 <Button DockPanel.Dock="Right"
                         Style="{StaticResource PrimaryButton}"
-                        Content="Open SimHub &amp; Health Check"
+                        Content="Open Configure Applications"
                         Command="{Binding OpenSimHubTabCommand}"
                         Padding="12,4"
                         FontSize="11"

@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO;
+using Microsoft.Win32;
 using SquadronsTelemetry.Core.Protocol;
 using SquadronsTelemetry.Windows.SimHub;
 
@@ -8,6 +10,7 @@ namespace SquadronsTelemetry.App.ViewModels;
 public sealed partial class MainViewModel
 {
     public ObservableCollection<SimHubHealthCheckItem> SimHubHealthChecks { get; } = new();
+    public ObservableCollection<SimHubHealthCheckItem> MameHealthChecks { get; } = new();
 
     public bool IsSimHubReady => _simHubHealth.IsFullyConfigured;
     public bool ShowSimHubAttentionBanner => !_simHubHealth.IsFullyConfigured;
@@ -16,6 +19,15 @@ public sealed partial class MainViewModel
     public string SimHubExpectedNameText => _simHubHealth.ExpectedSimHubName;
     public string SimHubInstalledNameText => _simHubHealth.InstalledSimHubName;
     public string ShakeItProfileFileNameText => SimHubInstallerService.ShakeItProfileFileName;
+
+    public bool IsMameConfigured => _mameHealth.IsFullyConfigured;
+    public string MameHealthBadgeText => _mameHealth.SummaryTitle;
+    public string MameHealthSummaryDetail => _mameHealth.SummaryDetail;
+    public string MameInstalledVersionText => string.IsNullOrWhiteSpace(_mameHealth.InstalledPluginVersion)
+        ? "Not installed"
+        : (_mameHealth.InstalledPluginVersion.Equals("Not installed", StringComparison.OrdinalIgnoreCase)
+            ? "Not installed"
+            : $"v{_mameHealth.InstalledPluginVersion} ({_mameHealth.InstalledAdapterCount} adapters)");
 
     public string GameSignatureHex
     {
@@ -72,11 +84,70 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(SimHubPillText));
     }
 
+    private void RefreshMameHealthCheck()
+    {
+        var report = MamePluginInstallerService.InspectMameInstallation(Config.Hooks.MameInstallPath);
+        _mameHealth = report;
+        PopulateMameHealthChecks(report);
+
+        OnPropertyChanged(nameof(IsMameConfigured));
+        OnPropertyChanged(nameof(MameHealthBadgeText));
+        OnPropertyChanged(nameof(MameHealthSummaryDetail));
+        OnPropertyChanged(nameof(MameInstalledVersionText));
+        OnPropertyChanged(nameof(MameBundledAdapterCountText));
+    }
+
     private void PopulateHealthChecks(SimHubHealthReport report)
     {
         SimHubHealthChecks.Clear();
         foreach (var item in report.Checks)
             SimHubHealthChecks.Add(item);
+    }
+
+    private void PopulateMameHealthChecks(MameConfigurationReport report)
+    {
+        MameHealthChecks.Clear();
+        foreach (var item in report.Checks)
+            MameHealthChecks.Add(item);
+    }
+
+    private void BrowseSimHubFolder()
+    {
+        var dlg = new OpenFolderDialog
+        {
+            Title = "Select SimHub Installation Folder (contains SimHub.Plugins.dll)"
+        };
+        if (!string.IsNullOrWhiteSpace(Config.SimHub.SimHubInstallPath) && Directory.Exists(Config.SimHub.SimHubInstallPath))
+            dlg.InitialDirectory = Config.SimHub.SimHubInstallPath;
+
+        if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+        {
+            Config.SimHub.SimHubInstallPath = dlg.FolderName;
+            Config.Save(_configPath);
+            OnPropertyChanged(nameof(Config));
+            RefreshSimHubHealthCheck();
+            SaveBanner = $"SimHub folder set to: {dlg.FolderName}";
+        }
+    }
+
+    private void BrowseMameFolder()
+    {
+        var dlg = new OpenFolderDialog
+        {
+            Title = "Select MAME Installation Directory (contains mame.exe)"
+        };
+        if (!string.IsNullOrWhiteSpace(Config.Hooks.MameInstallPath) && Directory.Exists(Config.Hooks.MameInstallPath))
+            dlg.InitialDirectory = Config.Hooks.MameInstallPath;
+
+        if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+        {
+            Config.Hooks.MameInstallPath = dlg.FolderName;
+            Config.Save(_configPath);
+            OnPropertyChanged(nameof(Config));
+            RefreshMameHealthCheck();
+            MameInstallMessage = $"MAME folder set to: {dlg.FolderName} — click '1-Click Configure MAME' to install Lua scripts & enable simhub_bridge.";
+            SaveBanner = $"MAME folder set to: {dlg.FolderName}";
+        }
     }
 
     private void LoadSignaturesFromSimDef()
