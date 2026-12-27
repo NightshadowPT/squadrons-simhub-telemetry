@@ -1,5 +1,5 @@
 -- ============================================================================
--- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.2.2)
+-- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.3.0)
 -- Works on stock MAME (0.240 - 0.290+, Windows & Linux) with zero patches or DLLs.
 -- Streams 60 Hz v3 multi-genre JSON telemetry over a 100% NON-BLOCKING local TCP
 -- listening socket (127.0.0.1:20791-20794) so MAME NEVER hangs or stutters even when
@@ -9,8 +9,8 @@
 --   - Thin core router + zero-allocation ctx helper API + universal fallback (this file)
 --   - Per-cabinet verified adapters in games/*.lua loaded via pcall(loadfile, ...)
 --   - Longest-prefix ROM matching across Racing, Motorcycle, Combat Jet & Space cabs
---   - Uses ONLY verified MAME ioport tags, bitmasks, PORT_REVERSE flags & outputs
---     (ZERO unverified CPU RAM reads)
+--   - Uses ONLY verified MAME ioport tags, outputs, HUD memory shares, & sound CPU channels
+--     (ZERO unverified 68000 workram guesses)
 --
 -- Usage:
 --   Enable "simhub_bridge 1" in plugin.ini (auto-configured by Motion Forge),
@@ -19,7 +19,7 @@
 
 local exports = {
     name = "simhub_bridge",
-    version = "3.2.2",
+    version = "3.3.0",
     description = "Streams MAME multi-genre arcade telemetry to Motion Forge",
     license = "MIT",
     author = "Motion Forge",
@@ -465,6 +465,14 @@ local function raw_sock_close(f)
     return f:close()
 end
 
+local function raw_share_u16(s, offset)
+    return s:read_u16(offset)
+end
+
+local function raw_space_u8(sp, addr)
+    return sp:read_u8(addr)
+end
+
 -- ============================================================================
 -- Plugin Entry Point
 -- ============================================================================
@@ -494,6 +502,8 @@ function simhub_bridge.startplugin()
 
     -- Per-session caches cleared on machine reset/stop to eliminate 60 Hz hash lookups and closure allocations
     local port_cache = {}
+    local share_cache = {}
+    local space_cache = {}
     local field_meta_cache = setmetatable({}, { __mode = "k" })
     local cached_output_mgr = nil
 
@@ -509,6 +519,8 @@ function simhub_bridge.startplugin()
 
     local function reset_session_caches()
         port_cache = {}
+        share_cache = {}
+        space_cache = {}
         field_meta_cache = setmetatable({}, { __mode = "k" })
         cached_output_mgr = nil
     end
@@ -762,6 +774,78 @@ function simhub_bridge.startplugin()
         if not cached_output_mgr then return 0 end
         local ok, v = pcall(raw_output_get, cached_output_mgr, name)
         return (ok and type(v) == "number") and finite(v, 0) or 0
+    end
+
+    -- Verified MAME memory share helper (e.g. ":textram" HUD tile memory in segaorun.cpp)
+    function ctx.share(tag)
+        if type(tag) ~= "string" or tag == "" then return nil end
+        local cached = share_cache[tag]
+        if cached ~= nil then
+            return (cached ~= false) and cached or nil
+        end
+        local ok, sh = pcall(function()
+            local mem = manager.machine.memory
+            if not mem or not mem.shares then return nil end
+            local shares = mem.shares
+            local found = shares[tag]
+            if found then return found end
+            if string.sub(tag, 1, 1) == ":" then
+                return shares[string.sub(tag, 2)]
+            else
+                return shares[":" .. tag]
+            end
+        end)
+        local resolved = (ok and sh) or nil
+        share_cache[tag] = resolved or false
+        return resolved
+    end
+
+    function ctx.share_u16(tag, offset)
+        local sh = ctx.share(tag)
+        if not sh or type(offset) ~= "number" then return nil end
+        local ok, v = pcall(raw_share_u16, sh, offset)
+        if ok and type(v) == "number" then
+            return math.floor(v)
+        end
+        return nil
+    end
+
+    -- Verified MAME device address-space reader (e.g. ":soundcpu" Z80 PCM channel status in segaorun.cpp)
+    function ctx.cpu_space(cpu_tag, space_name)
+        if type(cpu_tag) ~= "string" or cpu_tag == "" then return nil end
+        local sname = (type(space_name) == "string" and space_name ~= "") and space_name or "program"
+        local key = cpu_tag .. "|" .. sname
+        local cached = space_cache[key]
+        if cached ~= nil then
+            return (cached ~= false) and cached or nil
+        end
+        local ok, sp = pcall(function()
+            local devs = manager.machine.devices
+            if not devs then return nil end
+            local dev = devs[cpu_tag]
+            if not dev then
+                if string.sub(cpu_tag, 1, 1) == ":" then
+                    dev = devs[string.sub(cpu_tag, 2)]
+                else
+                    dev = devs[":" .. cpu_tag]
+                end
+            end
+            if not dev or not dev.spaces then return nil end
+            return dev.spaces[sname]
+        end)
+        local resolved = (ok and sp) or nil
+        space_cache[key] = resolved or false
+        return resolved
+    end
+
+    function ctx.cpu_u8(cpu_tag, space_name, addr)
+        local sp = ctx.cpu_space(cpu_tag, space_name)
+        if not sp or type(addr) ~= "number" then return nil end
+        local ok, v = pcall(raw_space_u8, sp, addr)
+        if ok and type(v) == "number" then
+            return math.floor(v) & 0xFF
+        end
+        return nil
     end
 
     local function close_sock()

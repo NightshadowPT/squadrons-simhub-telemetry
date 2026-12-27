@@ -263,7 +263,7 @@ public static class GameProfileCatalog
             DisplayName: "MAME Arcade — Racing & Bikes",
             Genre: GameGenre.ArcadeRacing,
             ProcessNames: ["mame", "mame64", "cannonball"],
-            RecommendedSource: TelemetrySourceMode.MameTcpHook,
+            RecommendedSource: TelemetrySourceMode.MameHybridRacing,
             DefaultBaseOffsetHex: "0x00000000",
             DefaultPointerOffsetsHex: "",
             SwapXZAxes: false,
@@ -271,7 +271,7 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 14f,
             DefaultMaxRollDeg: 16f,
             DefaultMaxGClamp: 2.2f,
-            HookNotes: "Tailored for Simagic Wheel & Pedals + Stock MAME Lua plugin (Tab 4: Configure Applications → 1-Click Configure MAME). Supports OutRun, Turbo OutRun, Chase HQ, Power Drift, Super Hang-On, Daytona USA, Sega Rally & universal arcade racers.",
+            HookNotes: "Tailored for Simagic Wheel & Pedals + Stock MAME Lua plugin v3.3.0 (Tab 4: Configure Applications → 1-Click Configure MAME). Hybrid Telemetry uses your steering wheel for left/right roll & sway, pedals for acceleration/braking pitch & surge, and MAME live game telemetry for real Speed, Gear Shift, Skid, Off-Road & Crash impacts.",
             Vehicles:
             [
                 new("Ferrari Testarossa (OutRun)",          "mame_outrun",   GameGenre.ArcadeRacing,     81.4f,  88f,  16f, 22f,  12f,  16f, 55f, 7.0f,  8500f, 2),
@@ -285,8 +285,9 @@ public static class GameProfileCatalog
             ],
             ConnectionOptions:
             [
-                new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Hook (Stock MAME — Racing & Bikes)", "Recommended (Configure in Tab 4) — live 60 Hz MAME Lua telemetry for OutRun, Chase HQ, Power Drift, Super Hang-On, Daytona USA & Sega Rally.", true, HookSupportTier.ModHookRequiresSetup),
-                new(TelemetrySourceMode.ControllerPhysics, "Simagic / Wheel & Pedals Physics (Cannonball / Other)", "Verified Built-In — tailored for Simagic Wheel & Pedals (low 2% deadzone, zero roll-folding, AB9 Stick FFB off while racing).", false, HookSupportTier.VerifiedBuiltIn)
+                new(TelemetrySourceMode.MameHybridRacing, "MAME Hybrid Telemetry (Wheel/Pedals + Live Game Speed/Shift/Skid/Crash)", "Recommended & Default — Simagic steering wheel controls left/right movement, pedals control accelerate/brake, and MAME Lua v3.3.0 supplies real Speed, Gear Shift, Skid, Off-Road & Crash impacts.", true, HookSupportTier.ModHookRequiresSetup),
+                new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Only (Stock MAME — Racing & Bikes)", "Pure MAME Lua telemetry (Configure in Tab 4) — 60 Hz OutRun HUD/Z80, Chase HQ, Power Drift, Super Hang-On, Daytona USA & Sega Rally.", false, HookSupportTier.ModHookRequiresSetup),
+                new(TelemetrySourceMode.ControllerPhysics, "Simagic / Wheel & Pedals Physics Only (Cannonball / Other)", "Verified Built-In — pure controller kinematics without MAME Lua (2% deadzone, zero roll-folding, AB9 Stick FFB off while racing).", false, HookSupportTier.VerifiedBuiltIn)
             ])
         {
             WindowTitleKeywords = ["MAME", "Out Run", "OutRun", "Chase H.Q.", "Chase HQ", "Daytona", "Sega Rally", "Power Drift", "Hang-On", "Cannonball"]

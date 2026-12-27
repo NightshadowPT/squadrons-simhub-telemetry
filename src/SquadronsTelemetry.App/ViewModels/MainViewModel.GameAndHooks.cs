@@ -170,10 +170,10 @@ public sealed partial class MainViewModel
                 OnPropertyChanged(nameof(IsManualSimMode));
             }
 
-            // When leaving MameTcpHook while on a per-ROM profile, cleanly save it and restore the active MAME profile
+            // When leaving a MAME bridge source while on a per-ROM profile, cleanly save it and restore the active MAME profile
             if (AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
-                previousMode == TelemetrySourceMode.MameTcpHook &&
-                value.Mode != TelemetrySourceMode.MameTcpHook &&
+                UsesMameBridge(previousMode) &&
+                !UsesMameBridge(value.Mode) &&
                 AppConfig.TryParseMameRomProfileKey(_activeTuningProfileKey, out _))
             {
                 _suppressTuningAutosave = true;
@@ -194,7 +194,7 @@ public sealed partial class MainViewModel
             _engine.SetActiveSource(value.Mode);
 
             if (AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
-                value.Mode == TelemetrySourceMode.MameTcpHook)
+                UsesMameBridge(value.Mode))
             {
                 SyncActiveMameRomTuningIfChanged();
             }
@@ -214,6 +214,9 @@ public sealed partial class MainViewModel
             SaveBanner = $"Connection method: {value.DisplayName}";
         }
     }
+
+    private static bool UsesMameBridge(TelemetrySourceMode mode) =>
+        mode is TelemetrySourceMode.MameTcpHook or TelemetrySourceMode.MameHybridRacing;
 
     // ── Dedicated Top-Bar Test Rig Mode Toggle ────────────────────────────────
     public bool IsTestRigMode
@@ -258,15 +261,17 @@ public sealed partial class MainViewModel
     public string ActiveConnectionSummary => IsTestRigMode
         ? $"TEST RIG MODE ({ActiveManeuver}) — click 'TEST RIG: ON' in Tab 3 to return to {_selectedGameProfile.DisplayName}"
         : (AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
-           _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook &&
+           UsesMameBridge(_selectedConnectionOption.Mode) &&
            _mameSource.IsHookConnected
-            ? $"{ActiveEffectiveGenre.ToDisplayName()}  •  MAME: {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName})"
+            ? (_selectedConnectionOption.Mode == TelemetrySourceMode.MameHybridRacing
+                ? $"{ActiveEffectiveGenre.ToDisplayName()}  •  HYBRID: Wheel/Pedals + MAME {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName})"
+                : $"{ActiveEffectiveGenre.ToDisplayName()}  •  MAME: {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName})")
             : $"{ActiveEffectiveGenre.ToDisplayName()}  •  {_selectedConnectionOption.DisplayName}");
 
     // ── Dynamic Genre Resolution (Live Multi-Genre MAME + Selected Game Profile) ──
     public GameGenre ActiveEffectiveGenre =>
         AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
-        _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook &&
+        UsesMameBridge(_selectedConnectionOption.Mode) &&
         _mameSource.IsHookConnected
             ? _mameSource.ActiveRomGenre
             : _selectedGameProfile.Genre;
@@ -278,7 +283,7 @@ public sealed partial class MainViewModel
     // ── Context-Aware Tab 2 Panel Visibility (ONLY show active game's hook!) ─
     public bool ShowMameHookPanel =>
         AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
-        _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook;
+        UsesMameBridge(_selectedConnectionOption.Mode);
 
     public bool ShowAceCombatHookPanel =>
         (_selectedGameProfile.Id == "ace_combat_7" || _selectedGameProfile.Id == "ace_combat_8") &&
@@ -292,7 +297,7 @@ public sealed partial class MainViewModel
         _selectedConnectionOption.Mode == TelemetrySourceMode.MemoryReader;
 
     public bool ShowControllerPhysicsPanel =>
-        _selectedConnectionOption.Mode == TelemetrySourceMode.ControllerPhysics;
+        _selectedConnectionOption.Mode is TelemetrySourceMode.ControllerPhysics or TelemetrySourceMode.MameHybridRacing;
 
     public bool ShowFlightAxes => !ActiveEffectiveGenre.IsGroundVehicle();
     public bool ShowBrakeAxis => ActiveEffectiveGenre != GameGenre.SpaceFlight;
@@ -383,7 +388,7 @@ public sealed partial class MainViewModel
     private void SyncActiveMameRomTuningIfChanged()
     {
         if (!AppConfig.IsMameGameId(_selectedGameProfile.Id) ||
-            _selectedConnectionOption.Mode != TelemetrySourceMode.MameTcpHook ||
+            !UsesMameBridge(_selectedConnectionOption.Mode) ||
             !_mameSource.IsHookConnected)
         {
             return;

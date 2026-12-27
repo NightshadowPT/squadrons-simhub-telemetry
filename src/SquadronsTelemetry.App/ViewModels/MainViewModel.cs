@@ -50,6 +50,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly FlightModelTelemetrySource _flightModelSource;
     private readonly SimulatorTelemetrySource _simSource;
     private readonly MameTcpBridgeSource _mameSource;
+    private readonly MameHybridRacingSource _mameHybridSource;
     private readonly ExternalHookUdpSource _externalUdpSource;
     private readonly WindowsInputReader _inputReader;
     private readonly DirectInputFfbService _stickFfbService;
@@ -173,6 +174,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _flightModelSource = new FlightModelTelemetrySource(_inputReader, () => Config.Hotas, () => _selectedGameProfile);
         _simSource = new SimulatorTelemetrySource();
         _mameSource = new MameTcpBridgeSource(() => Config.Hooks);
+        _mameHybridSource = new MameHybridRacingSource(_inputReader, () => Config.Hotas, _mameSource, () => Config.Hooks);
         _externalUdpSource = new ExternalHookUdpSource(() => Config.Hooks, () => _selectedGameProfile);
 
         // Restore saved controller profile or initialize genre-tailored defaults (Simagic vs MOZA AB9/VKB STECS)
@@ -193,6 +195,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _engine.RegisterSource(_flightModelSource);
         _engine.RegisterSource(_simSource);
         _engine.RegisterSource(_mameSource);
+        _engine.RegisterSource(_mameHybridSource);
         _engine.RegisterSource(_externalUdpSource);
 
         // Preload bundled 48 kHz sci-fi female voice cues ("Motion Activated" / "Motion Deactivated") in RAM
@@ -317,7 +320,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.23.0-alpha.1";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.24.0-alpha.1";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -376,6 +379,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             return _selectedConnectionOption.Mode switch
             {
                 TelemetrySourceMode.MameTcpHook => _mameSource.IsHookConnected ? "Green" : "Amber",
+                TelemetrySourceMode.MameHybridRacing => _mameSource.IsHookConnected ? "Green" : "Amber",
                 TelemetrySourceMode.ExternalHookUdp => _externalUdpSource.IsHookConnected ? "Green" : "Amber",
                 TelemetrySourceMode.MemoryReader => _memorySource.AttachedProcessId.HasValue ? "Green" : "Amber",
                 TelemetrySourceMode.ControllerPhysics =>
@@ -399,6 +403,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 TelemetrySourceMode.MameTcpHook => _mameSource.IsHookConnected
                     ? $"Controls: MAME ({_mameSource.ActiveRomName} · {FormatGenreShortName(_mameSource.ActiveRomGenre)})"
                     : "Controls: MAME Waiting",
+                TelemetrySourceMode.MameHybridRacing => _mameSource.IsHookConnected
+                    ? $"Controls: Hybrid ({_mameSource.ActiveRomName} + Wheel/Pedals)"
+                    : "Controls: Hybrid (MAME Waiting)",
                 TelemetrySourceMode.ExternalHookUdp => _externalUdpSource.IsHookConnected
                     ? $"Controls: Hook ({_externalUdpSource.PacketRateHz:F0} Hz)"
                     : "Controls: Hook Waiting",

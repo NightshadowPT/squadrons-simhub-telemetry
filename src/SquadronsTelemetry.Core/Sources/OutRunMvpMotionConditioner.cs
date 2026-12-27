@@ -17,7 +17,10 @@ public readonly record struct OutRunMvpRawSample(
     bool InGame = true,
     bool Paused = false,
     float Throttle = 0f,
-    float Brake = 0f);
+    float Brake = 0f,
+    float Skid = 0f,
+    float ExactSpeedKmh = -1f,
+    float ExactRpmNorm = -1f);
 
 /// <summary>
 /// Conditioned, safety-clamped motion and tactile output ready for the existing SimHub TelemetryFrame pipeline.
@@ -299,7 +302,19 @@ public sealed class OutRunMvpMotionConditioner
                 }
             }
 
-            heaveTarget = System.Math.Clamp(chatterHeave + crashHeave, -1f, 1f);
+            // 6b. Real tire skid lateral shudder + heave scrub (from OutRun Z80 INIT_SLIP / fallback)
+            float skidNorm = System.Math.Clamp(float.IsFinite(sample.Skid) ? sample.Skid : 0f, 0f, 1f);
+            float skidHeave = 0f;
+            if (skidNorm > 0.10f)
+            {
+                _chatterPhase += dt * 19f * MathF.Tau;
+                if (_chatterPhase > 1000f * MathF.Tau)
+                    _chatterPhase -= 1000f * MathF.Tau;
+                swayTarget = System.Math.Clamp(swayTarget + MathF.Sin(_chatterPhase) * skidNorm * 0.24f, -1f, 1f);
+                skidHeave = MathF.Cos(_chatterPhase * 1.37f) * skidNorm * 0.14f;
+            }
+
+            heaveTarget = System.Math.Clamp(chatterHeave + crashHeave + skidHeave, -1f, 1f);
         }
         else
         {
@@ -388,14 +403,22 @@ public sealed class OutRunMvpMotionConditioner
         float yawRate = gateActive ? (swayNorm * 58f) : 0f;
 
         float maxKmh = System.Math.Clamp(cfg.MaxSpeedKmh, 100f, 500f);
-        float speedKmh = gateActive ? speed * maxKmh : 0f;
+        float speedKmh = gateActive
+            ? (float.IsFinite(sample.ExactSpeedKmh) && sample.ExactSpeedKmh >= 0f
+                ? System.Math.Clamp(sample.ExactSpeedKmh, 0f, 500f)
+                : speed * maxKmh)
+            : 0f;
 
-        // Realistic 2-speed Ferrari Testarossa RPM profile so SimHub ShakeIt drives continuous engine/road vibration
+        // Realistic 2-speed Ferrari Testarossa RPM profile (uses live OutRun HUD rev counter when available!)
         float maxRpm = 8500f;
         float rpm;
         if (!gateActive)
         {
             rpm = 950f;
+        }
+        else if (float.IsFinite(sample.ExactRpmNorm) && sample.ExactRpmNorm >= 0f)
+        {
+            rpm = 1100f + System.Math.Clamp(sample.ExactRpmNorm, 0f, 1f) * (maxRpm - 1100f);
         }
         else if (!sample.GearHigh)
         {

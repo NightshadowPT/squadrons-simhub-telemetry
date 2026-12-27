@@ -890,18 +890,18 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.True(File.Exists(manifestPath));
         Assert.True(Directory.Exists(gamesDir));
 
-        // Verify plugin.json version == "3.2.2"
+        // Verify plugin.json version == "3.3.0"
         using (var doc = JsonDocument.Parse(File.ReadAllText(manifestPath)))
         {
             var plugin = doc.RootElement.GetProperty("plugin");
             Assert.Equal("simhub_bridge", plugin.GetProperty("name").GetString());
-            Assert.Equal("3.2.2", plugin.GetProperty("version").GetString());
+            Assert.Equal("3.3.0", plugin.GetProperty("version").GetString());
         }
 
-        // Verify exact 9 modular adapters exist and have verified MAME driver tags/outputs
+        // Verify exact 9 modular adapters exist and have verified MAME driver tags/outputs/shares
         var expectedAdapters = new Dictionary<string, string[]>
         {
-            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", "read_port_analog", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp", "offroad_flag", "crash_flag", "curvature", "slope", "gear_high"],
+            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", ":textram", "0xCB6", "0xDB4", ":soundcpu", "0xFA20", "0xFA2E", "0xFA60", "0xFA6E", "read_port_analog", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp", "offroad_flag", "crash_flag", "curvature", "slope", "gear_high"],
             ["chasehq.lua"]       = [":DSWA", ":STEER", ":STICKX", ":STICKY", "genout5", "genout6", "genout7", "nightstr"],
             ["afterburner.lua"]   = [":mainpcb:ADC0", ":ADC.5", "left_motor_position_nor", "right_motor_position_nor", "crash_lamp", "P1_Gun_Recoil"],
             ["galaxyforce.lua"]   = [":ADC.0", ":ADC.1", ":ADC.2", ":GENERAL", "gforce2"],
@@ -915,12 +915,15 @@ public sealed class MameMultiGenreScalabilityTests
         string[] actualLuaFiles = Directory.GetFiles(gamesDir, "*.lua").Select(Path.GetFileName).OrderBy(n => n).ToArray()!;
         Assert.Equal(expectedAdapters.Keys.OrderBy(n => n).ToArray(), actualLuaFiles);
 
-        string[] forbiddenRamTokens = ["0x6080D", "0x60A00", "0x60A16", "0x60A18", "read_u8", "read_u16", "read_i8", "read_i16", "read_u32", "spaces["];
+        // Strictly forbid unverified 68000 workram guesses across all scripts
+        string[] forbiddenUnverifiedRamTokens = ["0x6080D", "0x60A00", "0x60A16", "0x60A18"];
 
-        // Audit init.lua + all 9 games/*.lua for zero unverified CPU RAM reads, non-blocking listening socket, & MAME 0.251 compatibility
+        // Audit init.lua + all 9 games/*.lua for zero unverified 68k workram guesses, non-blocking listening socket, & MAME 0.251 compatibility
         string initContent = File.ReadAllText(initPath);
-        Assert.Contains("3.2.2", initContent);
+        Assert.Contains("3.3.0", initContent);
         Assert.Contains("read_port_analog", initContent);
+        Assert.Contains("share_u16", initContent);
+        Assert.Contains("cpu_u8", initContent);
         Assert.Contains("analog_reverse", initContent);
         Assert.Contains("emu.file, \"\", 7", initContent);
         Assert.Contains("emu.file, \"rwc\"", initContent);
@@ -932,7 +935,7 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.Contains("register_frame", initContent);
         Assert.Contains("register_periodic", initContent);
         Assert.Contains("set_folder", initContent);
-        foreach (string bad in forbiddenRamTokens)
+        foreach (string bad in forbiddenUnverifiedRamTokens)
             Assert.DoesNotContain(bad, initContent, StringComparison.OrdinalIgnoreCase);
 
         foreach (var (fileName, requiredTokens) in expectedAdapters)
@@ -940,7 +943,7 @@ public sealed class MameMultiGenreScalabilityTests
             string fullPath = Path.Combine(gamesDir, fileName);
             string content = File.ReadAllText(fullPath);
 
-            foreach (string bad in forbiddenRamTokens)
+            foreach (string bad in forbiddenUnverifiedRamTokens)
                 Assert.DoesNotContain(bad, content, StringComparison.OrdinalIgnoreCase);
 
             foreach (string token in requiredTokens)
@@ -1141,13 +1144,14 @@ public sealed class MameMultiGenreScalabilityTests
     {
         string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
 
-        // 1. Verify simhub/icon.jpg is a valid 128x64 JPEG (exact half height of old 128x128 square icon)
+        // 1. Verify simhub/icon.jpg is a valid high-resolution 1024x512 JPEG (exact 2:1 half-height banner proportions)
         string iconPath = Path.Combine(repoRoot, "simhub", "icon.jpg");
         Assert.True(File.Exists(iconPath), $"Missing {iconPath}");
         byte[] jpg = File.ReadAllBytes(iconPath);
         Assert.True(TryReadJpegDimensions(jpg, out int width, out int height), "simhub/icon.jpg must be a valid JPEG.");
-        Assert.Equal(128, width);
-        Assert.Equal(64, height);
+        Assert.Equal(1024, width);
+        Assert.Equal(512, height);
+        Assert.Equal(height * 2, width);
 
         // 2. Verify Tab 4 renamed to Configure Applications
         string mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "MainWindow.xaml"));
@@ -1327,6 +1331,149 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.True(peakCornerSwayMs2 > 6.5f, $"Expected clearly felt corner sway (>6.5 m/s^2), got {peakCornerSwayMs2:F2}");
         Assert.True(peakBrakeSurgeMs2 < -4.5f, $"Expected strong braking dive surge (<-4.5 m/s^2), got {peakBrakeSurgeMs2:F2}");
         Assert.True(peakBrakePitchDeg > 3.0f, $"Expected clear nose-down braking pitch (>3.0 deg), got {peakBrakePitchDeg:F2}");
+    }
+
+    [Fact]
+    public void MameHybridRacing_WheelPedalsAndValidatedGameEffects_DriveMotionAndButtKickerCleanly()
+    {
+        var racingProfile = GameProfileCatalog.GetById(AppConfig.MameGameId);
+        Assert.Equal(TelemetrySourceMode.MameHybridRacing, racingProfile.RecommendedSource);
+        Assert.Contains(racingProfile.ConnectionOptions, o => o.Mode == TelemetrySourceMode.MameHybridRacing);
+
+        var cfg = new AppConfig
+        {
+            ActiveGameId = AppConfig.MameGameId,
+            ActiveSource = TelemetrySourceMode.MameHybridRacing
+        };
+        cfg.SimHub.OutputEnabled = true;
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+        cfg.Tuning.MasterGain = 0.80f;
+        cfg.Tuning.SoftStartSeconds = 0.10f;
+        cfg.Tuning.SkidMotionStrength = 1.0f;
+        cfg.Impact.MotionHitStrength = 1.0f;
+
+        var fakeInput = new MutableFlightInputProvider
+        {
+            Current = new FlightControlInput { ActiveDeviceName = "Simagic Alpha + P1000 Pedals", HasActiveDevice = true }
+        };
+
+        using var mameBridge = new MameTcpBridgeSource(() => cfg.Hooks);
+        var hybrid = new MameHybridRacingSource(fakeInput, () => cfg.Hotas, mameBridge, () => cfg.Hooks);
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+        engine.RegisterSource(hybrid);
+
+        DateTime now = DateTime.UtcNow;
+
+        // 1. Stationary on start line (0 km/h): turning wheel left/right or pressing brake must NOT violently roll/dive!
+        Assert.True(mameBridge.IngestJsonLine(
+            """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":0,"speed":0.0,"rpm_norm":0.10,"gear":"1","gear_high":0,"skid":0.0,"offroad":0.0,"crash":0.0,"crash_flag":0}""",
+            now));
+        fakeInput.Current = new FlightControlInput { Roll = 1.0f, Throttle = 0.0f, Brake = 1.0f, ActiveDeviceName = "Simagic Alpha", HasActiveDevice = true };
+        TelemetryFrame stationaryOut = new();
+        for (int i = 0; i < 30; i++)
+            stationaryOut = engine.ProcessFrame(hybrid.Sample(0.01f), 0.01f);
+        Assert.True(MathF.Abs(stationaryOut.RollDegrees) < 0.25f, $"Stationary wheel turn should stay flat, got {stationaryOut.RollDegrees:F2} deg");
+        Assert.True(MathF.Abs(stationaryOut.LocalSwayMs2) < 0.25f, $"Stationary sway should stay near 0, got {stationaryOut.LocalSwayMs2:F2}");
+
+        // 2. Gas pedal + Speed climbing + Steering Right -> positive surge, nose-up squat (-Pitch), right turn outward roll (-Roll) & positive sway
+        fakeInput.Current = new FlightControlInput { Roll = 0.85f, Throttle = 1.0f, Brake = 0.0f, ActiveDeviceName = "Simagic Alpha", HasActiveDevice = true };
+        TelemetryFrame rightTurnOut = new();
+        for (int i = 0; i < 60; i++)
+        {
+            float kmh = 80f + i * 2.5f;
+            Assert.True(mameBridge.IngestJsonLine(
+                FormattableString.Invariant($"{{\"adapter\":\"outrun\",\"genre\":\"racing\",\"rom\":\"outrun\",\"in_game\":true,\"paused\":false,\"speed_kmh\":{kmh:F1},\"speed\":{kmh / 293f:F4},\"rpm_norm\":0.75,\"gear\":\"1\",\"gear_high\":0,\"skid\":0.0,\"offroad\":0.0,\"crash\":0.0,\"crash_flag\":0}}"),
+                DateTime.UtcNow));
+            rightTurnOut = engine.ProcessFrame(hybrid.Sample(0.01f), 0.01f);
+        }
+        Assert.True(rightTurnOut.SpeedKmh > 200f, $"Expected live HUD speed >200 km/h, got {rightTurnOut.SpeedKmh:F1}");
+        Assert.True(rightTurnOut.LocalSurgeMs2 > 3.5f, $"Expected gas surge >3.5 m/s^2, got {rightTurnOut.LocalSurgeMs2:F2}");
+        Assert.True(rightTurnOut.PitchDegrees < -2.0f, $"Expected nose-up gas squat <-2.0 deg, got {rightTurnOut.PitchDegrees:F2}");
+        Assert.True(rightTurnOut.RollDegrees < -4.0f, $"Expected wheel-right outward roll <-4.0 deg, got {rightTurnOut.RollDegrees:F2}");
+        Assert.True(rightTurnOut.LocalSwayMs2 > 4.0f, $"Expected wheel-right lateral sway >4.0 m/s^2, got {rightTurnOut.LocalSwayMs2:F2}");
+
+        // 3. Steering Left -> reverses Roll & Sway cleanly; Brake pedal -> strong braking dive (+Pitch, -Surge)
+        fakeInput.Current = new FlightControlInput { Roll = -0.85f, Throttle = 0.0f, Brake = 1.0f, ActiveDeviceName = "Simagic Alpha", HasActiveDevice = true };
+        TelemetryFrame leftBrakeOut = new();
+        for (int i = 0; i < 50; i++)
+        {
+            float kmh = 225f - i * 1.6f;
+            Assert.True(mameBridge.IngestJsonLine(
+                FormattableString.Invariant($"{{\"adapter\":\"outrun\",\"genre\":\"racing\",\"rom\":\"outrun\",\"in_game\":true,\"paused\":false,\"speed_kmh\":{kmh:F1},\"speed\":{kmh / 293f:F4},\"rpm_norm\":0.65,\"gear\":\"1\",\"gear_high\":0,\"skid\":0.0,\"offroad\":0.0,\"crash\":0.0,\"crash_flag\":0}}"),
+                DateTime.UtcNow));
+            leftBrakeOut = engine.ProcessFrame(hybrid.Sample(0.01f), 0.01f);
+        }
+        Assert.True(leftBrakeOut.RollDegrees > 4.0f, $"Expected wheel-left outward roll >4.0 deg, got {leftBrakeOut.RollDegrees:F2}");
+        Assert.True(leftBrakeOut.LocalSwayMs2 < -4.0f, $"Expected wheel-left lateral sway <-4.0 m/s^2, got {leftBrakeOut.LocalSwayMs2:F2}");
+        Assert.True(leftBrakeOut.LocalSurgeMs2 < -4.0f, $"Expected brake surge <-4.0 m/s^2, got {leftBrakeOut.LocalSurgeMs2:F2}");
+        Assert.True(leftBrakeOut.PitchDegrees > 2.5f, $"Expected nose-down braking dive >2.5 deg, got {leftBrakeOut.PitchDegrees:F2}");
+
+        // 4. Gear Shift (1 -> 2) from Game Telemetry -> ShiftKickImpulse + ButtKicker thump
+        fakeInput.Current = new FlightControlInput { Roll = 0.0f, Throttle = 1.0f, Brake = 0.0f, ActiveDeviceName = "Simagic Alpha", HasActiveDevice = true };
+        Assert.True(mameBridge.IngestJsonLine(
+            """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":210,"speed":0.7167,"rpm_norm":0.85,"gear":"2","gear_high":1,"skid":0.0,"offroad":0.0,"crash":0.0,"crash_flag":0}""",
+            DateTime.UtcNow));
+        float peakShiftImpulse = 0f;
+        for (int i = 0; i < 15; i++)
+        {
+            var rawShift = hybrid.Sample(0.01f);
+            peakShiftImpulse = MathF.Max(peakShiftImpulse, rawShift.ShiftKickImpulse);
+            engine.ProcessFrame(rawShift, 0.01f);
+        }
+        Assert.True(peakShiftImpulse > 0.60f, $"Expected crisp Gear Shift kick impulse (>0.60), got {peakShiftImpulse:F2}");
+
+        // 5. Real Game Skid (Z80 INIT_SLIP -> skid=0.92) -> DriftActive, Motion Rig Drift/Skid Buffet, & ButtKicker Tire Skid chatter!
+        Assert.True(mameBridge.IngestJsonLine(
+            """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":235,"speed":0.8020,"rpm_norm":0.82,"gear":"2","gear_high":1,"skid":0.92,"offroad":0.0,"crash":0.0,"crash_flag":0}""",
+            DateTime.UtcNow));
+        bool sawMotionSkid = false;
+        bool sawBkSkid = false;
+        for (int i = 0; i < 25; i++)
+        {
+            var rawSkid = hybrid.Sample(0.01f);
+            var procSkid = engine.ProcessFrame(rawSkid, 0.01f);
+            if ((procSkid.ActiveEffects & ActiveOutputEffects.MotionDriftSkidBuffet) != 0) sawMotionSkid = true;
+            if ((procSkid.ActiveEffects & ActiveOutputEffects.ButtKickerDriftSkid) != 0) sawBkSkid = true;
+        }
+        Assert.True(sawMotionSkid, "Expected game Skid telemetry to engage Motion Rig Drift/Skid Buffet!");
+        Assert.True(sawBkSkid, "Expected game Skid telemetry to engage ButtKicker Tire Skid chatter!");
+
+        // 6. Real Game Crash (Z80 CRASH2 -> crash_flag=1, crash=1.0) -> Motion Impact Jolt + ButtKicker Crash Thump!
+        Assert.True(mameBridge.IngestJsonLine(
+            """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":180,"speed":0.6143,"rpm_norm":0.40,"gear":"1","gear_high":0,"skid":0.0,"offroad":0.0,"crash":1.0,"crash_flag":1}""",
+            DateTime.UtcNow));
+        bool sawMotionCrash = false;
+        bool sawBkCrash = false;
+        float minCrashSurge = 0f;
+        for (int i = 0; i < 25; i++)
+        {
+            var rawCrash = hybrid.Sample(0.01f);
+            var procCrash = engine.ProcessFrame(rawCrash, 0.01f);
+            minCrashSurge = MathF.Min(minCrashSurge, procCrash.LocalSurgeMs2);
+            if ((procCrash.ActiveEffects & ActiveOutputEffects.MotionHitImpact) != 0) sawMotionCrash = true;
+            if ((procCrash.ActiveEffects & ActiveOutputEffects.ButtKickerOffRoadCrash) != 0) sawBkCrash = true;
+        }
+        Assert.True(sawMotionCrash, "Expected game Crash telemetry to engage Motion Rig Crash/Hit Impact!");
+        Assert.True(sawBkCrash, "Expected game Crash telemetry to engage ButtKicker Crash Impact!");
+        Assert.True(minCrashSurge < -3.0f, $"Expected negative crash impact surge jolt (<-3.0 m/s^2), got {minCrashSurge:F2}");
+
+        // 7. Attract / Menu screen (in_game=false) -> decays cleanly back to flat 0.0 even if wheel/pedals move!
+        fakeInput.Current = new FlightControlInput { Roll = 1.0f, Throttle = 1.0f, Brake = 0.0f, ActiveDeviceName = "Simagic Alpha", HasActiveDevice = true };
+        Assert.True(mameBridge.IngestJsonLine(
+            """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":false,"paused":false,"speed_kmh":0,"speed":0.0,"gear":"1","gear_high":0,"skid":0.0,"offroad":0.0,"crash":0.0,"crash_flag":0}""",
+            DateTime.UtcNow));
+        TelemetryFrame menuOut = new();
+        for (int i = 0; i < 120; i++)
+            menuOut = engine.ProcessFrame(hybrid.Sample(0.01f), 0.01f);
+        Assert.True(MathF.Abs(menuOut.RollDegrees) < 0.1f && MathF.Abs(menuOut.PitchDegrees) < 0.1f,
+            $"Attract/menu screen must decay to flat, got Pitch={menuOut.PitchDegrees:F2}, Roll={menuOut.RollDegrees:F2}");
+    }
+
+    private sealed class MutableFlightInputProvider : IFlightInputProvider
+    {
+        public FlightControlInput Current { get; set; } = new();
+        public FlightControlInput ReadInput(HotasBindingSettings bindings) => Current;
+        public IReadOnlyList<string> EnumerateDevices() => [Current.ActiveDeviceName];
     }
 
     private static bool TryReadJpegDimensions(byte[] data, out int width, out int height)

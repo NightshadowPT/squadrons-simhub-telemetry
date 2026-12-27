@@ -530,6 +530,9 @@ public sealed partial class MainViewModel
                     ? $"MAME TCP :{(_mameSource.ConnectedPort > 0 ? _mameSource.ConnectedPort : Config.Hooks.MameTcpPort)}  •  ROM: {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName} · {FormatGenreShortName(_mameSource.ActiveRomGenre)})  •  {_mameSource.PacketRateHz:F1} Hz  •  {_mameSource.PacketsReceived:N0} pkts  •  Inputs: {_mameSource.DetectedInputsSummary}" +
                       (_mameSource.ParseErrorCount > 0 ? $"  •  Err: {_mameSource.ParseErrorCount}" : string.Empty)
                     : $"MAME TCP scanning :{Config.Hooks.MameTcpPort + 1}–{Config.Hooks.MameTcpPort + 4} & :{Config.Hooks.MameTcpPort}  •  Waiting for MAME plugin  •  {_mameSource.PacketsReceived:N0} pkts",
+                TelemetrySourceMode.MameHybridRacing => _mameSource.IsHookConnected
+                    ? $"MAME HYBRID (Wheel/Pedals: {RawInputDeviceName} + MAME TCP :{(_mameSource.ConnectedPort > 0 ? _mameSource.ConnectedPort : Config.Hooks.MameTcpPort)})  •  ROM: {_mameSource.ActiveRomName}  •  {_mameSource.PacketRateHz:F1} Hz  •  Inputs: {_mameSource.DetectedInputsSummary}"
+                    : $"MAME HYBRID (Wheel/Pedals: {RawInputDeviceName})  •  Waiting for MAME TCP :{Config.Hooks.MameTcpPort + 1}–{Config.Hooks.MameTcpPort + 4}",
                 TelemetrySourceMode.ExternalHookUdp => _externalUdpSource.IsHookConnected
                     ? $"External UDP :{Config.Hooks.ExternalUdpPort}  •  {_externalUdpSource.LastGameName} ({_externalUdpSource.LastVehicleName})  •  {_externalUdpSource.PacketRateHz:F1} Hz  •  {_externalUdpSource.PacketsReceived:N0} pkts" +
                       (_externalUdpSource.ParseErrorCount > 0 ? $"  •  Err: {_externalUdpSource.ParseErrorCount}" : string.Empty)
@@ -602,6 +605,10 @@ public sealed partial class MainViewModel
         {
             case TelemetrySourceMode.MameTcpHook:
                 return MameLatestRawJsonText;
+
+            case TelemetrySourceMode.MameHybridRacing:
+                return $"[Wheel/Pedals: {RawInputDeviceName}] Steer={_liveInput.Roll:+0.00;-0.00;0.00} Gas={_liveInput.Throttle * 100f:F0}% Brake={_liveInput.Brake * 100f:F0}%\n" +
+                       $"[MAME JSON] {MameLatestRawJsonText}";
 
             case TelemetrySourceMode.ExternalHookUdp:
                 return ExternalHookLatestRawJsonText;

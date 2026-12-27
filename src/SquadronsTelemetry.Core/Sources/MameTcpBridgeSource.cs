@@ -107,6 +107,52 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         }
     }
 
+    /// <summary>
+    /// Returns a lock-free snapshot of the latest live MAME game telemetry (speed, gear, skid, off-road, crash)
+    /// for consumption by <see cref="MameHybridRacingSource"/> without opening a second TCP bridge.
+    /// </summary>
+    public MameHybridTelemetrySnapshot GetHybridSnapshot()
+    {
+        lock (_sync)
+        {
+            double packetAgeSec = _lastPacketUtc == DateTime.MinValue
+                ? double.PositiveInfinity
+                : System.Math.Max(0.0, (DateTime.UtcNow - _lastPacketUtc).TotalSeconds);
+            bool connected = _clientConnected && _lastPacketUtc != DateTime.MinValue && packetAgeSec < TimeoutSeconds;
+            var pkt = _latest;
+            var rom = MameRomCatalog.Resolve(pkt.Rom, pkt.GenreTag);
+            float maxKmh = System.Math.Max(60f, rom.MaxSpeedKmh);
+            float speedKmh = pkt.SpeedKmh >= 0f
+                ? System.Math.Clamp(SanitizeFinite(pkt.SpeedKmh, 0f), 0f, 1000f)
+                : System.Math.Clamp(SanitizeFinite(pkt.HasOutRunMvpFields ? pkt.MvpSpeed : pkt.SpeedNorm, 0f), 0f, 1.25f) * maxKmh;
+            float speedNorm = System.Math.Clamp(speedKmh / maxKmh, 0f, 1.25f);
+            float crash = System.Math.Clamp(System.Math.Max(SanitizeFinite(pkt.Crash, 0f), SanitizeFinite(pkt.Hit, 0f)), 0f, 1f);
+            float offroad = System.Math.Clamp(System.Math.Max(SanitizeFinite(pkt.OffRoad, 0f), pkt.OffRoadFlag ? 0.65f : 0f), 0f, 1f);
+
+            return new MameHybridTelemetrySnapshot(
+                IsConnected: connected,
+                InGame: pkt.InGame,
+                Paused: pkt.Paused,
+                PacketAgeSeconds: packetAgeSec,
+                RomName: pkt.Rom,
+                RomFamily: rom.RomFamily,
+                AdapterName: string.IsNullOrWhiteSpace(pkt.Adapter) ? _activeAdapterName : pkt.Adapter,
+                RomInfo: rom,
+                SpeedKmh: speedKmh,
+                SpeedNorm: speedNorm,
+                RpmNorm: pkt.RpmNorm >= 0f ? System.Math.Clamp(SanitizeFinite(pkt.RpmNorm, 0f), 0f, 1f) : -1f,
+                Gear: string.IsNullOrWhiteSpace(pkt.Gear) ? (pkt.GearHigh ? "2" : "1") : pkt.Gear,
+                GearHigh: pkt.GearHigh,
+                SkidIntensity: System.Math.Clamp(SanitizeFinite(pkt.Skid, 0f), 0f, 1f),
+                OffRoadIntensity: offroad,
+                CrashIntensity: crash,
+                CrashFlag: pkt.CrashFlag || crash > 0.15f,
+                TurboBoost: pkt.Boost || pkt.Turbo,
+                RoadCurve: System.Math.Clamp(SanitizeFinite(pkt.RoadCurve, 0f), -1f, 1f),
+                MotorX: System.Math.Clamp(SanitizeFinite(pkt.MotorX, 0f), -1f, 1f));
+        }
+    }
+
     public string ActiveRomName
     {
         get
@@ -670,7 +716,10 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             InGame: pkt.InGame,
             Paused: pkt.Paused,
             Throttle: pkt.Throttle,
-            Brake: pkt.Brake);
+            Brake: pkt.Brake,
+            Skid: pkt.Skid,
+            ExactSpeedKmh: pkt.SpeedKmh,
+            ExactRpmNorm: pkt.RpmNorm);
 
         OutRunMvpConditionedOutput conditioned = _outrunConditioner.Step(rawSample, dt, streamFresh, cfg);
         lock (_sync)

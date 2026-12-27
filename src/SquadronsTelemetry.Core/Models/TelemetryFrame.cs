@@ -41,7 +41,8 @@ public enum TelemetrySourceMode : byte
     ControllerPhysics = 2,
     TestSimulator = 3,
     MameTcpHook = 4,
-    ExternalHookUdp = 5
+    ExternalHookUdp = 5,
+    MameHybridRacing = 6
 }
 
 public enum SimulatorManeuver
