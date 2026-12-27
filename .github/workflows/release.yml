@@ -2,7 +2,7 @@ name: Release Package
 
 on:
   release:
-    types: [published]
+    types: [published, prereleased]
   workflow_dispatch:
     inputs:
       tag:
@@ -35,8 +35,11 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Build full solution (Release)
+        run: dotnet build SquadronsSimHubTelemetry.sln -c Release
+
       - name: Run unit tests
-        run: dotnet test tests/SquadronsTelemetry.Core.Tests/SquadronsTelemetry.Core.Tests.csproj -c Release
+        run: dotnet test tests/SquadronsTelemetry.Core.Tests/SquadronsTelemetry.Core.Tests.csproj -c Release --no-build
 
       - name: Publish Motion Forge (win-x64)
         run: dotnet publish src/SquadronsTelemetry.App/SquadronsTelemetry.App.csproj -c Release -r win-x64 --self-contained false -o publish/MotionForge
