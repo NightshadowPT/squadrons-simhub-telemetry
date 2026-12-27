@@ -1305,22 +1305,12 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 }
 
                 using TcpClient client = _listener.AcceptTcpClient();
-                if (Interlocked.CompareExchange(ref _activeStreamOwner, 1, 0) != 0)
+                if (Volatile.Read(ref _activeStreamOwner) != 0)
                     continue;
 
-                try
-                {
-                    client.NoDelay = true;
-                    client.ReceiveTimeout = 2000;
-                    lock (_sync)
-                        _connectedPort = _basePort;
-                    ReadClientStreamLoop(client, isClientInitiated: false, ct);
-                }
-                finally
-                {
-                    ClearDisconnectedState();
-                    Interlocked.Exchange(ref _activeStreamOwner, 0);
-                }
+                client.NoDelay = true;
+                client.ReceiveTimeout = 2000;
+                ReadClientStreamLoop(client, _basePort, isClientInitiated: false, ct);
             }
             catch
             {
@@ -1367,14 +1357,14 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                     connectCts.CancelAfter(250);
                     client.ConnectAsync(IPAddress.Loopback, targetPort, connectCts.Token).AsTask().GetAwaiter().GetResult();
 
-                    if (Interlocked.CompareExchange(ref _activeStreamOwner, 1, 0) != 0)
+                    if (Volatile.Read(ref _activeStreamOwner) != 0)
                     {
                         client.Dispose();
                         client = null;
                         break;
                     }
 
-                    connectedAny = true;
+                    bool authenticatedSession = false;
                     try
                     {
                         client.NoDelay = true;
@@ -1386,19 +1376,19 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                         stream.Write(HandshakeBytes, 0, HandshakeBytes.Length);
                         stream.Flush();
 
-                        lock (_sync)
-                            _connectedPort = targetPort;
-
-                        ReadClientStreamLoop(client, isClientInitiated: true, ct);
+                        authenticatedSession = ReadClientStreamLoop(client, targetPort, isClientInitiated: true, ct);
                     }
                     finally
                     {
                         try { client.Dispose(); } catch { }
                         client = null;
-                        ClearDisconnectedState();
-                        Interlocked.Exchange(ref _activeStreamOwner, 0);
                     }
-                    break;
+
+                    if (authenticatedSession)
+                    {
+                        connectedAny = true;
+                        break;
+                    }
                 }
                 catch
                 {
@@ -1411,7 +1401,14 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         }
     }
 
-    private void ReadClientStreamLoop(TcpClient client, bool isClientInitiated, CancellationToken ct)
+    /// <summary>
+    /// Reads newline-delimited MAME JSON frames from <paramref name="client"/>.
+    /// Ownership (<see cref="_activeStreamOwner"/>) is claimed only after the first valid MAME JSON line
+    /// arrives, so an unrelated listener or probe on an adjacent port can never deadlock or steal ownership
+    /// from the real MAME connection.
+    /// </summary>
+    /// <returns><c>true</c> if this socket established an authenticated MAME session; otherwise <c>false</c>.</returns>
+    private bool ReadClientStreamLoop(TcpClient client, int streamPort, bool isClientInitiated, CancellationToken ct)
     {
         using CancellationTokenRegistration cancelReg = ct.Register(() =>
         {
@@ -1420,63 +1417,118 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         using NetworkStream stream = client.GetStream();
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
-        bool receivedAnyLine = false;
+        bool ownsStream = false;
         int initialTimeouts = 0;
 
-        while (!ct.IsCancellationRequested && client.Connected)
+        try
         {
-            string? line;
-            try
+            while (!ct.IsCancellationRequested && client.Connected)
             {
-                line = reader.ReadLine();
-            }
-            catch (IOException ioEx) when (ioEx.InnerException is SocketException sockEx &&
-                                           sockEx.SocketErrorCode == SocketError.TimedOut)
-            {
-                // Detect graceful remote close on idle socket so we recover cleanly to flat/paused
-                bool closed = client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0;
-                if (closed)
+                if (!ownsStream && Volatile.Read(ref _activeStreamOwner) != 0)
                     break;
 
-                // If MAME was sitting on a boot/warning screen during initial connect, re-send "MF\n" once
-                // so the handshake can never be missed, and drop+rescan cleanly after 3 silent timeouts.
-                if (isClientInitiated && !receivedAnyLine)
+                string? line;
+                try
                 {
-                    initialTimeouts++;
-                    if (initialTimeouts == 1)
+                    line = reader.ReadLine();
+                }
+                catch (IOException ioEx) when (ioEx.InnerException is SocketException sockEx &&
+                                               sockEx.SocketErrorCode == SocketError.TimedOut)
+                {
+                    // Detect graceful remote close on idle socket so we recover cleanly to flat/paused
+                    bool closed = client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0;
+                    if (closed)
+                        break;
+
+                    if (!ownsStream)
                     {
-                        try
+                        if (Volatile.Read(ref _activeStreamOwner) != 0)
+                            break;
+
+                        initialTimeouts++;
+                        if (isClientInitiated)
                         {
-                            stream.Write(HandshakeBytes, 0, HandshakeBytes.Length);
-                            stream.Flush();
+                            // If MAME was sitting on a boot/warning screen during initial connect, re-send "MF\n" once
+                            // so the handshake can never be missed, and drop+rescan cleanly after 3 silent timeouts.
+                            if (initialTimeouts == 1)
+                            {
+                                try
+                                {
+                                    stream.Write(HandshakeBytes, 0, HandshakeBytes.Length);
+                                    stream.Flush();
+                                }
+                                catch
+                                {
+                                    break;
+                                }
+                            }
+                            else if (initialTimeouts >= 3)
+                            {
+                                break;
+                            }
                         }
-                        catch
+                        else if (initialTimeouts >= 1)
                         {
+                            // Silent inbound peer on legacy listener that never sent JSON — drop promptly
                             break;
                         }
                     }
-                    else if (initialTimeouts >= 3)
+                    continue;
+                }
+                catch (IOException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+
+                if (line == null)
+                    break;
+
+                if (!ownsStream)
+                {
+                    if (string.IsNullOrWhiteSpace(line))
+                        continue;
+
+                    // Reject our own client-side "MF" probe immediately if another instance or scanner hits our listener
+                    if (!isClientInitiated && line.Trim().Equals("MF", StringComparison.Ordinal))
+                        break;
+
+                    if (Interlocked.CompareExchange(ref _activeStreamOwner, 1, 0) != 0)
+                        break;
+
+                    lock (_sync)
+                        _connectedPort = streamPort;
+
+                    if (!IngestJsonLine(line))
                     {
+                        // Non-MAME protocol traffic before handshake — release ownership and close immediately
+                        lock (_sync)
+                            _connectedPort = 0;
+                        Interlocked.Exchange(ref _activeStreamOwner, 0);
                         break;
                     }
+
+                    ownsStream = true;
                 }
-                continue;
+                else
+                {
+                    IngestJsonLine(line);
+                }
             }
-            catch (IOException)
-            {
-                break;
-            }
-            catch (ObjectDisposedException)
-            {
-                break;
-            }
-
-            if (line == null)
-                break;
-
-            receivedAnyLine = true;
-            IngestJsonLine(line);
         }
+        finally
+        {
+            if (ownsStream)
+            {
+                ClearDisconnectedState();
+                Interlocked.Exchange(ref _activeStreamOwner, 0);
+            }
+        }
+
+        return ownsStream;
     }
 
     private void ClearDisconnectedState()

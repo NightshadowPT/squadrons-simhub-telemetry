@@ -240,13 +240,8 @@ public sealed class HookAndSourceProtocolTests
     [Fact]
     public void MameTcpBridgeSource_LiveLoopbackTcpDisconnect_RecoversCleanlyToFlatPaused()
     {
-        // Reserve a free ephemeral loopback TCP port
-        int port;
-        using (var probe = new TcpListener(IPAddress.Loopback, 0))
-        {
-            probe.Start();
-            port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        }
+        // Reserve a free non-overlapping port block (basePort .. basePort+4) so parallel xUnit tests on Windows never collide
+        int port = FindFreePortBlock(startPort: 39810, stride: 10);
 
         var hookSettings = new HookSettings { MameTcpPort = port };
         using var mame = new MameTcpBridgeSource(() => hookSettings);
@@ -568,5 +563,120 @@ public sealed class HookAndSourceProtocolTests
             Assert.Equal(0f, after.PitchDegrees, 3);
             Assert.Equal(0f, after.RollDegrees, 3);
         }
+    }
+
+    [Fact]
+    public async Task MameTcpBridgeSource_AdjacentPortsConcurrentInstances_NeverDeadlock()
+    {
+        // Deterministically reproduces the Windows sequential ephemeral-port collision where Instance B
+        // listens on Instance A's basePort+1 while Instance A's ClientConnectLoop probes basePort+1..+4.
+        int portA = FindFreePortBlock(startPort: 39970, stride: 10);
+        int portB = portA + 1;
+
+        var settingsA = new HookSettings { MameTcpPort = portA };
+        var settingsB = new HookSettings { MameTcpPort = portB };
+        using var mameA = new MameTcpBridgeSource(() => settingsA);
+        using var mameB = new MameTcpBridgeSource(() => settingsB);
+        mameA.Start();
+        mameB.Start();
+
+        // Give ClientConnectLoop a moment to probe portA+1 (= portB) before real clients connect
+        await Task.Delay(120);
+
+        using (var clientA = new TcpClient())
+        using (var clientB = new TcpClient())
+        {
+            await clientA.ConnectAsync(IPAddress.Loopback, portA);
+            await clientB.ConnectAsync(IPAddress.Loopback, portB);
+
+            using var writerA = new StreamWriter(clientA.GetStream(), Encoding.UTF8) { AutoFlush = true };
+            using var writerB = new StreamWriter(clientB.GetStream(), Encoding.UTF8) { AutoFlush = true };
+
+            await writerA.WriteLineAsync("""{"rom":"outrun","inputs":"steer+gas","in_game":true,"speed_kmh":210,"steer":0.3,"throttle":0.9,"gear":"2"}""");
+            await writerB.WriteLineAsync("""{"rom":"chasehq","inputs":"steer+gas+turbo","in_game":true,"speed_kmh":240,"steer":-0.2,"throttle":1.0,"gear":"2"}""");
+
+            bool bothConnected = SpinWait.SpinUntil(
+                () => mameA.IsHookConnected && mameA.ActiveRomName == "outrun" &&
+                      mameB.IsHookConnected && mameB.ActiveRomName == "chasehq",
+                TimeSpan.FromSeconds(3));
+
+            Assert.True(bothConnected, "Expected adjacent-port MameTcpBridgeSource instances to reject cross-probes and accept real clients without deadlocking.");
+            Assert.Equal(portA, mameA.ConnectedPort);
+            Assert.Equal(portB, mameB.ConnectedPort);
+        }
+
+        bool bothDisconnected = SpinWait.SpinUntil(() => !mameA.IsHookConnected && !mameB.IsHookConnected, TimeSpan.FromSeconds(3));
+        Assert.True(bothDisconnected);
+    }
+
+    [Fact]
+    public async Task MameTcpBridgeSource_NonMameDecoyOnSlot1_StillConnectsToRealMameOnSlot2()
+    {
+        int basePort = FindFreePortBlock(startPort: 40010, stride: 10);
+        using var decoyListener = new TcpListener(IPAddress.Loopback, basePort + 1);
+        using var realMameListener = new TcpListener(IPAddress.Loopback, basePort + 2);
+        decoyListener.Start();
+        realMameListener.Start();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+
+        // Decoy service accepts connections on slot 1, sends non-JSON HTTP error, and closes
+        Task decoyTask = Task.Run(async () =>
+        {
+            while (!cts.Token.IsCancellationRequested)
+            {
+                try
+                {
+                    using TcpClient decoyClient = await decoyListener.AcceptTcpClientAsync(cts.Token);
+                    using NetworkStream ds = decoyClient.GetStream();
+                    byte[] banner = Encoding.ASCII.GetBytes("HTTP/1.1 400 Bad Request\r\n");
+                    await ds.WriteAsync(banner, cts.Token);
+                    await ds.FlushAsync(cts.Token);
+                }
+                catch
+                {
+                    break;
+                }
+            }
+        }, cts.Token);
+
+        var hookSettings = new HookSettings { MameTcpPort = basePort };
+        using var mame = new MameTcpBridgeSource(() => hookSettings);
+        mame.Start();
+
+        using TcpClient acceptedReal = await realMameListener.AcceptTcpClientAsync(cts.Token);
+        using NetworkStream realStream = acceptedReal.GetStream();
+        var buf = new byte[16];
+        int read = await realStream.ReadAsync(buf, cts.Token);
+        Assert.Equal("MF\n", Encoding.ASCII.GetString(buf, 0, read));
+
+        using var writer = new StreamWriter(realStream, Encoding.UTF8, leaveOpen: true) { AutoFlush = true };
+        await writer.WriteLineAsync("""{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"speed":0.75,"curvature":0.40,"gear_high":1}""");
+
+        bool connected = SpinWait.SpinUntil(() => mame.IsMameConnected && mame.ConnectedPort == basePort + 2, TimeSpan.FromSeconds(3));
+        Assert.True(connected, "Expected MameTcpBridgeSource to skip non-MAME decoy on slot 1 and connect to real MAME on slot 2.");
+        Assert.Equal("outrun", mame.ActiveRomName);
+
+        cts.Cancel();
+        try { decoyListener.Stop(); } catch { }
+        try { await decoyTask; } catch { }
+    }
+
+    private static int FindFreePortBlock(int startPort, int stride)
+    {
+        for (int candidate = startPort; candidate < startPort + stride * 10; candidate += stride)
+        {
+            try
+            {
+                using var probe = new TcpListener(IPAddress.Loopback, candidate);
+                probe.Start();
+                return candidate;
+            }
+            catch
+            {
+                // Port busy, try next block
+            }
+        }
+        return startPort;
     }
 }

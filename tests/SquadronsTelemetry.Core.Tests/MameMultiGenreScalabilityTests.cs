@@ -379,11 +379,21 @@ public sealed class MameMultiGenreScalabilityTests
     [Fact]
     public async Task MameTcpBridgeSource_LiveLoopbackTcp_StreamsSequentialRomSwitchesAcrossAll4GenresAndRecoversOnDisconnect()
     {
-        int port;
-        using (var probe = new TcpListener(IPAddress.Loopback, 0))
+        // Reserve a free non-overlapping port block (basePort .. basePort+4) so parallel xUnit tests on Windows never collide
+        int port = 39860;
+        for (int candidate = 39860; candidate < 39960; candidate += 10)
         {
-            probe.Start();
-            port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            try
+            {
+                using var probe = new TcpListener(IPAddress.Loopback, candidate);
+                probe.Start();
+                port = candidate;
+                break;
+            }
+            catch
+            {
+                // Port busy, try next block
+            }
         }
 
         var hookSettings = new HookSettings { MameTcpPort = port };
