@@ -498,4 +498,75 @@ public sealed class HookAndSourceProtocolTests
         Assert.Contains("bank_dir == 2", outrunLua);
         Assert.Contains("gear_is_toggle", initLua);
     }
+
+    [Fact]
+    public async Task MameTcpBridgeSource_ConnectsToNonBlockingMameListener_SendsHandshake_StreamsOutRun_AndRecoversOnDisconnect()
+    {
+        // Reserve a free base port where basePort+2 is also free so we exercise slot fallback (simulating TIME_WAIT on slot 1)
+        int basePort = 34560;
+        TcpListener? mockMameListener = null;
+        for (int candidate = 34560; candidate < 34660; candidate += 6)
+        {
+            try
+            {
+                var probe = new TcpListener(IPAddress.Loopback, candidate + 2);
+                probe.Start();
+                basePort = candidate;
+                mockMameListener = probe;
+                break;
+            }
+            catch
+            {
+                // Port busy, try next block
+            }
+        }
+        Assert.NotNull(mockMameListener);
+
+        using (mockMameListener!)
+        {
+            var hookSettings = new HookSettings { MameTcpPort = basePort };
+            using var mame = new MameTcpBridgeSource(() => hookSettings);
+            mame.Start();
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using TcpClient acceptedFromMotionForge = await mockMameListener.AcceptTcpClientAsync(cts.Token);
+            using NetworkStream serverStream = acceptedFromMotionForge.GetStream();
+
+            // 1. Verify Motion Forge immediately sends the "MF\n" handshake that wakes MAME's non-blocking select(0) reader
+            var handshakeBuf = new byte[16];
+            int handshakeRead = await serverStream.ReadAsync(handshakeBuf, cts.Token);
+            string handshake = Encoding.ASCII.GetString(handshakeBuf, 0, handshakeRead);
+            Assert.Equal("MF\n", handshake);
+
+            // 2. Stream OutRun v3 JSON frames from the mock MAME listener into Motion Forge
+            using (var writer = new StreamWriter(serverStream, Encoding.UTF8, leaveOpen: true) { AutoFlush = true })
+            {
+                string packet = "{\"adapter\":\"outrun\",\"genre\":\"racing\",\"rom\":\"outrun\",\"inputs\":\"steer+gas+brake+gear(tog)\",\"in_game\":true,\"paused\":false,\"speed\":0.82,\"curvature\":0.55,\"slope\":0.0,\"offroad_flag\":0,\"crash_flag\":0,\"gear_high\":1,\"speed_kmh\":-1,\"speed_norm\":0.82,\"steer\":0.55,\"throttle\":1.0,\"brake\":0.0,\"road_curve\":0.25,\"gear\":\"2\",\"skid\":0.30,\"offroad\":0.0,\"crash\":0.0,\"ffb\":0.20}";
+                for (int i = 0; i < 6; i++)
+                {
+                    await writer.WriteLineAsync(packet);
+                    await Task.Delay(15, cts.Token);
+                }
+            }
+
+            bool connected = SpinWait.SpinUntil(() => mame.IsMameConnected && mame.PacketsReceived >= 3, 2000);
+            Assert.True(connected, "Expected MameTcpBridgeSource to connect to mock MAME listener and ingest OutRun packets.");
+            Assert.Equal("outrun", mame.ActiveRomName);
+            Assert.Equal("outrun", mame.ActiveAdapterName);
+
+            TelemetryFrame live = mame.Sample(0.016f);
+            Assert.True(live.IsDataValid);
+            Assert.False(live.IsSessionPaused);
+
+            // 3. Close mock MAME listener socket -> Motion Forge must detect disconnect and recover cleanly to flat/paused
+            acceptedFromMotionForge.Close();
+            bool disconnected = SpinWait.SpinUntil(() => !mame.IsMameConnected, 3500);
+            Assert.True(disconnected, "Expected MameTcpBridgeSource to detect mock MAME disconnect cleanly.");
+
+            TelemetryFrame after = mame.Sample(0.016f);
+            Assert.True(after.IsSessionPaused);
+            Assert.Equal(0f, after.PitchDegrees, 3);
+            Assert.Equal(0f, after.RollDegrees, 3);
+        }
+    }
 }

@@ -890,12 +890,12 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.True(File.Exists(manifestPath));
         Assert.True(Directory.Exists(gamesDir));
 
-        // Verify plugin.json version == "3.1.0"
+        // Verify plugin.json version == "3.2.0"
         using (var doc = JsonDocument.Parse(File.ReadAllText(manifestPath)))
         {
             var plugin = doc.RootElement.GetProperty("plugin");
             Assert.Equal("simhub_bridge", plugin.GetProperty("name").GetString());
-            Assert.Equal("3.1.0", plugin.GetProperty("version").GetString());
+            Assert.Equal("3.2.0", plugin.GetProperty("version").GetString());
         }
 
         // Verify exact 9 modular adapters exist and have verified MAME driver tags/outputs
@@ -917,9 +917,12 @@ public sealed class MameMultiGenreScalabilityTests
 
         string[] forbiddenRamTokens = ["0x6080D", "0x60A00", "0x60A16", "0x60A18", "read_u8", "read_u16", "read_i8", "read_i16", "read_u32", "spaces["];
 
-        // Audit init.lua + all 9 games/*.lua for zero unverified CPU RAM reads & MAME 0.251 compatibility
+        // Audit init.lua + all 9 games/*.lua for zero unverified CPU RAM reads, non-blocking listening socket, & MAME 0.251 compatibility
         string initContent = File.ReadAllText(initPath);
-        Assert.Contains("3.1.0", initContent);
+        Assert.Contains("3.2.0", initContent);
+        Assert.Contains("emu.file, \"rwc\"", initContent);
+        Assert.Contains("LISTEN_PORTS", initContent);
+        Assert.DoesNotContain("emu.file, \"w\"", initContent); // Strictly forbid blocking Windows client connect() on MAME main thread!
         Assert.Contains("universal", initContent);
         Assert.Contains("register_start", initContent);
         Assert.Contains("register_stop", initContent);

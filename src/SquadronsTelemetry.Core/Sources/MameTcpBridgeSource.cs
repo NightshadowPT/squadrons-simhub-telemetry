@@ -18,6 +18,8 @@ namespace SquadronsTelemetry.Core.Sources;
 public sealed class MameTcpBridgeSource : ITelemetrySource
 {
     private const double TimeoutSeconds = 2.0;
+    private const int MameListenerSlotCount = 4;
+    private static readonly byte[] HandshakeBytes = Encoding.ASCII.GetBytes("MF\n");
 
     private readonly Func<HookSettings> _getHookSettings;
     private readonly object _sync = new();
@@ -25,6 +27,9 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private Thread? _acceptThread;
+    private Thread? _connectThread;
+    private int _basePort = 20790;
+    private int _activeStreamOwner;
 
     private MamePacket _latest = new();
     private DateTime _lastPacketUtc = DateTime.MinValue;
@@ -240,13 +245,16 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     {
         Stop();
         int port = System.Math.Clamp(_getHookSettings().MameTcpPort, 1024, 65535);
+        _basePort = port;
         _cts = new CancellationTokenSource();
+        CancellationToken token = _cts.Token;
 
+        // 1. Legacy listener on basePort (20790) for backward compatibility with older v2.x/v3.0/v3.1 Lua scripts
         try
         {
             _listener = new TcpListener(IPAddress.Loopback, port);
             _listener.Start();
-            _acceptThread = new Thread(() => ListenLoop(_cts.Token))
+            _acceptThread = new Thread(() => ListenLoop(token))
             {
                 Name = "MameTcpBridgeListener",
                 IsBackground = true
@@ -255,8 +263,16 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         }
         catch
         {
-            // Port busy or unavailable; Sample() will report status cleanly
+            // Port busy or unavailable; background client connector can still reach MAME v3.2+ listeners
         }
+
+        // 2. Background client connector for MAME v3.2.0+ non-blocking listening sockets (basePort+1 .. basePort+4)
+        _connectThread = new Thread(() => ClientConnectLoop(token))
+        {
+            Name = "MameTcpBridgeClientConnector",
+            IsBackground = true
+        };
+        _connectThread.Start();
     }
 
     public void Stop()
@@ -264,10 +280,13 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         try { _cts?.Cancel(); } catch { }
         try { _listener?.Stop(); } catch { }
         _acceptThread?.Join(500);
+        _connectThread?.Join(600);
         _cts?.Dispose();
         _cts = null;
         _listener = null;
         _acceptThread = null;
+        _connectThread = null;
+        Interlocked.Exchange(ref _activeStreamOwner, 0);
 
         lock (_sync)
         {
@@ -1215,69 +1234,165 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             {
                 if (!_listener.Pending())
                 {
-                    Thread.Sleep(50);
+                    ct.WaitHandle.WaitOne(50);
                     continue;
                 }
 
                 using TcpClient client = _listener.AcceptTcpClient();
-                client.ReceiveTimeout = 2000;
-                using NetworkStream stream = client.GetStream();
-                using var reader = new StreamReader(stream, Encoding.UTF8);
+                if (Interlocked.CompareExchange(ref _activeStreamOwner, 1, 0) != 0)
+                    continue;
 
-                while (!ct.IsCancellationRequested && client.Connected)
+                try
                 {
-                    string? line;
-                    try
-                    {
-                        line = reader.ReadLine();
-                    }
-                    catch (IOException ioEx) when (ioEx.InnerException is SocketException sockEx &&
-                                                   sockEx.SocketErrorCode == SocketError.TimedOut)
-                    {
-                        // Detect graceful remote close on idle socket so we recover cleanly to flat/paused
-                        bool closed = client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0;
-                        if (closed)
-                            break;
-                        continue;
-                    }
-                    catch (IOException)
-                    {
-                        break;
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        break;
-                    }
-
-                    if (line == null)
-                        break;
-
-                    IngestJsonLine(line);
+                    client.NoDelay = true;
+                    client.ReceiveTimeout = 2000;
+                    ReadClientStreamLoop(client, ct);
                 }
-
-                lock (_sync)
+                finally
                 {
-                    _clientConnected = false;
-                    _activeRom = string.Empty;
-                    _activeRomFamily = string.Empty;
-                    _activeAdapterName = string.Empty;
-                    _activeRomGenre = GameGenre.ArcadeRacing;
-                    _activeVehicleName = string.Empty;
-                    _detectedInputs = string.Empty;
-                    _packetTimestamps.Clear();
+                    ClearDisconnectedState();
+                    Interlocked.Exchange(ref _activeStreamOwner, 0);
                 }
             }
             catch
             {
-                lock (_sync)
-                {
-                    _clientConnected = false;
-                    _packetTimestamps.Clear();
-                }
+                if (Volatile.Read(ref _activeStreamOwner) == 0)
+                    ClearDisconnectedState();
 
                 if (!ct.IsCancellationRequested)
-                    Thread.Sleep(200);
+                    ct.WaitHandle.WaitOne(200);
             }
+        }
+    }
+
+    /// <summary>
+    /// Background connector for MAME simhub_bridge v3.2.0+ non-blocking listening sockets (basePort+1 .. basePort+4).
+    /// All connect latency stays off MAME's main emulation thread so MAME never freezes when disconnected.
+    /// </summary>
+    private void ClientConnectLoop(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            if (Volatile.Read(ref _activeStreamOwner) != 0)
+            {
+                ct.WaitHandle.WaitOne(200);
+                continue;
+            }
+
+            bool connectedAny = false;
+            int basePort = _basePort;
+
+            for (int slot = 1; slot <= MameListenerSlotCount && !ct.IsCancellationRequested; slot++)
+            {
+                if (Volatile.Read(ref _activeStreamOwner) != 0)
+                    break;
+
+                int targetPort = basePort + slot;
+                if (targetPort > 65535)
+                    break;
+
+                TcpClient? client = null;
+                try
+                {
+                    client = new TcpClient();
+                    using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    connectCts.CancelAfter(250);
+                    client.ConnectAsync(IPAddress.Loopback, targetPort, connectCts.Token).AsTask().GetAwaiter().GetResult();
+
+                    if (Interlocked.CompareExchange(ref _activeStreamOwner, 1, 0) != 0)
+                    {
+                        client.Dispose();
+                        client = null;
+                        break;
+                    }
+
+                    connectedAny = true;
+                    try
+                    {
+                        client.NoDelay = true;
+                        client.ReceiveTimeout = 2000;
+                        // Abortive close on teardown avoids leaving Windows TIME_WAIT on MAME's bound port
+                        client.LingerState = new LingerOption(true, 0);
+
+                        NetworkStream stream = client.GetStream();
+                        stream.Write(HandshakeBytes, 0, HandshakeBytes.Length);
+                        stream.Flush();
+
+                        ReadClientStreamLoop(client, ct);
+                    }
+                    finally
+                    {
+                        try { client.Dispose(); } catch { }
+                        client = null;
+                        ClearDisconnectedState();
+                        Interlocked.Exchange(ref _activeStreamOwner, 0);
+                    }
+                    break;
+                }
+                catch
+                {
+                    try { client?.Dispose(); } catch { }
+                }
+            }
+
+            if (!ct.IsCancellationRequested)
+                ct.WaitHandle.WaitOne(connectedAny ? 150 : 350);
+        }
+    }
+
+    private void ReadClientStreamLoop(TcpClient client, CancellationToken ct)
+    {
+        using CancellationTokenRegistration cancelReg = ct.Register(() =>
+        {
+            try { client.Close(); } catch { }
+        });
+        using NetworkStream stream = client.GetStream();
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+
+        while (!ct.IsCancellationRequested && client.Connected)
+        {
+            string? line;
+            try
+            {
+                line = reader.ReadLine();
+            }
+            catch (IOException ioEx) when (ioEx.InnerException is SocketException sockEx &&
+                                           sockEx.SocketErrorCode == SocketError.TimedOut)
+            {
+                // Detect graceful remote close on idle socket so we recover cleanly to flat/paused
+                bool closed = client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0;
+                if (closed)
+                    break;
+                continue;
+            }
+            catch (IOException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+
+            if (line == null)
+                break;
+
+            IngestJsonLine(line);
+        }
+    }
+
+    private void ClearDisconnectedState()
+    {
+        lock (_sync)
+        {
+            _clientConnected = false;
+            _activeRom = string.Empty;
+            _activeRomFamily = string.Empty;
+            _activeAdapterName = string.Empty;
+            _activeRomGenre = GameGenre.ArcadeRacing;
+            _activeVehicleName = string.Empty;
+            _detectedInputs = string.Empty;
+            _packetTimestamps.Clear();
         }
     }
 

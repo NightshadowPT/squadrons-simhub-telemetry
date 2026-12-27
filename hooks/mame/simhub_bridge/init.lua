@@ -1,10 +1,12 @@
 -- ============================================================================
--- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.0.0)
+-- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.2.0)
 -- Works on stock MAME (0.240 - 0.290+, Windows & Linux) with zero patches or DLLs.
--- Streams 60 Hz v3 multi-genre JSON telemetry over loopback TCP 127.0.0.1:20790.
+-- Streams 60 Hz v3 multi-genre JSON telemetry over a 100% NON-BLOCKING local TCP
+-- listening socket (127.0.0.1:20791-20794) so MAME NEVER hangs or stutters even when
+-- Motion Forge is closed, paused, or switched to another game.
 --
 -- Modular Architecture:
---   - Thin core router + ctx helper API + universal fallback (this file)
+--   - Thin core router + zero-allocation ctx helper API + universal fallback (this file)
 --   - Per-cabinet verified adapters in games/*.lua loaded via pcall(loadfile, ...)
 --   - Longest-prefix ROM matching across Racing, Motorcycle, Combat Jet & Space cabs
 --   - Uses ONLY verified MAME ioport tags, bitmasks, PORT_REVERSE flags & outputs
@@ -17,7 +19,7 @@
 
 local exports = {
     name = "simhub_bridge",
-    version = "3.1.0",
+    version = "3.2.0",
     description = "Streams MAME multi-genre arcade telemetry to Motion Forge",
     license = "MIT",
     author = "Motion Forge",
@@ -433,18 +435,54 @@ local function select_adapter(adapters, rom_lower)
 end
 
 -- ============================================================================
+-- Zero-Allocation Top-Level Helpers (avoid creating closures per frame at 60 Hz)
+-- ============================================================================
+local function raw_port_read(port)
+    return port:read()
+end
+
+local function raw_field_live_state(field)
+    return field.live_state
+end
+
+local function raw_output_get(out_mgr, name)
+    return out_mgr:get_value(name)
+end
+
+local function raw_sock_open(f, target)
+    return f:open(target)
+end
+
+local function raw_sock_read(f, len)
+    return f:read(len)
+end
+
+local function raw_sock_write(f, data)
+    return f:write(data)
+end
+
+local function raw_sock_close(f)
+    return f:close()
+end
+
+-- ============================================================================
 -- Plugin Entry Point
 -- ============================================================================
 function simhub_bridge.startplugin()
-    local TARGET_HOST = "127.0.0.1"
-    local TARGET_PORT = 20790
+    -- Non-blocking listening socket pool (bind+listen takes <0.05 ms and NEVER blocks MAME's main thread,
+    -- unlike client-mode connect() which stalls Windows for ~2 seconds every 3 seconds when disconnected).
+    -- Multiple slots cleanly bypass Windows TIME_WAIT on rapid ROM restarts (MAME's winsocket.cpp omits SO_REUSEADDR).
+    local LISTEN_HOST = "127.0.0.1"
+    local LISTEN_PORTS = { 20791, 20792, 20793, 20794 }
+    local listen_slot_idx = 0
 
     local plugin_dir = resolve_plugin_dir()
     local loaded_adapters = load_adapters(plugin_dir)
 
     local sock = nil
-    local connected = false
-    local next_connect_frame = 0
+    local client_connected = false
+    local active_listen_port = 0
+    local next_bind_frame = 0
     local frame_count = 0
 
     local rom_name = ""
@@ -452,6 +490,11 @@ function simhub_bridge.startplugin()
     local active_adapter = universal_adapter
     local adapter_state = {}
     local inputs_summary = "none"
+
+    -- Per-session caches cleared on machine reset/stop to eliminate 60 Hz hash lookups and closure allocations
+    local port_cache = {}
+    local field_meta_cache = setmetatable({}, { __mode = "k" })
+    local cached_output_mgr = nil
 
     -- Shared ctx helper API passed to every adapter's discover(ctx) & sample(ctx, state)
     local ctx = {
@@ -463,8 +506,18 @@ function simhub_bridge.startplugin()
         starts_with = starts_with
     }
 
+    local function reset_session_caches()
+        port_cache = {}
+        field_meta_cache = setmetatable({}, { __mode = "k" })
+        cached_output_mgr = nil
+    end
+
     function ctx.port(tag)
         if type(tag) ~= "string" or tag == "" then return nil end
+        local cached = port_cache[tag]
+        if cached ~= nil then
+            return (cached ~= false) and cached or nil
+        end
         local ok, p = pcall(function()
             local ioport = manager.machine.ioport
             if not ioport or not ioport.ports then return nil end
@@ -477,7 +530,9 @@ function simhub_bridge.startplugin()
                 return ports[":" .. tag]
             end
         end)
-        return ok and p or nil
+        local resolved = (ok and p) or nil
+        port_cache[tag] = resolved or false
+        return resolved
     end
 
     function ctx.field_first(tag)
@@ -524,50 +579,45 @@ function simhub_bridge.startplugin()
     function ctx.read_port_raw(tag)
         local port = ctx.port(tag)
         if not port then return nil end
-        local ok, v = pcall(function()
-            if port.read then
-                return math.floor(port:read())
-            end
-            return nil
-        end)
+        local ok, v = pcall(raw_port_read, port)
         if ok and type(v) == "number" then
-            return v
+            return math.floor(v)
         end
         return nil
     end
 
-    -- Hardened analog ioport reader across MAME 0.240 - 0.290+:
-    -- Prefers field.port:read() with masked bit-shift extraction + explicit PORT_REVERSE support.
-    function ctx.read_analog(field, centered, default_min, default_max, reversed)
-        if not field then return 0.0 end
+    local function get_field_meta(field, default_min, default_max)
+        local meta = field_meta_cache[field]
+        if meta then return meta end
 
-        local val = nil
-        local ok_port, port_val = pcall(function()
+        local port = nil
+        local has_port_read = false
+        local mask = 255
+        local minv = nil
+        local maxv = nil
+        local is_rev = false
+        local active_low = false
+
+        pcall(function()
             if field.port and field.port.read then
-                return field.port:read()
+                port = field.port
+                has_port_read = true
             end
-            return nil
-        end)
-        if ok_port and type(port_val) == "number" then
-            val = port_val
-        else
-            local ok_ls, ls_val = pcall(function() return field.live_state end)
-            if ok_ls and type(ls_val) == "number" then
-                val = ls_val
+            if type(field.mask) == "number" and field.mask > 0 then
+                mask = math.floor(field.mask)
             end
-        end
-
-        if type(val) ~= "number" then return 0.0 end
-
-        local ok_meta, mask, minv, maxv = pcall(function()
-            return field.mask, field.minvalue, field.maxvalue
+            if type(field.minvalue) == "number" then
+                minv = field.minvalue
+            end
+            if type(field.maxvalue) == "number" then
+                maxv = field.maxvalue
+            end
+            is_rev = (field.reverse == true or field.is_reversed == true)
+            local defv = field.defvalue
+            if type(defv) == "number" and ((math.floor(defv) & mask) ~= 0) then
+                active_low = true
+            end
         end)
-        if not ok_meta then
-            mask, minv, maxv = 255, default_min or 0, default_max or 255
-        end
-
-        mask = (type(mask) == "number" and mask > 0) and math.floor(mask) or 255
-        local val_int = math.floor(val)
 
         local shift = 0
         local m = mask
@@ -575,23 +625,56 @@ function simhub_bridge.startplugin()
             m = m >> 1
             shift = shift + 1
         end
-
-        local raw = (val_int & mask) >> shift
         local span_max = mask >> shift
+
+        meta = {
+            port = port,
+            has_port_read = has_port_read,
+            mask = mask,
+            shift = shift,
+            span_max = span_max,
+            minv = minv,
+            maxv = maxv,
+            is_rev = is_rev,
+            active_low = active_low
+        }
+        field_meta_cache[field] = meta
+        return meta
+    end
+
+    -- Hardened zero-allocation analog ioport reader across MAME 0.240 - 0.290+:
+    -- Prefers cached field.port:read() with masked bit-shift extraction + explicit PORT_REVERSE support.
+    function ctx.read_analog(field, centered, default_min, default_max, reversed)
+        if not field then return 0.0 end
+
+        local meta = get_field_meta(field, default_min, default_max)
+        local val = nil
+        if meta.has_port_read and meta.port then
+            local ok_port, port_val = pcall(raw_port_read, meta.port)
+            if ok_port and type(port_val) == "number" then
+                val = port_val
+            end
+        end
+        if val == nil then
+            local ok_ls, ls_val = pcall(raw_field_live_state, field)
+            if ok_ls and type(ls_val) == "number" then
+                val = ls_val
+            end
+        end
+
+        if type(val) ~= "number" then return 0.0 end
+
+        local raw = (math.floor(val) & meta.mask) >> meta.shift
+        local minv = meta.minv
+        local maxv = meta.maxv
         if type(minv) ~= "number" then minv = default_min or 0 end
         if type(maxv) ~= "number" or maxv <= minv then
-            maxv = default_max or ((span_max > minv) and span_max or (minv + 255))
+            maxv = default_max or ((meta.span_max > minv) and meta.span_max or (minv + 255))
         end
 
-        local norm = (raw - minv) / (maxv - minv)
-        norm = clamp(norm, 0.0, 1.0)
-
-        local is_rev = reversed
-        if is_rev == nil then
-            local ok_r, r = pcall(function() return field.reverse or field.is_reversed end)
-            is_rev = (ok_r and r == true)
-        end
-        if is_rev == true then
+        local norm = clamp((raw - minv) / (maxv - minv), 0.0, 1.0)
+        local is_rev = (reversed ~= nil) and (reversed == true) or meta.is_rev
+        if is_rev then
             norm = 1.0 - norm
         end
 
@@ -603,19 +686,16 @@ function simhub_bridge.startplugin()
 
     function ctx.read_button(field)
         if not field then return false end
-        local ok, pressed = pcall(function()
-            if not field.port or not field.port.read then return false end
-            local v = math.floor(field.port:read())
-            local mask = math.floor(field.mask or 0)
-            if mask <= 0 then return false end
-            local active = ((v & mask) ~= 0)
-            local defv = field.defvalue
-            if type(defv) == "number" and ((math.floor(defv) & mask) ~= 0) then
-                return not active
-            end
-            return active
-        end)
-        return ok and pressed == true
+        local meta = get_field_meta(field, 0, 1)
+        if not meta.has_port_read or not meta.port or meta.mask <= 0 then
+            return false
+        end
+        local ok, v = pcall(raw_port_read, meta.port)
+        if not ok or type(v) ~= "number" then
+            return false
+        end
+        local active = ((math.floor(v) & meta.mask) ~= 0)
+        return meta.active_low and (not active) or active
     end
 
     -- Direct bit read for verified IP_ACTIVE_LOW (active_low=true) or IP_ACTIVE_HIGH (active_low=false) ports
@@ -632,45 +712,82 @@ function simhub_bridge.startplugin()
 
     function ctx.output(name)
         if type(name) ~= "string" or name == "" then return 0 end
-        local ok, v = pcall(function()
-            local out = manager.machine.output
-            if not out or not out.get_value then return 0 end
-            local val = out:get_value(name)
-            return type(val) == "number" and val or 0
-        end)
+        if cached_output_mgr == nil then
+            local ok_m, out_mgr = pcall(function()
+                local out = manager.machine.output
+                return (out and out.get_value) and out or nil
+            end)
+            cached_output_mgr = (ok_m and out_mgr) or false
+        end
+        if not cached_output_mgr then return 0 end
+        local ok, v = pcall(raw_output_get, cached_output_mgr, name)
         return (ok and type(v) == "number") and finite(v, 0) or 0
     end
 
     local function close_sock()
         if sock then
-            pcall(function() sock:close() end)
+            pcall(raw_sock_close, sock)
         end
         sock = nil
-        connected = false
+        client_connected = false
+        active_listen_port = 0
     end
 
-    local function ensure_connected()
-        if connected and sock then return true end
-        if frame_count < next_connect_frame then return false end
+    -- Opens a 100% NON-BLOCKING local TCP listening socket (OPEN_FLAG_READ | WRITE | CREATE = "rwc").
+    -- In MAME's winsocket.cpp, "rwc" calls bind()+listen() (<0.05 ms, never blocks!) instead of blocking connect().
+    local function ensure_listener()
+        if sock then return true end
+        if frame_count < next_bind_frame then return false end
 
-        -- Retry every ~3 seconds if Motion Forge isn't listening yet
-        next_connect_frame = frame_count + 180
-        local ok, f = pcall(emu.file, "w")
-        if not ok or not f then return false end
+        local count = #LISTEN_PORTS
+        for attempt = 1, count do
+            local idx = ((listen_slot_idx + attempt - 1) % count) + 1
+            local port = LISTEN_PORTS[idx]
+            local ok, f = pcall(emu.file, "rwc")
+            if ok and f then
+                local ok_open, err = pcall(raw_sock_open, f, "socket." .. LISTEN_HOST .. ":" .. tostring(port))
+                if ok_open and not err then
+                    sock = f
+                    client_connected = false
+                    active_listen_port = port
+                    listen_slot_idx = idx
+                    return true
+                else
+                    pcall(raw_sock_close, f)
+                end
+            end
+        end
 
-        local ok_open, err = pcall(function()
-            return f:open("socket." .. TARGET_HOST .. ":" .. tostring(TARGET_PORT))
-        end)
-        if ok_open and not err then
-            sock = f
-            connected = true
+        -- All 4 slots occupied; retry in ~3 seconds (still 100% non-blocking bind checks)
+        next_bind_frame = frame_count + 180
+        return false
+    end
+
+    -- Non-blocking client accept + handshake poll via select(0) inside MAME's win_osd_socket::read().
+    -- When Motion Forge connects it immediately sends "MF\n":
+    --   Frame N   : sock:read(64) accepts the client (m_listening -> false) in <0.05 ms and returns ""
+    --   Frame N+1 : sock:read(64) reads "MF\n" (#chunk > 0) in <0.01 ms -> marks client_connected = true!
+    local function poll_client_ready()
+        if client_connected and sock then return true end
+        if not ensure_listener() then return false end
+
+        local ok_r, chunk = pcall(raw_sock_read, sock, 64)
+        if not ok_r then
+            close_sock()
+            next_bind_frame = frame_count + 30
+            return false
+        end
+
+        if type(chunk) == "string" and #chunk > 0 then
+            client_connected = true
             pcall(function()
                 manager.machine:popmessage(
-                    "Motion Forge v3 connected (" .. rom_name .. " | " .. active_adapter.id .. " | " .. inputs_summary .. ")"
+                    "Motion Forge v3 connected (:" .. tostring(active_listen_port) .. " | " .. rom_name .. " | " .. active_adapter.id .. ")"
                 )
             end)
             return true
         end
+
         return false
     end
 
@@ -747,10 +864,11 @@ function simhub_bridge.startplugin()
     end
 
     local function on_start()
+        reset_session_caches()
         rom_name = sanitize_json_str(emu.romname() or "unknown")
         rom_lower = string.lower(rom_name)
         frame_count = 0
-        next_connect_frame = 0
+        next_bind_frame = 0
 
         ctx.rom = rom_lower
         ctx.frame = 0
@@ -766,13 +884,13 @@ function simhub_bridge.startplugin()
         end
         inputs_summary = sanitize_json_str(adapter_state.inputs or "none")
 
-        ensure_connected()
+        ensure_listener()
     end
 
     local function on_frame()
         frame_count = frame_count + 1
         ctx.frame = frame_count
-        if not ensure_connected() then return end
+        if not poll_client_ready() then return end
 
         local ok_s, telemetry = pcall(active_adapter.sample, ctx, adapter_state)
         if not ok_s or type(telemetry) ~= "table" then
@@ -784,13 +902,16 @@ function simhub_bridge.startplugin()
         end
 
         local payload = format_v3_json(telemetry)
-        local ok_w, written = pcall(function() return sock:write(payload) end)
+        local ok_w, written = pcall(raw_sock_write, sock, payload)
         if not ok_w or not written or written <= 0 then
             close_sock()
+            -- Re-open a fresh non-blocking listener shortly on the next slot
+            next_bind_frame = frame_count + 15
         end
     end
 
     local function on_stop()
+        reset_session_caches()
         close_sock()
     end
 
