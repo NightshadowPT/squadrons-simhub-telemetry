@@ -382,7 +382,7 @@ public sealed class ControllersFfbAndStabilityTests
     }
 
     [Fact]
-    public void GearShiftButtKicker_IsCrispNonHarshAndHonorsZeroSliderAndCheckbox()
+    public void GearShiftButtKicker_IsCrisp55msWiredToGearShiftSliderAndHonorsZeroAndCheckbox()
     {
         var cfg = new AppConfig();
         cfg.Tuning.SoftStartSeconds = 0.05f;
@@ -390,16 +390,18 @@ public sealed class ControllersFfbAndStabilityTests
         cfg.Tuning.EngineRpmIntensity = 0f;
         cfg.Tuning.RoadRumbleStrength = 0f;
         cfg.Tuning.DriftBuffetShakerIntensity = 0f;
-        cfg.Tuning.BoostShakerIntensity = 1.0f;
+        cfg.Tuning.OffRoadAndCrashShakerIntensity = 0f;
+        cfg.Tuning.BoostShakerIntensity = 0f; // Turbo slider at 0 MUST NOT silence Gear Shift!
+        cfg.Tuning.WeaponShakerIntensity = 1.0f; // Slider #2 = "Gear Shift / ABS Pulse" in racing mode
         cfg.Tuning.EnableBoostGearKick = true;
 
-        // 1. Default parameters must be crisp & refined (moderate gain, short 70 ms decay, >=250 ms cooldown)
-        Assert.InRange(cfg.Tactile.GearShiftGain, 0.22f, 0.40f);
-        Assert.InRange(cfg.Tactile.GearShiftDecayMs, 50f, 90f);
-        Assert.True(cfg.Tactile.GearShiftCooldownMs >= 240f);
+        // 1. Default parameters must be crisp & refined (moderate gain, short 55 ms decay, >=260 ms cooldown)
+        Assert.InRange(cfg.Tactile.GearShiftGain, 0.22f, 0.35f);
+        Assert.InRange(cfg.Tactile.GearShiftDecayMs, 45f, 70f);
+        Assert.True(cfg.Tactile.GearShiftCooldownMs >= 260f);
 
-        // 2. When BoostShakerIntensity == 0.00x, Gear Shift ButtKicker MUST be completely silent (0.00)!
-        cfg.Tuning.BoostShakerIntensity = 0.0f;
+        // 2. Active shift fires via WeaponShakerIntensity ("Gear Shift / ABS Pulse"), lights ButtKickerGunShaker,
+        //    is captured by ConsumeLatchedActiveEffects(), and decays cleanly within ~100 ms (proving 55 ms decay is honored, not clamped to 100 ms!).
         using (var engine = new TelemetryEngine(cfg, isGameFocused: () => true))
         {
             engine.EngageOutput();
@@ -408,7 +410,49 @@ public sealed class ControllersFfbAndStabilityTests
                 SourceMode = TelemetrySourceMode.MameHybridRacing,
                 Genre = GameGenre.ArcadeRacing,
                 IsSessionRunning = true,
-                IsDataValid = true
+                IsDataValid = true,
+                Gear = "1"
+            };
+            for (int i = 0; i < 20; i++)
+                engine.ProcessFrame(idle, 0.01f);
+            _ = engine.ConsumeLatchedActiveEffects();
+
+            float[] samples = new float[15]; // 150 ms
+            bool sawShiftFlag = false;
+            string gearDuringShift = "1";
+            for (int i = 0; i < samples.Length; i++)
+            {
+                var p = engine.ProcessFrame(i == 0 ? idle with { ShiftKickImpulse = 1.0f, Gear = "2" } : idle with { Gear = "2" }, 0.01f);
+                samples[i] = p.SuspVelFL;
+                if ((p.ActiveEffects & ActiveOutputEffects.ButtKickerGunShaker) != 0)
+                    sawShiftFlag = true;
+                if (i == 0)
+                    gearDuringShift = p.Gear;
+            }
+
+            float peak = samples.Max();
+            Assert.True(peak > 0.20f && peak <= 0.35f, $"Expected crisp non-harsh shift peak in (0.20, 0.35], got {peak:F3}.");
+            Assert.True(samples[10] < peak * 0.15f, $"Expected 55 ms shift thump to settle by 100 ms (s10={samples[10]:F4}, peak={peak:F3}).");
+            Assert.Equal(0f, samples[14], 4);
+            Assert.True(sawShiftFlag, "Racing gear shift must light ButtKickerGunShaker (IsBkGunLive on 'Gear Shift / ABS Pulse').");
+            Assert.True((engine.ConsumeLatchedActiveEffects() & ActiveOutputEffects.ButtKickerGunShaker) != 0,
+                "ConsumeLatchedActiveEffects must retain brief 55 ms shift flags across UI poll frames.");
+            Assert.Equal("2", gearDuringShift);
+        }
+
+        // 3. When WeaponShakerIntensity ("Gear Shift / ABS Pulse") == 0.00x, Gear Shift ButtKicker MUST be 100% silent AND hold Gear steady!
+        cfg.Tuning.WeaponShakerIntensity = 0.0f;
+        cfg.Tuning.BoostShakerIntensity = 1.0f;
+        using (var engine = new TelemetryEngine(cfg, isGameFocused: () => true))
+        {
+            engine.EngageOutput();
+            var idle = new TelemetryFrame
+            {
+                SourceMode = TelemetrySourceMode.MameHybridRacing,
+                Genre = GameGenre.ArcadeRacing,
+                IsSessionRunning = true,
+                IsDataValid = true,
+                Gear = "1"
             };
             for (int i = 0; i < 20; i++)
                 engine.ProcessFrame(idle, 0.01f);
@@ -416,14 +460,16 @@ public sealed class ControllersFfbAndStabilityTests
             float peakMuted = 0f;
             for (int i = 0; i < 20; i++)
             {
-                var p = engine.ProcessFrame(i == 0 ? idle with { ShiftKickImpulse = 1.0f } : idle, 0.01f);
+                var p = engine.ProcessFrame(i == 0 ? idle with { ShiftKickImpulse = 1.0f, Gear = "2" } : idle with { Gear = "2" }, 0.01f);
                 peakMuted = MathF.Max(peakMuted, p.SuspVelFL);
+                Assert.Equal("1", p.Gear);
+                Assert.False(p.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerGunShaker));
             }
             Assert.Equal(0f, peakMuted, 4);
         }
 
-        // 3. When EnableBoostGearKick == false, Gear Shift ButtKicker MUST be completely silent (0.00)!
-        cfg.Tuning.BoostShakerIntensity = 1.0f;
+        // 4. When EnableBoostGearKick == false, Gear Shift ButtKicker MUST be completely silent (0.00) AND hold Gear steady!
+        cfg.Tuning.WeaponShakerIntensity = 1.0f;
         cfg.Tuning.EnableBoostGearKick = false;
         using (var engine = new TelemetryEngine(cfg, isGameFocused: () => true))
         {
@@ -433,7 +479,8 @@ public sealed class ControllersFfbAndStabilityTests
                 SourceMode = TelemetrySourceMode.MameHybridRacing,
                 Genre = GameGenre.ArcadeRacing,
                 IsSessionRunning = true,
-                IsDataValid = true
+                IsDataValid = true,
+                Gear = "1"
             };
             for (int i = 0; i < 20; i++)
                 engine.ProcessFrame(idle, 0.01f);
@@ -441,11 +488,121 @@ public sealed class ControllersFfbAndStabilityTests
             float peakDisabled = 0f;
             for (int i = 0; i < 20; i++)
             {
-                var p = engine.ProcessFrame(i == 0 ? idle with { ShiftKickImpulse = 1.0f } : idle, 0.01f);
+                var p = engine.ProcessFrame(i == 0 ? idle with { ShiftKickImpulse = 1.0f, Gear = "2" } : idle with { Gear = "2" }, 0.01f);
                 peakDisabled = MathF.Max(peakDisabled, p.SuspVelFL);
+                Assert.Equal("1", p.Gear);
             }
             Assert.Equal(0f, peakDisabled, 4);
         }
+    }
+
+    [Fact]
+    public void RacingButtKicker_RoadZeroCutsGroundSpeedKmh_AndAllSlidersZeroIsTotallySilent()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.HapticsStrength = 1.0f;
+        cfg.Tuning.EngineRpmIntensity = 0.65f;
+        cfg.Tuning.RoadRumbleStrength = 0.0f; // User dragged "Road Rumble (Speed / Surface)" to 0.00x
+        cfg.Tuning.WeaponShakerIntensity = 0.0f;
+        cfg.Tuning.MissileShakerIntensity = 0.0f;
+        cfg.Tuning.BoostShakerIntensity = 0.0f;
+        cfg.Tuning.BoostSustainShakerIntensity = 0.0f;
+        cfg.Tuning.DriftBuffetShakerIntensity = 0.0f;
+        cfg.Tuning.OffRoadAndCrashShakerIntensity = 0.0f;
+        cfg.Impact.ButtKickerHitStrength = 0.0f;
+
+        var driving = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.MameHybridRacing,
+            Genre = GameGenre.ArcadeRacing,
+            IsSessionRunning = true,
+            IsDataValid = true,
+            SpeedKmh = 230f,
+            Throttle = 0.85f,
+            EngineRpm = 6800f,
+            EngineMaxRpm = 8500f,
+            Gear = "2",
+            SkidIntensity = 0.60f,
+            OffRoadIntensity = 0.50f,
+            ShiftKickImpulse = 0.90f
+        };
+
+        // Phase A: Road Rumble = 0.00x while Engine RPM = 0.65x -> GroundSpeedKmh MUST be 0, Road indicator OFF, Engine RPM indicator ON!
+        using (var engine = new TelemetryEngine(cfg, isGameFocused: () => true))
+        {
+            engine.EngageOutput();
+            TelemetryFrame last = new();
+            float peakEngineSusp = 0f;
+            for (int i = 0; i < 45; i++)
+            {
+                last = engine.ProcessFrame(driving, 0.01f);
+                if (i >= 25)
+                    peakEngineSusp = MathF.Max(peakEngineSusp, last.SuspVelFL);
+            }
+
+            var pkt = SquadronsTelemetry.Core.Protocol.SimHubTelemetryPacket.FromFrame(last, cfg.SimHub, 1, 1, 1, 0.4, 0);
+            Assert.Equal(0f, pkt.GroundSpeedKmh, 4);
+            Assert.True(pkt.SpeedKmh > 200f, "Dashboard SpeedKmh must stay live even when Road Rumble is 0.00x.");
+            Assert.False(last.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerRoadRumble));
+            Assert.True(last.ActiveEffects.HasFlag(ActiveOutputEffects.ButtKickerEngineRpm),
+                "Engine RPM indicator must be lit so user sees Engine RPM Vibration is still active.");
+            Assert.True(peakEngineSusp > 0.05f, $"Expected active Engine RPM SuspVel peak > 0.05, got {peakEngineSusp:F4}.");
+        }
+
+        // Phase B: Bring Engine RPM Vibration to 0.00x as well -> ALL ButtKicker channels MUST be 100% silent (ZERO hidden noise)!
+        cfg.Tuning.EngineRpmIntensity = 0.0f;
+        using (var engine = new TelemetryEngine(cfg, isGameFocused: () => true))
+        {
+            engine.EngageOutput();
+            TelemetryFrame last = new();
+            for (int i = 0; i < 40; i++)
+                last = engine.ProcessFrame(driving, 0.01f);
+
+            var pkt = SquadronsTelemetry.Core.Protocol.SimHubTelemetryPacket.FromFrame(last, cfg.SimHub, 1, 1, 1, 0.4, 0);
+            Assert.Equal(0f, pkt.SuspensionVelocityFrontLeftMps, 5);
+            Assert.Equal(0f, pkt.SuspensionVelocityFrontRightMps, 5);
+            Assert.Equal(0f, pkt.SuspensionVelocityRearLeftMps, 5);
+            Assert.Equal(0f, pkt.SuspensionVelocityRearRightMps, 5);
+            Assert.Equal(0f, pkt.EngineRpm, 4);
+            Assert.Equal(0f, pkt.GroundSpeedKmh, 4);
+            Assert.Equal((byte)0, pkt.AbsActive);
+            Assert.Equal("1", last.Gear);
+            Assert.Equal(ActiveOutputEffects.None, last.ActiveEffects & (
+                ActiveOutputEffects.ButtKickerEngineHum |
+                ActiveOutputEffects.ButtKickerGunShaker |
+                ActiveOutputEffects.ButtKickerMissileShaker |
+                ActiveOutputEffects.ButtKickerBoostShaker |
+                ActiveOutputEffects.ButtKickerBoostSustain |
+                ActiveOutputEffects.ButtKickerDriftSkid |
+                ActiveOutputEffects.ButtKickerHitImpact |
+                ActiveOutputEffects.ButtKickerEngineRpm |
+                ActiveOutputEffects.ButtKickerRoadRumble |
+                ActiveOutputEffects.ButtKickerOffRoadCrash));
+        }
+    }
+
+    [Fact]
+    public void CockpitTheme_ActiveEffectLabel_UsesTypedBooleanDataTriggerNotString()
+    {
+        // Locate CockpitTheme.xaml from test output directory
+        string dir = AppContext.BaseDirectory;
+        string? themePath = null;
+        for (int i = 0; i < 7 && dir != null; i++)
+        {
+            string candidate = Path.Combine(dir, "src", "SquadronsTelemetry.App", "Themes", "CockpitTheme.xaml");
+            if (File.Exists(candidate))
+            {
+                themePath = candidate;
+                break;
+            }
+            dir = Directory.GetParent(dir)?.FullName!;
+        }
+
+        Assert.NotNull(themePath);
+        string xaml = File.ReadAllText(themePath!);
+        Assert.Contains("<sys:Boolean>True</sys:Boolean>", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Path=Tag}\" Value=\"True\"", xaml, StringComparison.Ordinal);
     }
 
     private sealed class StubInputProvider : IFlightInputProvider

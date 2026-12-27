@@ -1325,7 +1325,7 @@ public sealed class ButtKickerTactileSettings : System.ComponentModel.INotifyPro
     private float _tireSkidGain = 0.38f;
     private float _offRoadGain = 0.46f;
     private float _crashImpactGain = 0.56f;
-    private float _gearShiftGain = 0.36f;
+    private float _gearShiftGain = 0.35f;
     private float _turboKickGain = 0.54f;
     private float _primaryGunGain = 0.52f;
     private float _missileLaunchGain = 0.56f;
@@ -1333,11 +1333,11 @@ public sealed class ButtKickerTactileSettings : System.ComponentModel.INotifyPro
     private float _driftBuffetGain = 0.40f;
     private float _hitImpactGain = 0.65f;
 
-    // ── Damped Impulse Envelopes (Attack: 15–20 ms raised-cosine; Decay: crisp 70 ms shift thump, 115–240 ms impacts) ──
+    // ── Damped Impulse Envelopes (Attack: 15–20 ms raised-cosine; Decay: crisp 62 ms shift thump, 115–240 ms impacts) ──
     private float _crashAttackMs = 16.0f;
     private float _crashDecayMs = 220.0f;
     private float _gearShiftAttackMs = 18.0f;
-    private float _gearShiftDecayMs = 70.0f;
+    private float _gearShiftDecayMs = 62.0f;
     private float _turboKickAttackMs = 18.0f;
     private float _turboKickDecayMs = 175.0f;
     private float _primaryGunAttackMs = 16.0f;
@@ -1352,7 +1352,7 @@ public sealed class ButtKickerTactileSettings : System.ComponentModel.INotifyPro
     private float _continuousReleaseMs = 120.0f;
 
     // ── Minimum Re-Trigger Cooldowns (ms) — prevents rapid-fire transducer machine-gunning ──
-    private float _gearShiftCooldownMs = 260.0f;
+    private float _gearShiftCooldownMs = 280.0f;
     private float _smallBumpCooldownMs = 180.0f;
     private float _primaryGunCooldownMs = 150.0f;
     private float _turboKickCooldownMs = 250.0f;

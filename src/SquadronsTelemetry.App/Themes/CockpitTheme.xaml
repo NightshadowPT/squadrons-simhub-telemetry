@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
 
     <!-- Palette -->
     <Color x:Key="BgDeepColor">#080C12</Color>
@@ -316,9 +317,13 @@
     <BooleanToVisibilityConverter x:Key="BoolToVis"/>
 
     <!-- Flashes bright emerald green while an output effect is actively firing on its device -->
+    <!-- NOTE: FrameworkElement.Tag is System.Object, so DataTrigger.Value MUST be a typed sys:Boolean (not string "True")! -->
     <Style x:Key="ActiveEffectLabel" TargetType="TextBlock" BasedOn="{StaticResource MutedLabel}">
         <Style.Triggers>
-            <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}" Value="True">
+            <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}">
+                <DataTrigger.Value>
+                    <sys:Boolean>True</sys:Boolean>
+                </DataTrigger.Value>
                 <Setter Property="Foreground" Value="#4ADE80"/>
                 <Setter Property="FontWeight" Value="Bold"/>
                 <DataTrigger.EnterActions>

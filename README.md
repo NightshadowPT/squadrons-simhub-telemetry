@@ -1,14 +1,14 @@
-# Motion Forge (v2.25.0-alpha.2) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
+# Motion Forge (v2.25.0-alpha.3) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **Simagic Wheel & Pedals / MOZA AB9 DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, shifters, and game hooks into 6DOF motion, wheel/stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline** and a **Telemetry Output Gate**.
 
-### What's New in v2.25.0-alpha.2
-- **Simagic Wheel & Pedals Force Feedback + New `3. CONTROLLERS` Tab**: Dedicated per-game controller assignment tab (MOZA AB9 + VKB STECS defaults for flight sims; Simagic Wheel + Pedals + Shifter defaults for driving games), strict racing vs. flight FFB hardware isolation, lock-free Exclusive FFB wheel steering readback, and MAME `:ADC.0` steering fusion.
-- **Refined OutRun MAME Lua (`v3.4.0`) & Smooth Gear-Shift ButtKicker**: Eliminated HUD dropouts, integer-speed acceleration spikes, duplicate crash triggers, and rough 3-oscillator gear-shift buzz (with full `0.00x` slider control and updated `MotionForge.siprofile`).
-- **UI Freeze Fixes & Rotating Diagnostic Log**: Lowered UI refresh priority to `Background`, offloaded periodic polling to background threads, moved WASAPI capture off the STA thread, and added a UI-hang watchdog logging to `%LocalAppData%\MotionForge\logs\motionforge.log` (accessible in Tab 5).
+### What's New in v2.25.0-alpha.3
+- **Clean, Zero-Overlap Racing ButtKicker & True `0.00x` Silence**: Fixed `DampedImpulseChannel`'s 100 ms decay floor so racing gear shifts now execute as a crisp **60 ms** damped mechanical thump; wired racing gear shifts to the **`Gear Shift / ABS Pulse`** slider (`0.00x` = silent + holds `Gear` steady); gated `GroundSpeedKmh` to `0` when **`Road Rumble`** or **`Master ButtKicker Strength`** is at `0.00x`; and disabled overlapping `GearEffectContainer` + `WheelsLockContainer` in `MotionForge.siprofile` (with a 38% impact threshold on `WheelsImpactContainer`).
+- **Fixed Green Active Effect Indicators (All 3 Sections) + Live ButtKicker Mix Badge**: Fixed the WPF `ActiveEffectLabel` `DataTrigger` (`sys:Boolean` vs `string` on `Tag`) so every active Motion, Wheel/Stick FFB, and ButtKicker slider now flashes bright emerald green on screen, added a 100 Hz lock-free latch + 320 ms hold so brief kicks never slip between UI frames, and added a real-time `LIVE xx% • RPM+ROAD` / `0% SILENT` readout in Section 3.
+- **Simagic Wheel & Pedals FFB + New `3. CONTROLLERS` Tab**: Dedicated per-game controller assignment tab (MOZA AB9 + VKB STECS flight defaults; Simagic Wheel + Pedals + Shifter racing defaults), strict racing vs. flight FFB isolation, Exclusive FFB wheel steering readback, OutRun Lua `v3.4.0`, and rotating diagnostic log (`%LocalAppData%\MotionForge\logs\motionforge.log`).
 
 > **Direct Download (Ready-to-Run Windows x64 `MotionForge.exe` + All Game Hooks + ShakeIt Profile + Full Source):**
-> **[Download MotionForge.zip (v2.25.0-alpha.2)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.2/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
+> **[Download MotionForge.zip (v2.25.0-alpha.3)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.3/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
 > *(View [All GitHub Releases](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases))*
 
 ---

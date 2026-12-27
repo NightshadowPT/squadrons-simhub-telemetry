@@ -356,7 +356,18 @@
                         <StackPanel>
                             <DockPanel Margin="0,0,0,8">
                                 <TextBlock Text="3. BUTTKICKER / SHAKEIT" Style="{StaticResource SectionHeader}" Foreground="#FB923C" Margin="0" VerticalAlignment="Center"/>
-                                <TextBlock Text="SIMHUB HAPTICS" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#FB923C" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding ButtKickerLiveMixText}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="195">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsButtKickerAnyLive}" Value="True">
+                                                    <Setter Property="Foreground" Value="#4ADE80"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </DockPanel>
 
                             <!-- ButtKicker Hardware Layout Selector -->

@@ -152,7 +152,7 @@ public unsafe struct SimHubTelemetryPacket
             VehiclePositionUp = SanitizeDouble(frame.PositionUp),
 
             SpeedKmh = Sanitize(frame.SpeedKmh),
-            GroundSpeedKmh = frame.Genre.IsGroundVehicle() ? Sanitize(frame.SpeedKmh) : 0f,
+            GroundSpeedKmh = frame.Genre.IsGroundVehicle() ? Sanitize(frame.SimHubGroundSpeedKmh ?? frame.SpeedKmh) : 0f,
 
             EngineRpm = Sanitize(frame.SimHubEngineRpm ?? frame.EngineRpm),
             EngineMaxRpm = Sanitize(frame.EngineMaxRpm <= 0f ? 10000f : frame.EngineMaxRpm),

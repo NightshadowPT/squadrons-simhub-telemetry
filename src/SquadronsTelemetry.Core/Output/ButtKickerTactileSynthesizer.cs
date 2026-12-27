@@ -274,12 +274,12 @@ public sealed class ButtKickerTactileSynthesizer
         _prevCrashActive = crashNow;
         float crashEnv = isRacing ? _crashImpulse.Step(dt) : 0f;
 
-        // 1c. Gear Shift Thump (rising edge on ShiftKickImpulse > 0.02 with crisp 18 ms attack, 70 ms decay, 260 ms cooldown)
+        // 1c. Gear Shift Thump (rising edge on ShiftKickImpulse > 0.02 with crisp 18 ms attack, 55 ms decay, 280 ms cooldown)
         bool shiftNow = isRacing && raw.ShiftKickImpulse > 0.02f;
         if (shiftNow && !_prevShiftActive)
         {
             float shiftMag = ClampFinite(raw.ShiftKickImpulse, 0.35f, 1.0f, 0.5f);
-            _gearShiftImpulse.Trigger(shiftMag, ClampFinite(cfg.GearShiftAttackMs, 10f, 60f, 18f), ClampFinite(cfg.GearShiftDecayMs, 45f, 350f, 70f), ClampFinite(cfg.GearShiftCooldownMs, 80f, 2000f, 260f));
+            _gearShiftImpulse.Trigger(shiftMag, ClampFinite(cfg.GearShiftAttackMs, 10f, 60f, 18f), ClampFinite(cfg.GearShiftDecayMs, 45f, 350f, 55f), ClampFinite(cfg.GearShiftCooldownMs, 80f, 2000f, 280f));
         }
         else if (shiftNow)
         {
@@ -351,8 +351,8 @@ public sealed class ButtKickerTactileSynthesizer
                 transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(gunEnv * weaponShakerScale, 0f, 1f));
             if (crashEnv > 0.01f && offRoadScale > 0.001f)
                 transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(crashEnv * offRoadScale, 0f, 1f));
-            if (shiftEnv > 0.01f && boostKickShakerScale > 0.005f && tuning.EnableBoostGearKick)
-                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(shiftEnv * 0.45f, 0f, 1f));
+            if (shiftEnv > 0.01f && weaponShakerScale > 0.005f && tuning.EnableBoostGearKick)
+                transientPriority = System.Math.Max(transientPriority, System.Math.Clamp(shiftEnv * 0.10f, 0f, 1f));
         }
 
         float duckRate = transientPriority > _singleSeatDuckAmount ? 55.0f : 8.0f;
@@ -485,12 +485,13 @@ public sealed class ButtKickerTactileSynthesizer
                 activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
             }
 
-            // 5e. Gear-Shift Thump (Damped impulse, 32 Hz band, crisp 70 ms decay, 260 ms cooldown; honors 0.00x slider & checkbox)
-            if (tuning.EnableSuspensionHaptics && tuning.EnableBoostGearKick && shiftEnv > 0.005f && boostKickShakerScale > 0.005f && hScale > 0.001f)
+            // 5e. Gear-Shift Thump (Damped impulse, 32 Hz band, crisp 55 ms decay, 280 ms cooldown;
+            //     wired to "Gear Shift / ABS Pulse" slider (WeaponShakerIntensity) so 0.00x is 100% silent & lights IsBkGunLive!)
+            if (tuning.EnableSuspensionHaptics && tuning.EnableBoostGearKick && shiftEnv > 0.005f && weaponShakerScale > 0.005f && hScale > 0.001f)
             {
-                float shiftAmp = shiftEnv * cfg.GearShiftGain * boostKickShakerScale * hScale;
+                float shiftAmp = shiftEnv * cfg.GearShiftGain * weaponShakerScale * hScale;
                 AddSymmetricOrWeighted(isSingleUnderSeat, shiftAmp, frontWeight: 0.35f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
-                activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
+                activeEffects |= ActiveOutputEffects.ButtKickerGunShaker;
             }
         }
         else
@@ -640,6 +641,7 @@ public sealed class ButtKickerTactileSynthesizer
         {
             // LOW-NEW-3 fix: if raw.EngineRpm drops to 0 one tick before pause flips, preserve smooth displayRpm decay
             simHubRpmOut = System.Math.Clamp(input.DisplayRpm, 0f, input.DisplayRpmMax * 0.88f);
+            activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
         }
 
         // ── 8. Master Soft Limiter (Normalized [0.0, 1.0], configurable ceiling default 0.85) ──
@@ -716,7 +718,7 @@ public sealed class ButtKickerTactileSynthesizer
     /// <summary>
     /// Smooth C1 damped transient impulse generator:
     ///   - Raised-cosine attack (15–20 ms, guaranteed >= 1.6*dt so even 60 Hz never steps 0 -> 1 in 1 frame)
-    ///   - Smooth exponential decay (100–250 ms)
+    ///   - Smooth exponential decay (45–350 ms: crisp 55 ms gear-shift detents, 115–240 ms impacts)
     ///   - Enforced minimum re-trigger cooldown (prevents rapid-fire transducer rattle)
     /// </summary>
     internal sealed class DampedImpulseChannel
@@ -747,7 +749,7 @@ public sealed class ButtKickerTactileSynthesizer
             _elapsed = 0f;
             _magnitude = System.Math.Clamp(float.IsFinite(magnitude) ? magnitude : 0f, 0f, 1f);
             _attackSec = System.Math.Clamp(float.IsFinite(attackMs) ? attackMs : 16f, 15f, 35f) * 0.001f;
-            _decaySec = System.Math.Clamp(float.IsFinite(decayMs) ? decayMs : 160f, 100f, 350f) * 0.001f;
+            _decaySec = System.Math.Clamp(float.IsFinite(decayMs) ? decayMs : 160f, 45f, 350f) * 0.001f;
             _cooldownRemaining = System.Math.Clamp(float.IsFinite(cooldownMs) ? cooldownMs : 180f, 100f, 1500f) * 0.001f;
             return true;
         }

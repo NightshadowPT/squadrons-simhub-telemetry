@@ -689,6 +689,15 @@ public sealed class TelemetryEngine : IDisposable
         }
     }
 
+    private int _latchedOutputEffectsMask;
+
+    /// <summary>
+    /// Returns and clears the union of all <see cref="ActiveOutputEffects"/> bits observed at 100 Hz
+    /// since the previous UI poll so crisp 55–80 ms impulses (e.g. Gear Shifts) never slip between 30 Hz UI frames.
+    /// </summary>
+    public ActiveOutputEffects ConsumeLatchedActiveEffects()
+        => (ActiveOutputEffects)unchecked((uint)Interlocked.Exchange(ref _latchedOutputEffectsMask, 0));
+
     public (TelemetryFrame Raw, TelemetryFrame Processed, UdpSenderStats Stats) GetSnapshot()
     {
         lock (_stateLock)
@@ -1462,9 +1471,22 @@ public sealed class TelemetryEngine : IDisposable
         float suspRR = tactile.SuspVelRR;
         float simHubRpmOut = tactile.SimHubEngineRpm;
 
+        bool racingGearShiftHapticsEnabled =
+            active &&
+            tuning.EnableBoostGearKick &&
+            tuning.HapticsStrength > 0.005f &&
+            tuning.WeaponShakerIntensity > 0.005f;
         string gearOut = isRacing
-            ? (string.IsNullOrWhiteSpace(raw.Gear) ? "1" : raw.Gear)
+            ? (racingGearShiftHapticsEnabled
+                ? (string.IsNullOrWhiteSpace(raw.Gear) ? "1" : raw.Gear)
+                : "1")
             : (tuning.EnableBoostGearKick && tuning.BoostShakerIntensity > 0.01f && raw.BoostActive && active ? "2" : "1");
+
+        float simHubGroundSpeedKmh = isRacing
+            ? (active && tuning.EnableSpeedRoadRumble && tuning.RoadRumbleStrength > 0.005f && tuning.HapticsStrength > 0.005f
+                ? raw.SpeedKmh
+                : 0f)
+            : 0f;
 
         string statusMsg = _emergencyParked
             ? (stoppingToFlat ? "SOFT E-STOP ACTIVE — Leveling Rig to Neutral..." : "SOFT E-STOP ACTIVE — Rig Parked at Neutral")
@@ -1499,6 +1521,7 @@ public sealed class TelemetryEngine : IDisposable
             LocalHeaveMs2 = heaveOut,
             EngineRpm = displayRpm,
             SimHubEngineRpm = simHubRpmOut,
+            SimHubGroundSpeedKmh = simHubGroundSpeedKmh,
             Gear = gearOut,
             AbsPulse = absPulse,
             SuspVelFL = suspFL,
@@ -1513,6 +1536,9 @@ public sealed class TelemetryEngine : IDisposable
             SafetyLimiterEngaged = safetyEngaged,
             IsEmergencyParked = _emergencyParked
         };
+
+        if (activeEffects != ActiveOutputEffects.None)
+            Interlocked.Or(ref _latchedOutputEffectsMask, unchecked((int)(uint)activeEffects));
 
         lock (_stateLock)
         {

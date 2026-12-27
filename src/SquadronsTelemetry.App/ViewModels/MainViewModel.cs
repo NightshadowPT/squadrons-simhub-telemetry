@@ -342,7 +342,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.2";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.3";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -975,16 +975,31 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
     // ── Live Per-Output Active Effect Flags (drives flashing green labels in Tab 3) ──
     private ActiveOutputEffects _prevOutputEffects;
+    private ActiveOutputEffects _displayedOutputEffects;
+    private readonly long[] _outputEffectHoldUntilTicks = new long[24];
     private ActiveStickFfbEffects _prevStickEffects;
+    private string _buttKickerLiveMixText = "0% SILENT";
+    private bool _isButtKickerAnyLive;
+
+    private static readonly ActiveOutputEffects TransientVisualHoldMask =
+        ActiveOutputEffects.MotionGunRecoil |
+        ActiveOutputEffects.MotionMissileKick |
+        ActiveOutputEffects.MotionBoostKick |
+        ActiveOutputEffects.MotionHitImpact |
+        ActiveOutputEffects.ButtKickerGunShaker |
+        ActiveOutputEffects.ButtKickerMissileShaker |
+        ActiveOutputEffects.ButtKickerBoostShaker |
+        ActiveOutputEffects.ButtKickerOffRoadCrash |
+        ActiveOutputEffects.ButtKickerHitImpact;
 
     // Section 1: Motion Rig
-    public bool IsMotionEngineLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionEngineRumble) != 0;
-    public bool IsMotionGunLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionGunRecoil) != 0;
-    public bool IsMotionMissileLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionMissileKick) != 0;
-    public bool IsMotionBoostLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionBoostKick) != 0;
-    public bool IsMotionBoostSustainLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionBoostSustain) != 0;
-    public bool IsMotionDriftSkidLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionDriftSkidBuffet) != 0;
-    public bool IsMotionHitLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.MotionHitImpact) != 0;
+    public bool IsMotionEngineLive => (_displayedOutputEffects & ActiveOutputEffects.MotionEngineRumble) != 0;
+    public bool IsMotionGunLive => (_displayedOutputEffects & ActiveOutputEffects.MotionGunRecoil) != 0;
+    public bool IsMotionMissileLive => (_displayedOutputEffects & ActiveOutputEffects.MotionMissileKick) != 0;
+    public bool IsMotionBoostLive => (_displayedOutputEffects & ActiveOutputEffects.MotionBoostKick) != 0;
+    public bool IsMotionBoostSustainLive => (_displayedOutputEffects & ActiveOutputEffects.MotionBoostSustain) != 0;
+    public bool IsMotionDriftSkidLive => (_displayedOutputEffects & ActiveOutputEffects.MotionDriftSkidBuffet) != 0;
+    public bool IsMotionHitLive => (_displayedOutputEffects & ActiveOutputEffects.MotionHitImpact) != 0;
 
     // Section 2: Stick Force Feedback (MOZA AB9 / DirectInput FFB)
     public bool IsStickEngineLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.EngineHum) != 0;
@@ -997,16 +1012,18 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool IsStickGLoadLive => (_liveFfbCommand.ActiveEffects & ActiveStickFfbEffects.DynamicGLoad) != 0;
 
     // Section 3: ButtKicker / ShakeIt Haptics
-    public bool IsBkEngineHumLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerEngineHum) != 0;
-    public bool IsBkGunLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerGunShaker) != 0;
-    public bool IsBkMissileLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerMissileShaker) != 0;
-    public bool IsBkBoostLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerBoostShaker) != 0;
-    public bool IsBkBoostSustainLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerBoostSustain) != 0;
-    public bool IsBkDriftSkidLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerDriftSkid) != 0;
-    public bool IsBkHitLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerHitImpact) != 0;
-    public bool IsBkEngineRpmLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerEngineRpm) != 0;
-    public bool IsBkRoadRumbleLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerRoadRumble) != 0;
-    public bool IsBkOffRoadCrashLive => (_liveFrame.ActiveEffects & ActiveOutputEffects.ButtKickerOffRoadCrash) != 0;
+    public bool IsBkEngineHumLive => (_displayedOutputEffects & ActiveOutputEffects.ButtKickerEngineHum) != 0;
+    public bool IsBkGunLive => (_displayedOutputEffects & ActiveOutputEffects.ButtKickerGunShaker) != 0;
+    public bool IsBkMissileLive => (_displayedOutputEffects & ActiveOutputEffects.ButtKickerMissileShaker) != 0;
+    public bool IsBkBoostLive => (_displayedOutputEffects & ActiveOutputEffects.ButtKickerBoostShaker) != 0;
+    public bool IsBkBoostSustainLive => (_displayedOutputEffects & ActiveOutputEffects.ButtKickerBoostSustain) != 0;
+    public bool IsBkDriftSkidLive => (_displayedOutputEffects & ActiveOutputEffects.ButtKickerDriftSkid) != 0;
+    public bool IsBkHitLive => (_displayedOutputEffects & ActiveOutputEffects.ButtKickerHitImpact) != 0;
+    public bool IsBkEngineRpmLive => (_displayedOutputEffects & ActiveOutputEffects.ButtKickerEngineRpm) != 0;
+    public bool IsBkRoadRumbleLive => (_displayedOutputEffects & ActiveOutputEffects.ButtKickerRoadRumble) != 0;
+    public bool IsBkOffRoadCrashLive => (_displayedOutputEffects & ActiveOutputEffects.ButtKickerOffRoadCrash) != 0;
+    public string ButtKickerLiveMixText => _buttKickerLiveMixText;
+    public bool IsButtKickerAnyLive => _isButtKickerAnyLive;
 
     public string FlightRumbleStatusText
     {
@@ -1294,7 +1311,28 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 SaveBanner = $"SOFT E-STOP ENGAGED ([{_emergencyStopHotkeyLabel}]) — Click 'CLEAR E-STOP (STANDBY)' when safe.";
         }
 
-        var outEffects = _liveFrame.ActiveEffects;
+        var latchedEffects = _engine.ConsumeLatchedActiveEffects();
+        var rawOutEffects = _liveFrame.ActiveEffects | latchedEffects;
+        long nowTicks = Environment.TickCount64;
+        long holdUntil = nowTicks + 320;
+        uint displayedMask = (uint)rawOutEffects;
+        for (int bit = 0; bit < _outputEffectHoldUntilTicks.Length; bit++)
+        {
+            uint bitMask = 1u << bit;
+            if (((uint)TransientVisualHoldMask & bitMask) == 0)
+                continue;
+            if ((displayedMask & bitMask) != 0)
+            {
+                _outputEffectHoldUntilTicks[bit] = holdUntil;
+            }
+            else if (_outputEffectHoldUntilTicks[bit] > nowTicks)
+            {
+                displayedMask |= bitMask;
+            }
+        }
+
+        var outEffects = (ActiveOutputEffects)displayedMask;
+        _displayedOutputEffects = outEffects;
         var outDiff = outEffects ^ _prevOutputEffects;
         if (outDiff != ActiveOutputEffects.None)
         {
@@ -1317,6 +1355,37 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             if ((outDiff & ActiveOutputEffects.ButtKickerEngineRpm) != 0) OnPropertyChanged(nameof(IsBkEngineRpmLive));
             if ((outDiff & ActiveOutputEffects.ButtKickerRoadRumble) != 0) OnPropertyChanged(nameof(IsBkRoadRumbleLive));
             if ((outDiff & ActiveOutputEffects.ButtKickerOffRoadCrash) != 0) OnPropertyChanged(nameof(IsBkOffRoadCrashLive));
+        }
+
+        // Update Section 3 live ButtKicker output summary badge (shows exact % + active channels or 0% SILENT)
+        float bkPeak = System.Math.Max(
+            System.Math.Max(_liveFrame.SuspVelFL, _liveFrame.SuspVelFR),
+            System.Math.Max(_liveFrame.SuspVelRL, _liveFrame.SuspVelRR));
+        int bkPct = (int)MathF.Round(System.Math.Clamp(bkPeak, 0f, 1f) * 100f);
+        var bkTags = new List<string>(4);
+        if ((outEffects & ActiveOutputEffects.ButtKickerEngineRpm) != 0) bkTags.Add("RPM");
+        if ((outEffects & ActiveOutputEffects.ButtKickerRoadRumble) != 0) bkTags.Add("ROAD");
+        if ((outEffects & ActiveOutputEffects.ButtKickerGunShaker) != 0) bkTags.Add(IsGroundVehicleGenre ? "SHIFT" : "GUN");
+        if ((outEffects & ActiveOutputEffects.ButtKickerMissileShaker) != 0) bkTags.Add(IsGroundVehicleGenre ? "BRAKE" : "MISSILE");
+        if ((outEffects & ActiveOutputEffects.ButtKickerBoostShaker) != 0) bkTags.Add(IsGroundVehicleGenre ? "TURBO" : "BOOST");
+        if ((outEffects & ActiveOutputEffects.ButtKickerBoostSustain) != 0) bkTags.Add("SUSTAIN");
+        if ((outEffects & ActiveOutputEffects.ButtKickerDriftSkid) != 0) bkTags.Add(IsGroundVehicleGenre ? "SKID" : "DRIFT");
+        if ((outEffects & ActiveOutputEffects.ButtKickerOffRoadCrash) != 0) bkTags.Add("OFFRD/CRASH");
+        if ((outEffects & ActiveOutputEffects.ButtKickerHitImpact) != 0) bkTags.Add("HIT");
+
+        bool anyBkLive = bkTags.Count > 0 || bkPct > 0;
+        string nextBkMix = anyBkLive
+            ? (bkTags.Count > 0 ? $"LIVE {bkPct}% • {string.Join("+", bkTags)}" : $"LIVE {bkPct}%")
+            : "0% SILENT";
+        if (nextBkMix != _buttKickerLiveMixText)
+        {
+            _buttKickerLiveMixText = nextBkMix;
+            OnPropertyChanged(nameof(ButtKickerLiveMixText));
+        }
+        if (anyBkLive != _isButtKickerAnyLive)
+        {
+            _isButtKickerAnyLive = anyBkLive;
+            OnPropertyChanged(nameof(IsButtKickerAnyLive));
         }
 
         var stickEffects = _liveFfbCommand.ActiveEffects;

@@ -3,7 +3,7 @@
   "IncludeOutputSettingsInProfile": false,
   "UnmuteEffectsAfterSimhubRestart": true,
   "AutomaticSwitch": false,
-  "Description": "Official Motion Forge profile tuned for a SINGLE under-seat ButtKicker (mono channel output, hardware-safe frequency bands, linear response gamma=1.0). Road Vibration (36-54 Hz) carries continuous Engine RPM, Road Surface, Afterburner Sustain & Drift/High-G Buffet; Road Impacts (28-42 Hz) carries damped-envelope Primary Guns, Missiles, Crashes & Incoming Hits; Gear Shift (32 Hz) drives smooth shift thumps; Wheels Lock (48-64 Hz) drives low-passed tire slip chatter. Raw 1-bit ABSActive*100 square steps, Car RPMs, Speed, and Simulated Road Texture are EXPLICITLY DISABLED to prevent piston clack, rattling, and clipping.",
+  "Description": "Official Motion Forge profile tuned for a SINGLE under-seat ButtKicker (mono channel output, hardware-safe frequency bands, linear response gamma=1.0, ZERO overlapping oscillators). Road Vibration (36-54 Hz) is the primary linear Motion Forge haptic bus carrying Engine RPM, Road Surface, crisp 55 ms damped Gear Shifts, Tire Skid chatter, Off-Road gravel, Afterburner Sustain & Primary Guns; Road Impacts (28-42 Hz, Threshold 38%) accents only heavy Crashes, Missiles & Incoming Hits without doubling gear shifts or road rumble. Gear Shift PulseFilter, Wheels Lock, ABSActive*100, Car RPMs, Speed, and Simulated Road Texture are EXPLICITLY DISABLED so every effect is 100% controlled by Motion Forge's sliders with zero hidden noise or multi-oscillator buzz.",
   "EffectsContainers": [
     {
       "AutocalibrationMax": 100.0,
@@ -20,9 +20,9 @@
       "IsMuted": false,
       "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c01",
       "ContainerType": "WheelsVibrationContainer",
-      "Description": "Road Vibration (ENABLED - 36-54 Hz continuous Motion Forge haptic bus via normalized SuspVelFL/FR/RL/RR: Engine RPM, Road Surface, Afterburner Sustain, Drift/High-G & Off-Road)",
+      "Description": "Road Vibration (ENABLED - Primary 36-54 Hz mono Motion Forge haptic bus via normalized SuspVelFL/FR/RL/RR: Engine RPM, Road Surface, Gear Shifts, Tire Skid, Off-Road, Afterburner Sustain & Guns)",
       "AggregationMode": "Mono",
-      "Gain": 80.0,
+      "Gain": 78.0,
       "IsEnabled": true,
       "Output": {
         "UsePrehemptiveMode": false,
@@ -48,21 +48,21 @@
       "Algorythm": null
     },
     {
-      "AutocalibrationMin": 50.0,
+      "AutocalibrationMin": 65.0,
       "Filter": {
         "GammaValue": 1.0,
         "InputGain": 100.0,
         "MinimumForce": 0,
-        "Threshold": 0,
+        "Threshold": 38,
         "FilterType": "GammaFilter"
       },
       "SupportWarnInfo": null,
       "IsMuted": false,
       "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c02",
       "ContainerType": "WheelsImpactContainer",
-      "Description": "Road Impacts (ENABLED - 28-42 Hz safe impact band via damped SuspVelFL/FR/RL/RR envelopes for Crashes, Gear Shifts, Primary Cannons, Missile Launch & Incoming Hit Impacts)",
+      "Description": "Road Impacts (ENABLED - 28-42 Hz high-threshold sub-bass accent for heavy Crashes, Missile Launches & Incoming Hits only; 38% threshold prevents doubling gentle Gear Shifts or Road/Engine rumble)",
       "AggregationMode": "Mono",
-      "Gain": 82.0,
+      "Gain": 38.0,
       "IsEnabled": true,
       "Output": {
         "UsePrehemptiveMode": false,
@@ -91,17 +91,17 @@
       "IgnoreNeutral": true,
       "NeutralDebouningTime": 200.0,
       "Filter": {
-        "Duration": 48,
+        "Duration": 35,
         "FilterType": "PulseFilter"
       },
       "SupportWarnInfo": null,
-      "IsMuted": false,
+      "IsMuted": true,
       "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c03",
       "ContainerType": "GearEffectContainer",
-      "Description": "Gear Shift (ENABLED - Subtle 38 Hz 48 ms mechanical detent paired with Motion Forge's smooth 70 ms damped shift envelope to prevent harsh 3-oscillator beating)",
+      "Description": "Gear Shift (EXPLICITLY DISABLED - Motion Forge synthesizes a crisp 55 ms damped shift thump directly into Road Vibration controlled by the 'Gear Shift / ABS Pulse' slider, eliminating harsh raw PulseFilter square-wave stacking)",
       "AggregationMode": null,
-      "Gain": 18.0,
-      "IsEnabled": true,
+      "Gain": 0.0,
+      "IsEnabled": false,
       "Output": {
         "UsePrehemptiveMode": false,
         "Frequency": 38,
@@ -120,7 +120,7 @@
         "ChannelGroupName": "",
         "PropertyName": null,
         "ExportProperty": false,
-        "DisableOutput": false,
+        "DisableOutput": true,
         "OutputType": "ToneOutput"
       },
       "Algorythm": null
@@ -135,13 +135,13 @@
         "FilterType": "GammaFilter"
       },
       "SupportWarnInfo": null,
-      "IsMuted": false,
+      "IsMuted": true,
       "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c04",
       "ContainerType": "WheelsLockContainer",
-      "Description": "Wheels Lock (ENABLED - 48-64 Hz capped tire lock/skid texture strictly below 65-75 Hz rattle threshold)",
+      "Description": "Wheels Lock (EXPLICITLY DISABLED - Prevents uncontrolled GroundSpeedKmh vibration when Motion Forge sliders are at 0.00x; Motion Forge drives smooth low-passed Tire Skid chatter via the 'Tire Skid / Drift Buffet' slider)",
       "AggregationMode": "Mono",
-      "Gain": 65.0,
-      "IsEnabled": true,
+      "Gain": 0.0,
+      "IsEnabled": false,
       "Output": {
         "UsePrehemptiveMode": false,
         "Frequency": 48,
@@ -160,7 +160,7 @@
         "ChannelGroupName": "",
         "PropertyName": null,
         "ExportProperty": false,
-        "DisableOutput": false,
+        "DisableOutput": true,
         "OutputType": "ToneOutput"
       },
       "Algorythm": null

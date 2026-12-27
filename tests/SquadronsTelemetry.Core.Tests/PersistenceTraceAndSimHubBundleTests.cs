@@ -269,8 +269,8 @@ public sealed class PersistenceTraceAndSimHubBundleTests
                 byType[type] = c;
         }
 
-        // Required ENABLED containers for Motion Forge linear single-ButtKicker bus
-        foreach (string requiredEnabled in new[] { "WheelsVibrationContainer", "WheelsImpactContainer", "GearEffectContainer" })
+        // Required ENABLED containers for Motion Forge linear single-ButtKicker bus (zero multi-oscillator overlap)
+        foreach (string requiredEnabled in new[] { "WheelsVibrationContainer", "WheelsImpactContainer" })
         {
             Assert.True(byType.TryGetValue(requiredEnabled, out var el), $"Missing container '{requiredEnabled}' in MotionForge.siprofile.");
             Assert.True(el.GetProperty("IsEnabled").GetBoolean(), $"Container '{requiredEnabled}' must be enabled.");
@@ -278,8 +278,13 @@ public sealed class PersistenceTraceAndSimHubBundleTests
             Assert.True(el.GetProperty("Gain").GetDouble() > 0.0, $"Container '{requiredEnabled}' must have positive Gain.");
         }
 
-        // Required DISABLED containers (prevent SimHub mid-throttle RPM dips, redline cutoffs, and hidden speed rumble)
-        foreach (string requiredDisabled in new[] { "RPMContainer", "SpeedContainer" })
+        // WheelsImpactContainer must enforce a threshold >= 30% so gentle gear shifts / road rumble are never doubled
+        Assert.True(
+            byType["WheelsImpactContainer"].GetProperty("Filter").GetProperty("Threshold").GetInt32() >= 30,
+            "WheelsImpactContainer Threshold must be >= 30 to avoid doubling gentle Gear Shifts or Road/Engine rumble.");
+
+        // Required DISABLED containers (prevent raw square Gear Shift PulseFilter overlap, uncontrolled WheelsLock, RPM dips, and hidden speed rumble)
+        foreach (string requiredDisabled in new[] { "GearEffectContainer", "WheelsLockContainer", "CustomEffectContainer", "RPMContainer", "SpeedContainer", "RoadTextureContainer" })
         {
             Assert.True(byType.TryGetValue(requiredDisabled, out var el), $"Missing container '{requiredDisabled}' in MotionForge.siprofile.");
             Assert.False(el.GetProperty("IsEnabled").GetBoolean(), $"Container '{requiredDisabled}' MUST have IsEnabled == false.");
