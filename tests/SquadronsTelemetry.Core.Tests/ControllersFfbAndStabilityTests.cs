@@ -605,6 +605,135 @@ public sealed class ControllersFfbAndStabilityTests
         Assert.DoesNotContain("Path=Tag}\" Value=\"True\"", xaml, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void AutoSwitchRunningGame_DefaultsTrueAndMigratesLegacyConfigsOnce()
+    {
+        // Fresh config defaults Auto-Detect ON
+        var fresh = new AppConfig();
+        Assert.True(fresh.AutoSwitchRunningGame);
+
+        string tempPath = Path.Combine(Path.GetTempPath(), $"mf_autodetect_{Guid.NewGuid():N}.json");
+        try
+        {
+            // Legacy schema v3 config with AutoSwitchRunningGame=false migrates to true once
+            File.WriteAllText(tempPath, """{ "ConfigSchemaVersion": 3, "AutoSwitchRunningGame": false }""");
+            var migrated = AppConfig.Load(tempPath);
+            Assert.True(migrated.AutoSwitchRunningGame);
+            Assert.Equal(AppConfig.CurrentSchemaVersion, migrated.ConfigSchemaVersion);
+
+            // Explicit user choice to disable Auto-Detect in schema v4+ MUST be preserved!
+            migrated.AutoSwitchRunningGame = false;
+            migrated.Save(tempPath);
+            var reloaded = AppConfig.Load(tempPath);
+            Assert.False(reloaded.AutoSwitchRunningGame);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
+    }
+
+    [Fact]
+    public void MameHybridRacing_BoostedSteeringMotion_ProducesStrongCorneringAndZeroStationaryRoll()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.MasterGain = 0.50f; // Default 50% gain
+        cfg.Tuning.MaxRollAngleDeg = 20f;
+
+        var input = new StubInputProvider
+        {
+            Current = new FlightControlInput { Roll = 0.50f, Throttle = 0.80f, ActiveDeviceName = "Simagic Alpha" }
+        };
+
+        using var mameBridge = new MameTcpBridgeSource(() => cfg.Hooks);
+        var hybrid = new MameHybridRacingSource(input, () => cfg.Hotas, mameBridge, () => cfg.Hooks);
+
+        // 1. Stationary (speed = 0) MUST produce strictly zero roll & sway even with 50% wheel deflection
+        mameBridge.IngestJsonLine(
+            """{"adapter":"outrun","genre":"racing","rom":"outrun","game_name":"Out Run (sitdown/upright, Rev B)","in_game":true,"paused":false,"speed_kmh":0,"speed":0.0,"steer":0.0,"gear":"1","gear_high":0}""",
+            DateTime.UtcNow);
+        var stopped = hybrid.Sample(0.01f);
+        Assert.Equal(0f, stopped.RollDegrees, 3);
+        Assert.Equal(0f, stopped.LocalSwayMs2, 3);
+
+        // 2. At 210 km/h with 50% DD wheel turn, raw roll & sway must be strong (Roll < -14 deg, Sway > 14 m/s^2)
+        //    so even at 50% MasterGain the user feels crisp ~7-9 deg tilt and ~0.8+ G cornering bite!
+        TelemetryFrame moving = new();
+        for (int i = 0; i < 40; i++)
+        {
+            mameBridge.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","game_name":"Out Run (sitdown/upright, Rev B)","in_game":true,"paused":false,"speed_kmh":210,"speed":0.7167,"steer":0.0,"gear":"2","gear_high":1}""",
+                DateTime.UtcNow);
+            moving = hybrid.Sample(0.01f);
+        }
+
+        Assert.True(moving.RollDegrees < -14.0f, $"Expected strong right-turn raw roll <-14 deg at 50% wheel lock, got {moving.RollDegrees:F2}");
+        Assert.True(moving.LocalSwayMs2 > 14.0f, $"Expected strong right-turn raw sway >14 m/s^2 at 50% wheel lock, got {moving.LocalSwayMs2:F2}");
+    }
+
+    [Fact]
+    public void MameLuaV35_GameNameAndParentRom_ResolveDedicatedPerGameProfilesWithIndependentTuning()
+    {
+        var cfg = new AppConfig();
+        using var bridge = new MameTcpBridgeSource(() => cfg.Hooks);
+
+        // 1. OutRun clone ("outrundx" with parent_rom="outrun") -> parses game_name & resolves built-in "mame_outrun"
+        Assert.True(bridge.IngestJsonLine(
+            """{"adapter":"outrun","genre":"racing","rom":"outrundx","parent_rom":"outrun","game_name":"Out Run (deluxe sitdown)","in_game":true,"paused":false,"speed_kmh":180}""",
+            DateTime.UtcNow));
+        Assert.Equal("Out Run (deluxe sitdown)", bridge.ActiveGameName);
+        Assert.Equal("outrun", bridge.ActiveParentRom);
+        Assert.Equal("outrun", bridge.ActiveRomFamily);
+
+        var outrunProfile = GameProfileCatalog.ResolveMameGameProfile(bridge.ActiveRomName, bridge.ActiveParentRom, bridge.ActiveGameName, bridge.ActiveRomGenre);
+        Assert.Equal("mame_outrun", outrunProfile.Id);
+        Assert.Equal("MAME: OutRun", outrunProfile.DisplayName);
+        Assert.Equal(GameGenre.ArcadeRacing, outrunProfile.Genre);
+        Assert.Equal(TelemetrySourceMode.MameHybridRacing, outrunProfile.RecommendedSource);
+
+        // 2. Chase H.Q. -> resolves its own separate "mame_chasehq" profile
+        var chaseProfile = GameProfileCatalog.ResolveMameGameProfile("chasehq", "", "Chase H.Q. (World)", GameGenre.ArcadeRacing);
+        Assert.Equal("mame_chasehq", chaseProfile.Id);
+        Assert.Equal("MAME: Chase H.Q.", chaseProfile.DisplayName);
+
+        // 3. After Burner II -> resolves its own Flight profile ("mame_aburner", MameTcpHook default)
+        var abProfile = GameProfileCatalog.ResolveMameGameProfile("aburner2", "aburner", "After Burner II", GameGenre.CombatJet);
+        Assert.Equal("mame_aburner", abProfile.Id);
+        Assert.Equal("MAME: After Burner I/II", abProfile.DisplayName);
+        Assert.Equal(GameGenre.CombatJet, abProfile.Genre);
+        Assert.Equal(TelemetrySourceMode.MameTcpHook, abProfile.RecommendedSource);
+
+        // 4. Unlisted MAME ROM ("ridgerac" / "Ridge Racer (Rev. RR2, World)") -> creates dedicated dynamic profile "mame_ridgerac" ("MAME: Ridge Racer")
+        var dynamicProfile = GameProfileCatalog.ResolveMameGameProfile("ridgerac", "", "Ridge Racer (Rev. RR2, World)", GameGenre.ArcadeRacing);
+        Assert.Equal("mame_ridgerac", dynamicProfile.Id);
+        Assert.Equal("MAME: Ridge Racer", dynamicProfile.DisplayName);
+        Assert.True(AppConfig.IsMameGameId(dynamicProfile.Id));
+        Assert.False(AppConfig.IsGenericMameGameId(dynamicProfile.Id));
+
+        // 5. Independent per-game tuning storage: OutRun, Chase H.Q., and Ridge Racer never overwrite each other!
+        cfg.Tuning.MasterGain = 0.72f;
+        cfg.Tuning.RoadRumbleStrength = 0.25f;
+        cfg.SaveActiveGameTuningProfile(outrunProfile.Id, outrunProfile.DisplayName);
+
+        cfg.SwitchGameTuningProfile(outrunProfile.Id, chaseProfile.Id, saveOutgoing: true);
+        cfg.Tuning.MasterGain = 0.91f;
+        cfg.Tuning.RoadRumbleStrength = 1.40f;
+        cfg.SaveActiveGameTuningProfile(chaseProfile.Id, chaseProfile.DisplayName);
+
+        cfg.SwitchGameTuningProfile(chaseProfile.Id, dynamicProfile.Id, saveOutgoing: true);
+        cfg.Tuning.MasterGain = 0.60f;
+        cfg.SaveActiveGameTuningProfile(dynamicProfile.Id, dynamicProfile.DisplayName);
+
+        Assert.True(cfg.SwitchGameTuningProfile(dynamicProfile.Id, outrunProfile.Id, saveOutgoing: true));
+        Assert.Equal(0.72f, cfg.Tuning.MasterGain, 3);
+        Assert.Equal(0.25f, cfg.Tuning.RoadRumbleStrength, 3);
+
+        Assert.True(cfg.SwitchGameTuningProfile(outrunProfile.Id, chaseProfile.Id, saveOutgoing: true));
+        Assert.Equal(0.91f, cfg.Tuning.MasterGain, 3);
+        Assert.Equal(1.40f, cfg.Tuning.RoadRumbleStrength, 3);
+    }
+
     private sealed class StubInputProvider : IFlightInputProvider
     {
         public FlightControlInput Current { get; set; } = new();

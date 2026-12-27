@@ -36,6 +36,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private bool _clientConnected;
     private int _connectedPort;
     private string _activeRom = string.Empty;
+    private string _activeParentRom = string.Empty;
+    private string _activeGameName = string.Empty;
     private string _activeRomFamily = string.Empty;
     private string _activeAdapterName = string.Empty;
     private GameGenre _activeRomGenre = GameGenre.ArcadeRacing;
@@ -120,7 +122,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 : System.Math.Max(0.0, (DateTime.UtcNow - _lastPacketUtc).TotalSeconds);
             bool connected = _clientConnected && _lastPacketUtc != DateTime.MinValue && packetAgeSec < TimeoutSeconds;
             var pkt = _latest;
-            var rom = MameRomCatalog.Resolve(pkt.Rom, pkt.GenreTag);
+            var rom = ResolveRomInfoWithParentFallback(pkt.Rom, pkt.ParentRom, pkt.GenreTag);
             float maxKmh = System.Math.Max(60f, rom.MaxSpeedKmh);
             float speedKmh = pkt.SpeedKmh >= 0f
                 ? System.Math.Clamp(SanitizeFinite(pkt.SpeedKmh, 0f), 0f, 1000f)
@@ -150,7 +152,9 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 TurboBoost: pkt.Boost || pkt.Turbo,
                 RoadCurve: System.Math.Clamp(SanitizeFinite(pkt.RoadCurve, 0f), -1f, 1f),
                 MotorX: System.Math.Clamp(SanitizeFinite(pkt.MotorX, 0f), -1f, 1f),
-                Steer: System.Math.Clamp(SanitizeFinite(pkt.Steer, 0f), -1f, 1f));
+                Steer: System.Math.Clamp(SanitizeFinite(pkt.Steer, 0f), -1f, 1f),
+                GameName: pkt.GameName,
+                ParentRom: pkt.ParentRom);
         }
     }
 
@@ -161,6 +165,35 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             lock (_sync)
             {
                 return string.IsNullOrEmpty(_activeRom) ? "Waiting for MAME..." : _activeRom;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Official game title emitted by MAME Lua v3.5+ (<c>manager.machine.system.description</c>),
+    /// e.g. "Out Run (sitdown/upright, Rev B)", or empty string when not reported.
+    /// </summary>
+    public string ActiveGameName
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _activeGameName;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Optional parent ROM shortname emitted by MAME Lua v3.5+ (<c>manager.machine.system.parent</c>) for clone ROMs.
+    /// </summary>
+    public string ActiveParentRom
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _activeParentRom;
             }
         }
     }
@@ -403,22 +436,28 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             }
 
             string currentRom;
+            string currentParentRom;
+            string currentGameName;
             string currentInputs;
             string currentAdapter;
             lock (_sync)
             {
                 currentRom = _activeRom;
+                currentParentRom = _activeParentRom;
+                currentGameName = _activeGameName;
                 currentInputs = _detectedInputs;
                 currentAdapter = _activeAdapterName;
             }
 
             string rom = GetStr(root, "rom", currentRom).Trim();
             bool romChanged = !string.Equals(rom, currentRom, StringComparison.OrdinalIgnoreCase);
+            string parentRom = GetStr(root, "parent_rom", romChanged ? string.Empty : currentParentRom).Trim();
+            string gameName = GetStr(root, "game_name", romChanged ? string.Empty : currentGameName).Trim();
             string inputs = GetStr(root, "inputs", romChanged ? string.Empty : currentInputs);
             string adapterRaw = GetStr(root, "adapter", romChanged ? string.Empty : currentAdapter).Trim();
             string genreTag = GetStr(root, "genre", string.Empty).Trim();
 
-            MameRomInfo romInfo = MameRomCatalog.Resolve(rom, genreTag);
+            MameRomInfo romInfo = ResolveRomInfoWithParentFallback(rom, parentRom, genreTag);
             string resolvedAdapter = string.IsNullOrWhiteSpace(adapterRaw) ? "universal" : adapterRaw;
 
             // ── OutRun MVP 6-variable extraction & strict sanity validation ──
@@ -500,6 +539,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             var pkt = new MamePacket
             {
                 Rom = rom,
+                ParentRom = parentRom,
+                GameName = gameName,
                 Adapter = resolvedAdapter,
                 GenreTag = genreTag,
                 Inputs = inputs,
@@ -553,6 +594,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
                 _latest = pkt;
                 _activeRom = pkt.Rom;
+                _activeParentRom = pkt.ParentRom;
+                _activeGameName = pkt.GameName;
                 _activeRomFamily = romInfo.RomFamily;
                 _activeAdapterName = resolvedAdapter;
                 _activeRomGenre = romInfo.Genre;
@@ -1598,10 +1641,25 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             ? el.GetString() ?? fallback
             : fallback;
 
+    private static MameRomInfo ResolveRomInfoWithParentFallback(string? rom, string? parentRom, string? genreTag)
+    {
+        var direct = MameRomCatalog.Resolve(rom, genreTag);
+        if (!string.IsNullOrWhiteSpace(parentRom) &&
+            !MameRomCatalog.Entries.Any(e => e.RomFamily.Equals(direct.RomFamily, StringComparison.OrdinalIgnoreCase)))
+        {
+            var parentInfo = MameRomCatalog.Resolve(parentRom, genreTag);
+            if (MameRomCatalog.Entries.Any(e => e.RomFamily.Equals(parentInfo.RomFamily, StringComparison.OrdinalIgnoreCase)))
+                return parentInfo;
+        }
+        return direct;
+    }
+
     private sealed class MamePacket
     {
         // Existing v2.x fields
         public string Rom { get; init; } = string.Empty;
+        public string ParentRom { get; init; } = string.Empty;
+        public string GameName { get; init; } = string.Empty;
         public string Inputs { get; init; } = string.Empty;
         public bool InGame { get; init; }
         public bool Paused { get; init; }

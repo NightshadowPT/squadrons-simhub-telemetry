@@ -224,8 +224,8 @@
 
                     <CheckBox Grid.Column="1"
                               Content="Auto-Detect"
-                              IsChecked="{Binding Config.AutoSwitchRunningGame}"
-                              ToolTip="Automatically switches the selected game whenever a supported game is detected running (stops motion safely on switch)."
+                              IsChecked="{Binding AutoSwitchRunningGame}"
+                              ToolTip="Enabled by default: automatically switches to the matching game or MAME ROM profile whenever a game launches (stops motion safely on switch)."
                               VerticalAlignment="Center"
                               Margin="0,0,14,0"/>
 

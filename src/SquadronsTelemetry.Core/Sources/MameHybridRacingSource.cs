@@ -27,7 +27,9 @@ public readonly record struct MameHybridTelemetrySnapshot(
     bool TurboBoost,
     float RoadCurve,
     float MotorX,
-    float Steer = 0f);
+    float Steer = 0f,
+    string GameName = "",
+    string ParentRom = "");
 
 /// <summary>
 /// MAME Racing Hybrid Telemetry Source (Simagic Wheel &amp; Pedals + Live MAME Game Telemetry):
@@ -145,11 +147,11 @@ public sealed class MameHybridRacingSource : ITelemetrySource
         MameHybridTelemetrySnapshot snap = _mameSource.GetHybridSnapshot();
 
         // Direct 100 Hz Wheel & Pedals inputs (Simagic / DirectInput / WinMM / XInput)
-        // fused with MAME's calibrated :ADC.0 steering lock so 900-deg wheels and Exclusive FFB drivers
-        // ALWAYS produce crisp, responsive left/right cornering motion!
+        // fused with MAME's calibrated :ADC.0 steering lock so 540/900-deg DD wheels and Exclusive FFB drivers
+        // ALWAYS produce strong, responsive left/right cornering motion!
         float directWheelRaw = System.Math.Clamp(SanitizeFinite(ctrl.Roll, 0f), -1f, 1f);
         float directWheelCurved = MathF.Abs(directWheelRaw) > 0.001f
-            ? MathF.Sign(directWheelRaw) * MathF.Pow(MathF.Abs(directWheelRaw), 0.72f)
+            ? MathF.Sign(directWheelRaw) * System.Math.Clamp(MathF.Pow(MathF.Abs(directWheelRaw), 0.58f) * 1.18f, 0f, 1f)
             : 0f;
         float mameSteer = System.Math.Clamp(SanitizeFinite(snap.Steer, 0f), -1f, 1f) * (bindings.InvertRollAxis ? -1f : 1f);
 
@@ -365,24 +367,24 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             targetPitchDeg = System.Math.Clamp(-targetSurgeMs2 * 0.62f, -14f, 14f);
 
             // 5. STEERING WHEEL -> LEFT / RIGHT MOTION (Roll + Sway + Yaw), scaled by real MAME Game Speed!
-            //    Zero roll when stationary (speed == 0), progressive authority as speed climbs to 293 km/h.
+            //    Zero roll when stationary (speed == 0), strong progressive cornering authority as speed climbs.
             float speedAuthority = speedKmh <= 1.5f
                 ? 0f
-                : System.Math.Clamp(0.28f + 0.72f * MathF.Sqrt(System.Math.Clamp(speedNorm, 0f, 1.15f)), 0f, 1.15f);
+                : System.Math.Clamp(0.38f + 0.68f * MathF.Sqrt(System.Math.Clamp(speedNorm, 0f, 1.15f)), 0f, 1.18f);
 
             float steerLateral = wheelSteer * speedAuthority;
             // Skid adds unmistakable rear-end lateral shudder + tail-out yaw
             float skidSign = MathF.Abs(wheelSteer) > 0.08f ? MathF.Sign(wheelSteer) : 1f;
-            float skidSwayJitter = isSkidding ? MathF.Sin(_simTime * 36f) * skid * 5.2f : 0f;
+            float skidSwayJitter = isSkidding ? MathF.Sin(_simTime * 36f) * skid * 5.6f : 0f;
             float skidHeaveChatter = isSkidding ? MathF.Cos(_simTime * 29f) * skid * 2.4f : 0f;
 
-            targetSwayMs2 = System.Math.Clamp(steerLateral * 15.5f + skidSwayJitter, -20f, 20f);
+            targetSwayMs2 = System.Math.Clamp(steerLateral * 22.5f + skidSwayJitter, -24f, 24f);
             // Cars tilt outward opposite to turn (-RollDeg on right turn); bikes lean into turn (+RollDeg)
             float rollSign = isBike ? 1f : -1f;
-            float maxSteerRollDeg = isBike ? 24f : 14.5f;
-            targetRollDeg = System.Math.Clamp(rollSign * steerLateral * maxSteerRollDeg + snap.MotorX * 2.2f, -26f, 26f);
+            float maxSteerRollDeg = isBike ? 30.0f : 22.0f;
+            targetRollDeg = System.Math.Clamp(rollSign * steerLateral * maxSteerRollDeg + snap.MotorX * 2.4f, -30f, 30f);
 
-            yawRate = steerLateral * 68f + (isSkidding ? skidSign * skid * 45f : 0f);
+            yawRate = steerLateral * 88f + (isSkidding ? skidSign * skid * 48f : 0f);
             _headingDeg = AngleMath.Wrap360(_headingDeg + yawRate * dt);
 
             // 6. HEAVE: Off-road gravel chatter + Skid tire scrub + Crash thump + subtle speed road texture

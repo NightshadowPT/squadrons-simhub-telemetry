@@ -62,6 +62,12 @@ public sealed record GameProfile(
     /// </summary>
     public string[] WindowTitleKeywords { get; init; } = Array.Empty<string>();
 
+    /// <summary>
+    /// Canonical MAME ROM family (e.g. "outrun", "chasehq", "aburner") for dedicated per-game MAME profiles,
+    /// or empty string for non-MAME / generic MAME profiles.
+    /// </summary>
+    public string MameRomFamily { get; init; } = string.Empty;
+
     public string GenreDisplayName => Genre.ToDisplayName();
 
     public GameConnectionOption GetOptionOrDefault(TelemetrySourceMode mode) =>
@@ -269,26 +275,21 @@ public static class GameProfileCatalog
             SwapXZAxes: false,
             UseSpaceRollFolding: false,
             DefaultMaxPitchDeg: 14f,
-            DefaultMaxRollDeg: 16f,
+            DefaultMaxRollDeg: 20f,
             DefaultMaxGClamp: 2.2f,
-            HookNotes: "Tailored for Simagic Wheel, Pedals & Shifter + Stock MAME Lua plugin v3.4.0 (Tab 5: Configure Applications → 1-Click Configure MAME). Hybrid Telemetry uses your steering wheel for left/right roll & sway, pedals for acceleration/braking pitch & surge, Simagic Wheel & Pedals for Force Feedback, and MAME live game telemetry for real Speed, Gear Shift, Skid, Off-Road & Crash impacts.",
+            HookNotes: "Generic fallback profile for unlisted MAME racing/bike ROMs (Simagic Wheel, Pedals & Shifter + Stock MAME Lua plugin v3.5.0). When MAME launches a game, Motion Forge automatically selects that game's own dedicated profile so settings are saved per game.",
             Vehicles:
             [
-                new("Ferrari Testarossa (OutRun)",          "mame_outrun",   GameGenre.ArcadeRacing,     81.4f,  88f,  16f, 22f,  12f,  16f, 55f, 7.0f,  8500f, 2),
-                new("Ferrari F40 (Turbo OutRun)",           "mame_toutrun",  GameGenre.ArcadeRacing,     85.0f,  98f,  18f, 28f,  13f,  17f, 60f, 7.2f,  9000f, 2),
-                new("Porsche 928 (Chase HQ)",               "mame_chasehq",  GameGenre.ArcadeRacing,     80.5f,  96f,  18f, 30f,  13f,  17f, 64f, 7.3f,  9000f, 2),
+                new("Ferrari Testarossa (OutRun)",          "mame_outrun",   GameGenre.ArcadeRacing,     81.4f,  88f,  16f, 22f,  12f,  20f, 55f, 7.0f,  8500f, 2),
+                new("Ferrari F40 (Turbo OutRun)",           "mame_toutrun",  GameGenre.ArcadeRacing,     85.0f,  98f,  18f, 28f,  13f,  20f, 60f, 7.2f,  9000f, 2),
+                new("Porsche 928 (Chase HQ)",               "mame_chasehq",  GameGenre.ArcadeRacing,     80.5f,  96f,  18f, 30f,  13f,  20f, 64f, 7.3f,  9000f, 2),
                 new("Power Drift Buggy",                    "mame_pdrift",   GameGenre.ArcadeRacing,     74.0f,  80f,  18f, 23f,  16f,  22f, 72f, 7.8f,  9000f, 2),
                 new("Super Hang-On GP Bike",                "mame_shangon",  GameGenre.ArcadeMotorcycle, 78.0f,  90f,  20f, 30f,  14f,  32f, 52f, 6.8f, 13000f, 2),
-                new("Hornet Stock Car (Daytona USA)",       "mame_daytona",  GameGenre.ArcadeRacing,     88.9f,  92f,  19f, 24f,  12f,  18f, 68f, 7.5f,  9500f, 4),
-                new("Celica GT-Four (Sega Rally)",          "mame_srallyc",  GameGenre.ArcadeRacing,     68.0f,  74f,  17f, 21f,  14f,  19f, 75f, 8.0f,  8500f, 4),
-                new("Generic MAME Arcade Racer",            "mame_generic",  GameGenre.ArcadeRacing,     75.0f,  85f,  16f, 22f,  12f,  16f, 60f, 7.2f,  8500f, 4)
+                new("Hornet Stock Car (Daytona USA)",       "mame_daytona",  GameGenre.ArcadeRacing,     88.9f,  92f,  19f, 24f,  12f,  20f, 68f, 7.5f,  9500f, 4),
+                new("Celica GT-Four (Sega Rally)",          "mame_srallyc",  GameGenre.ArcadeRacing,     68.0f,  74f,  17f, 21f,  14f,  20f, 75f, 8.0f,  8500f, 4),
+                new("Generic MAME Arcade Racer",            "mame_generic",  GameGenre.ArcadeRacing,     75.0f,  85f,  16f, 22f,  12f,  20f, 60f, 7.2f,  8500f, 4)
             ],
-            ConnectionOptions:
-            [
-                new(TelemetrySourceMode.MameHybridRacing, "MAME Hybrid Telemetry (Wheel/Pedals + Live Game Speed/Shift/Skid/Crash)", "Recommended & Default — Simagic steering wheel controls left/right movement, pedals control accelerate/brake, Wheel & Pedals receive FFB, and MAME Lua v3.4.0 supplies real Speed, Gear Shift, Skid, Off-Road & Crash impacts.", true, HookSupportTier.ModHookRequiresSetup),
-                new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Only (Stock MAME — Racing & Bikes)", "Pure MAME Lua telemetry (Configure in Tab 5) — 60 Hz OutRun HUD/Z80, Chase HQ, Power Drift, Super Hang-On, Daytona USA & Sega Rally.", false, HookSupportTier.ModHookRequiresSetup),
-                new(TelemetrySourceMode.ControllerPhysics, "Simagic / Wheel & Pedals Physics Only (Cannonball / Other)", "Verified Built-In — pure controller kinematics without MAME Lua (2% deadzone, zero roll-folding, FFB routed strictly to Simagic Wheel & Pedals).", false, HookSupportTier.VerifiedBuiltIn)
-            ])
+            ConnectionOptions: MameRacingConnectionOptions)
         {
             WindowTitleKeywords = ["MAME", "Out Run", "OutRun", "Chase H.Q.", "Chase HQ", "Daytona", "Sega Rally", "Power Drift", "Hang-On", "Cannonball"]
         },
@@ -306,7 +307,7 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 28f,
             DefaultMaxRollDeg: 30f,
             DefaultMaxGClamp: 2.6f,
-            HookNotes: "Tailored for MOZA AB9 Force Feedback Stick & VKB STECS Throttle + Stock MAME Lua plugin (Tab 4: Configure Applications → 1-Click Configure MAME). Supports After Burner I/II, Galaxy Force II, Space Harrier, G-LOC & Star Wars 1983.",
+            HookNotes: "Generic fallback profile for unlisted MAME flight/space ROMs (MOZA AB9 Stick & VKB STECS Throttle + Stock MAME Lua plugin v3.5.0). When MAME launches a game, Motion Forge automatically selects that game's own dedicated profile.",
             Vehicles:
             [
                 new("F-14XX Tomcat (After Burner II)",      "mame_aburner",  GameGenre.CombatJet,       250.0f, 500f,  42f, 85f, 108f, 220f, 48f, 7.2f, 12000f, 2),
@@ -315,18 +316,219 @@ public static class GameProfileCatalog
                 new("F-14D Air Battle (G-LOC)",             "mame_gloc",     GameGenre.CombatJet,       260.0f, 520f,  44f, 88f, 112f, 225f, 50f, 7.4f, 12000f, 2),
                 new("Red Five X-Wing (Star Wars 1983)",     "mame_starwars", GameGenre.SpaceFlight,      46.0f,  82f,  26f, 52f,  96f, 170f, 78f, 6.8f, 10000f, 1)
             ],
-            ConnectionOptions:
-            [
-                new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Hook (Stock MAME — Flight & Space)", "Recommended (Configure in Tab 4) — live 60 Hz MAME Lua telemetry for After Burner II, Galaxy Force II, Space Harrier, G-LOC & Star Wars 1983.", true, HookSupportTier.ModHookRequiresSetup),
-                new(TelemetrySourceMode.ControllerPhysics, "MOZA AB9 / VKB STECS / HOTAS Flight Physics", "Verified Built-In — tailored for MOZA AB9 Force Feedback Stick + VKB STECS Throttle with Direct Stick Cueing & flight FFB.", false, HookSupportTier.VerifiedBuiltIn)
-            ])
+            ConnectionOptions: MameFlightConnectionOptions)
         {
             WindowTitleKeywords = ["MAME", "After Burner", "Galaxy Force", "Space Harrier", "G-LOC", "Star Wars", "Night Striker"]
-        }
+        },
+
+        // ── Dedicated First-Class Per-Game MAME Profiles (independent tuning, controllers, FFB & haptics) ──
+        CreateBuiltInMameProfile("outrun",   "OutRun",                                  GameGenre.ArcadeRacing,     "Ferrari Testarossa (OutRun)",                293f,  8500f, 2, ["MAME", "Out Run", "OutRun", "Cannonball"]),
+        CreateBuiltInMameProfile("toutrun",  "Turbo OutRun",                            GameGenre.ArcadeRacing,     "Ferrari F40 (Turbo OutRun)",                 315f,  9000f, 2, ["MAME", "Turbo Out Run", "Turbo OutRun"]),
+        CreateBuiltInMameProfile("orunner",  "OutRunners",                              GameGenre.ArcadeRacing,     "OutRunners Sports Car",                      300f,  8800f, 2, ["MAME", "OutRunners"]),
+        CreateBuiltInMameProfile("chasehq",  "Chase H.Q.",                              GameGenre.ArcadeRacing,     "Porsche 928 (Chase HQ)",                     290f,  9000f, 2, ["MAME", "Chase H.Q.", "Chase HQ"]),
+        CreateBuiltInMameProfile("sci",      "S.C.I. (Special Criminal Investigation)", GameGenre.ArcadeRacing,     "S.C.I. Interceptor",                         295f,  9000f, 2, ["MAME", "Special Criminal Investigation", "S.C.I."]),
+        CreateBuiltInMameProfile("pdrift",   "Power Drift",                             GameGenre.ArcadeRacing,     "Power Drift Buggy",                          265f,  9000f, 2, ["MAME", "Power Drift"]),
+        CreateBuiltInMameProfile("daytona",  "Daytona USA",                             GameGenre.ArcadeRacing,     "Hornet Stock Car (Daytona USA)",             320f,  9500f, 4, ["MAME", "Daytona USA"]),
+        CreateBuiltInMameProfile("srally",   "Sega Rally Championship",                 GameGenre.ArcadeRacing,     "Celica GT-Four (Sega Rally)",                245f,  8500f, 4, ["MAME", "Sega Rally"]),
+        CreateBuiltInMameProfile("shangon",  "Super Hang-On",                           GameGenre.ArcadeMotorcycle, "Super Hang-On GP Bike",                      324f, 13000f, 2, ["MAME", "Super Hang-On", "Hang-On"]),
+        CreateBuiltInMameProfile("hangon",   "Hang-On",                                 GameGenre.ArcadeMotorcycle, "Hang-On GP Bike",                            280f, 12000f, 2, ["MAME", "Hang-On"]),
+        CreateBuiltInMameProfile("enduror",  "Enduro Racer",                            GameGenre.ArcadeMotorcycle, "Enduro Racer Dirt Bike",                     210f, 11500f, 2, ["MAME", "Enduro Racer"]),
+        CreateBuiltInMameProfile("aburner",  "After Burner I/II",                       GameGenre.CombatJet,        "F-14XX Tomcat (After Burner II)",           1850f, 12000f, 2, ["MAME", "After Burner"]),
+        CreateBuiltInMameProfile("gloc",     "G-LOC: Air Battle",                       GameGenre.CombatJet,        "F-14D Air Battle (G-LOC)",                  1950f, 12000f, 2, ["MAME", "G-LOC"]),
+        CreateBuiltInMameProfile("gforce",   "Galaxy Force II",                         GameGenre.SpaceFlight,      "TRY-Z Starfighter (Galaxy Force II)",        980f, 10000f, 2, ["MAME", "Galaxy Force"]),
+        CreateBuiltInMameProfile("sharrier", "Space Harrier",                           GameGenre.SpaceFlight,      "Space Harrier Jet-Pack",                     520f, 10000f, 1, ["MAME", "Space Harrier"]),
+        CreateBuiltInMameProfile("starwars", "Star Wars (1983)",                        GameGenre.SpaceFlight,      "Red Five X-Wing (Star Wars 1983)",           760f, 10000f, 1, ["MAME", "Star Wars"])
     };
 
-    public static GameProfile GetById(string? id) =>
-        Profiles.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? Profiles[0];
+    private static IReadOnlyList<GameConnectionOption> MameRacingConnectionOptions =>
+    [
+        new(TelemetrySourceMode.MameHybridRacing, "MAME Hybrid Telemetry (Wheel/Pedals + Live Game Speed/Shift/Skid/Crash)", "Recommended & Default — Simagic steering wheel controls left/right movement, pedals control accelerate/brake, Wheel & Pedals receive FFB, and MAME Lua v3.5.0 supplies real Speed, Gear Shift, Skid, Off-Road & Crash impacts.", true, HookSupportTier.ModHookRequiresSetup),
+        new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Only (Stock MAME — Racing & Bikes)", "Pure MAME Lua telemetry (Configure in Tab 5) — 60 Hz OutRun HUD/Z80, Chase HQ, Power Drift, Super Hang-On, Daytona USA & Sega Rally.", false, HookSupportTier.ModHookRequiresSetup),
+        new(TelemetrySourceMode.ControllerPhysics, "Simagic / Wheel & Pedals Physics Only (Cannonball / Other)", "Verified Built-In — pure controller kinematics without MAME Lua (2% deadzone, zero roll-folding, FFB routed strictly to Simagic Wheel & Pedals).", false, HookSupportTier.VerifiedBuiltIn)
+    ];
+
+    private static IReadOnlyList<GameConnectionOption> MameFlightConnectionOptions =>
+    [
+        new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Hook (Stock MAME — Flight & Space)", "Recommended (Configure in Tab 5) — live 60 Hz MAME Lua v3.5.0 telemetry for After Burner II, Galaxy Force II, Space Harrier, G-LOC & Star Wars 1983.", true, HookSupportTier.ModHookRequiresSetup),
+        new(TelemetrySourceMode.ControllerPhysics, "MOZA AB9 / VKB STECS / HOTAS Flight Physics", "Verified Built-In — tailored for MOZA AB9 Force Feedback Stick + VKB STECS Throttle with Direct Stick Cueing & flight FFB.", false, HookSupportTier.VerifiedBuiltIn)
+    ];
+
+    private static GameProfile CreateBuiltInMameProfile(
+        string romFamily,
+        string shortTitle,
+        GameGenre genre,
+        string vehicleName,
+        float maxSpeedKmh,
+        float maxRpm,
+        int maxGears,
+        string[] titleKeywords)
+    {
+        string normFamily = romFamily.Trim().ToLowerInvariant();
+        bool isGround = genre.IsGroundVehicle();
+        bool isBike = genre == GameGenre.ArcadeMotorcycle;
+        float maxSpeedMps = System.Math.Max(20f, maxSpeedKmh / 3.6f);
+
+        return new GameProfile(
+            Id: $"mame_{normFamily}",
+            DisplayName: $"MAME: {shortTitle}",
+            Genre: genre,
+            ProcessNames: normFamily == "outrun" ? ["mame", "mame64", "cannonball"] : ["mame", "mame64"],
+            RecommendedSource: isGround ? TelemetrySourceMode.MameHybridRacing : TelemetrySourceMode.MameTcpHook,
+            DefaultBaseOffsetHex: "0x00000000",
+            DefaultPointerOffsetsHex: "",
+            SwapXZAxes: false,
+            UseSpaceRollFolding: !isGround,
+            DefaultMaxPitchDeg: genre switch { GameGenre.CombatJet => 28f, GameGenre.SpaceFlight => 25f, GameGenre.ArcadeMotorcycle => 16f, _ => 14f },
+            DefaultMaxRollDeg: genre switch { GameGenre.CombatJet => 30f, GameGenre.SpaceFlight => 26f, GameGenre.ArcadeMotorcycle => 28f, _ => 20f },
+            DefaultMaxGClamp: genre == GameGenre.CombatJet ? 2.6f : 2.2f,
+            HookNotes: isGround
+                ? $"Dedicated per-game MAME profile for {shortTitle} (ROM: {normFamily}). Auto-selected via MAME Lua v3.5.0 with independent Motion, Simagic Wheel/Pedals FFB, Controller & ButtKicker settings."
+                : $"Dedicated per-game MAME profile for {shortTitle} (ROM: {normFamily}). Auto-selected via MAME Lua v3.5.0 with independent Motion, MOZA AB9/VKB STECS FFB, Controller & ButtKicker settings.",
+            Vehicles:
+            [
+                new VehiclePreset(vehicleName, $"mame_{normFamily}", genre, maxSpeedMps, maxSpeedMps * 1.15f, isGround ? 18f : 34f, isGround ? 26f : 68f, isGround ? 14f : 108f, isBike ? 30f : (isGround ? 20f : 210f), isGround ? 64f : 78f, 7.2f, maxRpm, maxGears)
+            ],
+            ConnectionOptions: isGround ? MameRacingConnectionOptions : MameFlightConnectionOptions)
+        {
+            WindowTitleKeywords = titleKeywords,
+            MameRomFamily = normFamily
+        };
+    }
+
+    /// <summary>
+    /// Cleans a raw MAME system description (e.g. "Out Run (sitdown/upright, Rev B)" -> "Out Run")
+    /// for human-readable per-game profile display names.
+    /// </summary>
+    public static string CleanMameGameTitle(string? rawGameName, string fallbackRom)
+    {
+        if (!string.IsNullOrWhiteSpace(rawGameName))
+        {
+            string cleaned = rawGameName.Trim();
+            int parenIdx = cleaned.IndexOf('(');
+            if (parenIdx > 2)
+                cleaned = cleaned[..parenIdx].Trim();
+            cleaned = cleaned.TrimEnd('-', ':', '/', ' ');
+            if (!string.IsNullOrWhiteSpace(cleaned))
+                return cleaned;
+        }
+
+        string fb = (fallbackRom ?? string.Empty).Trim();
+        return string.IsNullOrEmpty(fb) ? "Arcade Game" : fb;
+    }
+
+    /// <summary>
+    /// Builds a first-class per-game <see cref="GameProfile"/> for any unlisted MAME ROM detected at runtime
+    /// so its Motion, FFB, Controller, and ButtKicker settings are saved independently.
+    /// </summary>
+    public static GameProfile CreateDynamicMameGameProfile(string romFamily, string? rawGameName, GameGenre genre)
+    {
+        string normFamily = SanitizeMameProfileToken(romFamily);
+        string cleanTitle = CleanMameGameTitle(rawGameName, normFamily);
+        var romInfo = Sources.MameRomCatalog.Resolve(normFamily, null);
+        float maxSpeedKmh = romInfo.MaxSpeedKmh > 0f ? romInfo.MaxSpeedKmh : (genre.IsGroundVehicle() ? 280f : 900f);
+        float maxRpm = romInfo.MaxRpm > 0f ? romInfo.MaxRpm : (genre == GameGenre.ArcadeMotorcycle ? 12500f : 9000f);
+        int maxGears = System.Math.Max(1, romInfo.DefaultGears);
+        return CreateBuiltInMameProfile(normFamily, cleanTitle, genre, cleanTitle, maxSpeedKmh, maxRpm, maxGears, ["MAME", cleanTitle]);
+    }
+
+    /// <summary>
+    /// Resolves a running MAME ROM (with optional <paramref name="parentRom"/>, official <paramref name="gameName"/>,
+    /// and Lua <paramref name="genreOverride"/>) to its dedicated per-game <see cref="GameProfile"/>.
+    /// Matches built-in MAME profiles first, then <paramref name="customProfiles"/>, and otherwise creates a new
+    /// dedicated profile (<c>mame_&lt;romFamily&gt;</c>) ready for independent per-game tuning &amp; autosave.
+    /// </summary>
+    public static GameProfile ResolveMameGameProfile(
+        string? romName,
+        string? parentRom = null,
+        string? gameName = null,
+        GameGenre? genreOverride = null,
+        IEnumerable<GameProfile>? customProfiles = null)
+    {
+        string rawRom = (romName ?? string.Empty).Trim().ToLowerInvariant();
+        string rawParent = (parentRom ?? string.Empty).Trim().ToLowerInvariant();
+
+        // 1. Resolve canonical ROM family via catalog (checking direct ROM first, then clone parent ROM)
+        var resolvedInfo = Sources.MameRomCatalog.Resolve(rawRom, null);
+        bool knownDirect = Sources.MameRomCatalog.Entries.Any(e =>
+            e.RomFamily.Equals(resolvedInfo.RomFamily, StringComparison.OrdinalIgnoreCase));
+        if (!knownDirect && !string.IsNullOrEmpty(rawParent))
+        {
+            var parentInfo = Sources.MameRomCatalog.Resolve(rawParent, null);
+            if (Sources.MameRomCatalog.Entries.Any(e =>
+                e.RomFamily.Equals(parentInfo.RomFamily, StringComparison.OrdinalIgnoreCase)))
+            {
+                resolvedInfo = parentInfo;
+            }
+        }
+
+        string canonicalFamily = !string.IsNullOrWhiteSpace(resolvedInfo.RomFamily) &&
+                                 !resolvedInfo.RomFamily.Equals("generic", StringComparison.OrdinalIgnoreCase)
+            ? resolvedInfo.RomFamily
+            : SanitizeMameProfileToken(!string.IsNullOrEmpty(rawParent) ? rawParent : rawRom);
+
+        if (string.IsNullOrEmpty(canonicalFamily))
+        {
+            GameGenre fallbackGenre = genreOverride ?? GameGenre.ArcadeRacing;
+            return GetById(fallbackGenre.IsGroundVehicle() ? AppConfig.MameGameId : AppConfig.MameFlightGameId);
+        }
+
+        // 2. Match built-in dedicated MAME game profile by MameRomFamily or Id ("mame_<family>")
+        string targetId = $"mame_{canonicalFamily}";
+        var builtIn = Profiles.FirstOrDefault(p =>
+            (!string.IsNullOrEmpty(p.MameRomFamily) && p.MameRomFamily.Equals(canonicalFamily, StringComparison.OrdinalIgnoreCase)) ||
+            p.Id.Equals(targetId, StringComparison.OrdinalIgnoreCase));
+        if (builtIn != null)
+            return builtIn;
+
+        // 3. Match existing custom dynamically created MAME profile
+        if (customProfiles != null)
+        {
+            var custom = customProfiles.FirstOrDefault(p =>
+                (!string.IsNullOrEmpty(p.MameRomFamily) && p.MameRomFamily.Equals(canonicalFamily, StringComparison.OrdinalIgnoreCase)) ||
+                p.Id.Equals(targetId, StringComparison.OrdinalIgnoreCase));
+            if (custom != null)
+                return custom;
+        }
+
+        // 4. Create a brand-new first-class profile for this unlisted MAME game
+        GameGenre effectiveGenre = genreOverride ?? resolvedInfo.Genre;
+        string displayTitle = !string.IsNullOrWhiteSpace(gameName)
+            ? gameName
+            : (knownDirect ? resolvedInfo.DisplayName : canonicalFamily);
+        return CreateDynamicMameGameProfile(canonicalFamily, displayTitle, effectiveGenre);
+    }
+
+    private static string SanitizeMameProfileToken(string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+            return string.Empty;
+
+        var sb = new System.Text.StringBuilder(token.Length);
+        foreach (char c in token.Trim().ToLowerInvariant())
+        {
+            if (char.IsLetterOrDigit(c) || c == '_')
+                sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    public static GameProfile GetById(string? id, IEnumerable<GameProfile>? extraProfiles = null)
+    {
+        if (!string.IsNullOrWhiteSpace(id))
+        {
+            var found = Profiles.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (found != null)
+                return found;
+
+            if (extraProfiles != null)
+            {
+                var extra = extraProfiles.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+                if (extra != null)
+                    return extra;
+            }
+        }
+        return Profiles[0];
+    }
 
     /// <summary>
     /// Matches a sequence of active OS process names (foreground process first if available)

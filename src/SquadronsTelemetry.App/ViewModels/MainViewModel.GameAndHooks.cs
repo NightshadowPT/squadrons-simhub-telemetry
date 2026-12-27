@@ -16,8 +16,21 @@ public sealed partial class MainViewModel
         private set { _perShipAutosaveStatus = value; OnPropertyChanged(); }
     }
 
-    // ── Game Selection (1:1 Tied to Game's Valid Hook + Per-Game / Per-ROM Tuning Switch) ─
-    public IReadOnlyList<GameProfile> GameProfiles => GameProfileCatalog.Profiles;
+    // ── Game Selection (1:1 Tied to Game's Valid Hook + Per-Game / Per-MAME-Game Tuning Switch) ─
+    public ObservableCollection<GameProfile> GameProfiles => _gameProfiles;
+
+    public bool AutoSwitchRunningGame
+    {
+        get => Config.AutoSwitchRunningGame;
+        set
+        {
+            if (Config.AutoSwitchRunningGame == value)
+                return;
+            Config.AutoSwitchRunningGame = value;
+            OnPropertyChanged();
+            ScheduleDebouncedAutosave();
+        }
+    }
 
     public GameProfile SelectedGameProfile
     {
@@ -403,78 +416,95 @@ public sealed partial class MainViewModel
         _ => genre.ToDisplayName()
     };
 
+    private GameProfile ResolveOrRegisterMameProfile(
+        string? romName,
+        string? parentRom,
+        string? gameName,
+        GameGenre genre)
+    {
+        var resolved = GameProfileCatalog.ResolveMameGameProfile(
+            romName,
+            parentRom,
+            gameName,
+            genre,
+            _gameProfiles);
+
+        var existing = _gameProfiles.FirstOrDefault(p => p.Id.Equals(resolved.Id, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+            return existing;
+
+        // Register brand-new unlisted MAME game in dropdown & persist so it remains selectable across restarts
+        _gameProfiles.Add(resolved);
+        if (!Config.CustomMameGames.Any(c => c != null && c.Id.Equals(resolved.Id, StringComparison.OrdinalIgnoreCase)))
+        {
+            Config.CustomMameGames.Add(new CustomMameGameEntry
+            {
+                Id = resolved.Id,
+                RomFamily = resolved.MameRomFamily,
+                DisplayName = GameProfileCatalog.CleanMameGameTitle(gameName, resolved.MameRomFamily),
+                Genre = resolved.Genre
+            });
+            ScheduleDebouncedAutosave();
+        }
+
+        return resolved;
+    }
+
     private void SyncActiveMameRomTuningIfChanged()
     {
+        if (!_mameSource.IsHookConnected)
+        {
+            _lastAutoSelectedMameProfileId = null;
+            return;
+        }
+
         if (!AppConfig.IsMameGameId(_selectedGameProfile.Id) ||
-            !UsesMameBridge(_selectedConnectionOption.Mode) ||
-            !_mameSource.IsHookConnected)
+            !UsesMameBridge(_selectedConnectionOption.Mode))
         {
             return;
+        }
+
+        string activeRom = _mameSource.ActiveRomName;
+        if (string.IsNullOrWhiteSpace(activeRom) ||
+            activeRom.StartsWith("Waiting", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        GameProfile targetProfile = ResolveOrRegisterMameProfile(
+            activeRom,
+            _mameSource.ActiveParentRom,
+            _mameSource.ActiveGameName,
+            _mameSource.ActiveRomGenre);
+
+        // Auto-select this MAME game's own dedicated first-class profile whenever a new ROM connects or changes.
+        // Using _lastAutoSelectedMameProfileId avoids fighting the user if they manually choose a different profile while the same ROM stays open.
+        if (!string.Equals(targetProfile.Id, _lastAutoSelectedMameProfileId, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastAutoSelectedMameProfileId = targetProfile.Id;
+            bool shouldAutoSelect = Config.AutoSwitchRunningGame || AppConfig.IsGenericMameGameId(_selectedGameProfile.Id);
+            if (shouldAutoSelect &&
+                !string.Equals(_selectedGameProfile.Id, targetProfile.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedGameProfile = targetProfile;
+                string reportedTitle = !string.IsNullOrWhiteSpace(_mameSource.ActiveGameName)
+                    ? _mameSource.ActiveGameName
+                    : targetProfile.DisplayName;
+                SaveBanner = $"MAME Auto-Selected Profile: {targetProfile.DisplayName} (ROM: {activeRom} — {reportedTitle})";
+                return;
+            }
         }
 
         string newRomFamily = _mameSource.ActiveRomFamily;
-        if (string.IsNullOrWhiteSpace(newRomFamily) ||
-            string.Equals(newRomFamily, _activeMameRomFamily, StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(newRomFamily) &&
+            !string.Equals(newRomFamily, _activeMameRomFamily, StringComparison.OrdinalIgnoreCase))
         {
-            return;
+            _activeMameRomFamily = newRomFamily;
+            TuningAutosaveStatus = $"Per-Game Tuning Active: {_selectedGameProfile.DisplayName} (ROM: {activeRom})";
+            OnPropertyChanged(nameof(ActiveConnectionSummary));
+            OnPropertyChanged(nameof(MameActiveRomName));
+            OnPropertyChanged(nameof(MameActiveVehicleName));
         }
-
-        string outgoingKey = GetActiveTuningProfileKey();
-        string newKey = AppConfig.BuildMameRomProfileKey(newRomFamily);
-        GameGenre romGenre = _mameSource.ActiveRomGenre;
-        var romInfo = MameRomCatalog.Resolve(_mameSource.ActiveRomName, null);
-        string displayLabel = !string.IsNullOrWhiteSpace(_mameSource.ActiveVehicleName) &&
-                              !string.Equals(_mameSource.ActiveVehicleName, "None", StringComparison.OrdinalIgnoreCase)
-            ? _mameSource.ActiveVehicleName
-            : romInfo.DisplayName;
-
-        bool restored;
-        _suppressTuningAutosave = true;
-        try
-        {
-            restored = Config.SwitchMameRomTuningProfile(
-                outgoingKey,
-                newRomFamily,
-                romGenre,
-                saveOutgoing: true);
-        }
-        finally
-        {
-            _suppressTuningAutosave = false;
-        }
-
-        _activeMameRomFamily = newRomFamily;
-        _activeTuningProfileKey = newKey;
-
-        _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
-        UpdateForegroundFocusCache(force: true);
-
-        _autosaveDirty = false;
-        _autosaveDeadlineUtc = DateTime.MaxValue;
-        Config.SaveActiveGameTuningProfile(_activeTuningProfileKey, displayLabel);
-        Config.Save(_configPath);
-
-        TuningAutosaveStatus = restored
-            ? $"Per-ROM Tuning Active: {displayLabel} ({newKey}) — Loaded"
-            : $"Per-ROM Tuning Active: {displayLabel} ({newKey})";
-
-        SaveBanner = $"MAME ROM Active: {displayLabel} [{FormatGenreFriendlyName(romGenre)}] → {newKey}";
-
-        OnPropertyChanged(nameof(Config));
-        OnPropertyChanged(nameof(IsIdleStandbyEnabled));
-        OnPropertyChanged(nameof(IsSingleUnderSeatLayout));
-        OnPropertyChanged(nameof(ButtKickerLayoutHintText));
-        OnPropertyChanged(nameof(OutputGateLiveReadout));
-        OnPropertyChanged(nameof(ImpactShieldRegionSummary));
-        OnPropertyChanged(nameof(UseManualMotionHotkey));
-        OnPropertyChanged(nameof(IsManualHotkeyMode));
-        OnPropertyChanged(nameof(IsManualMotionActive));
-        OnPropertyChanged(nameof(MotionToggleBindButtonText));
-        OnPropertyChanged(nameof(ManualMotionStatusBadgeText));
-        OnPropertyChanged(nameof(ManualMotionStatusLevel));
-        OnPropertyChanged(nameof(PauseSyncActive));
-        OnPropertyChanged(nameof(PauseSyncButtonText));
-        NotifyContextAwarePanelsAndLabels();
     }
 
     // ── Vehicle Presets & Controller Axis Labels ──────────────────────────────

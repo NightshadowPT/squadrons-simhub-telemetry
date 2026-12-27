@@ -697,7 +697,7 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.Equal(0.88f, cfg.Tuning.HapticsStrength, 3);
         Assert.False(cfg.Tuning.UseSpaceRollFolding);
         Assert.Equal(14f, cfg.Tuning.MaxPitchAngleDeg);
-        Assert.Equal(16f, cfg.Tuning.MaxRollAngleDeg);
+        Assert.Equal(20f, cfg.Tuning.MaxRollAngleDeg);
         cfg.Tuning.MasterGain = 0.41f;
         cfg.Tuning.RoadRumbleStrength = 1.35f;
 
@@ -900,12 +900,12 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.True(File.Exists(manifestPath));
         Assert.True(Directory.Exists(gamesDir));
 
-        // Verify plugin.json version == "3.4.0"
+        // Verify plugin.json version == "3.5.0"
         using (var doc = JsonDocument.Parse(File.ReadAllText(manifestPath)))
         {
             var plugin = doc.RootElement.GetProperty("plugin");
             Assert.Equal("simhub_bridge", plugin.GetProperty("name").GetString());
-            Assert.Equal("3.4.0", plugin.GetProperty("version").GetString());
+            Assert.Equal("3.5.0", plugin.GetProperty("version").GetString());
         }
 
         // Verify exact 9 modular adapters exist and have verified MAME driver tags/outputs/shares
@@ -930,7 +930,10 @@ public sealed class MameMultiGenreScalabilityTests
 
         // Audit init.lua + all 9 games/*.lua for zero unverified 68k workram guesses, non-blocking listening socket, & MAME 0.251 compatibility
         string initContent = File.ReadAllText(initPath);
-        Assert.Contains("3.4.0", initContent);
+        Assert.Contains("3.5.0", initContent);
+        Assert.Contains("\"game_name\":\"%s\"", initContent);
+        Assert.Contains("\"parent_rom\":\"%s\"", initContent);
+        Assert.Contains("sys.description", initContent);
         Assert.Contains("read_port_analog", initContent);
         Assert.Contains("share_u16", initContent);
         Assert.Contains("cpu_u8", initContent);

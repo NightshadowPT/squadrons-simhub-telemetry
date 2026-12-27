@@ -62,6 +62,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private CancellationTokenSource? _scanCts;
     private List<MatrixCandidate> _rawCandidates = new();
+    private readonly ObservableCollection<GameProfile> _gameProfiles = new();
     private GameProfile _selectedGameProfile;
     private GameConnectionOption _selectedConnectionOption;
     private bool _isTestRigMode;
@@ -70,6 +71,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private DateTime _lastHealthCheckUtc = DateTime.MinValue;
     private DateTime _lastGameDetectUtc = DateTime.MinValue;
     private string? _lastAutoDetectedGameId;
+    private string? _lastAutoSelectedMameProfileId;
     private SimHubHealthReport _simHubHealth;
     private MameConfigurationReport _mameHealth;
     private bool _suppressHotasAutosave;
@@ -142,13 +144,25 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.SimHub.DefinitionFilePath = SimHubInstallerService.ResolveCurrentBundledSimDefPath(Config.SimHub.DefinitionFilePath);
         LoadSignaturesFromSimDef();
 
+        // Populate selectable game catalog: all built-in games (incl. dedicated MAME game profiles) + persisted custom MAME games
+        foreach (var builtIn in GameProfileCatalog.Profiles)
+            _gameProfiles.Add(builtIn);
+        foreach (var custom in Config.CustomMameGames)
+        {
+            if (custom == null || string.IsNullOrWhiteSpace(custom.RomFamily))
+                continue;
+            var profile = GameProfileCatalog.CreateDynamicMameGameProfile(custom.RomFamily, custom.DisplayName, custom.Genre);
+            if (!_gameProfiles.Any(p => p.Id.Equals(profile.Id, StringComparison.OrdinalIgnoreCase)))
+                _gameProfiles.Add(profile);
+        }
+
         // Resolve saved game profile (defaults cleanly to Profiles[0] if unknown)
-        _selectedGameProfile = GameProfileCatalog.GetById(Config.ActiveGameId);
+        _selectedGameProfile = GameProfileCatalog.GetById(Config.ActiveGameId, _gameProfiles);
         Config.ActiveGameId = _selectedGameProfile.Id;
         _activeTuningProfileKey = _selectedGameProfile.Id;
         if (AppConfig.IsMameGameId(_selectedGameProfile.Id) && Config.PerGameTuningProfiles.ContainsKey(_selectedGameProfile.Id))
         {
-            // Restore saved base MAME profile tuning so a prior session's per-ROM tuning cannot overwrite base defaults
+            // Restore saved per-game MAME profile tuning cleanly
             Config.SwitchGameTuningProfile(string.Empty, _selectedGameProfile.Id, saveOutgoing: false);
         }
         else if (!Config.PerGameTuningProfiles.ContainsKey(_selectedGameProfile.Id))
@@ -342,7 +356,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.3";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.4";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -1526,7 +1540,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             if (!alreadyInMatchingMameProfile &&
                 !string.Equals(_selectedGameProfile.Id, runningGameId, StringComparison.OrdinalIgnoreCase))
             {
-                SelectedGameProfile = GameProfileCatalog.GetById(runningGameId);
+                GameProfile targetProfile = (AppConfig.IsMameGameId(runningGameId) && _mameSource.IsHookConnected)
+                    ? ResolveOrRegisterMameProfile(_mameSource.ActiveRomName, _mameSource.ActiveParentRom, _mameSource.ActiveGameName, _mameSource.ActiveRomGenre)
+                    : GameProfileCatalog.GetById(runningGameId, _gameProfiles);
+
+                SelectedGameProfile = targetProfile;
                 SaveBanner = $"Auto-detected running game: {_selectedGameProfile.DisplayName} (motion safely stopped)";
             }
         }

@@ -1,5 +1,5 @@
 -- ============================================================================
--- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.4.0)
+-- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.5.0)
 -- Works on stock MAME (0.240 - 0.290+, Windows & Linux) with zero patches or DLLs.
 -- Streams 60 Hz v3 multi-genre JSON telemetry over a 100% NON-BLOCKING local TCP
 -- listening socket (127.0.0.1:20791-20794) so MAME NEVER hangs or stutters even when
@@ -9,6 +9,7 @@
 --   - Thin core router + zero-allocation ctx helper API + universal fallback (this file)
 --   - Per-cabinet verified adapters in games/*.lua loaded via pcall(loadfile, ...)
 --   - Longest-prefix ROM matching across Racing, Motorcycle, Combat Jet & Space cabs
+--   - Emits exact MAME game_name, rom & parent_rom so Motion Forge auto-selects each game's profile
 --   - Uses ONLY verified MAME ioport tags, outputs, HUD memory shares, & sound CPU channels
 --     (ZERO unverified 68000 workram guesses)
 --
@@ -19,7 +20,7 @@
 
 local exports = {
     name = "simhub_bridge",
-    version = "3.4.0",
+    version = "3.5.0",
     description = "Streams MAME multi-genre arcade telemetry to Motion Forge",
     license = "MIT",
     author = "Motion Forge",
@@ -500,6 +501,8 @@ function simhub_bridge.startplugin()
 
     local rom_name = ""
     local rom_lower = ""
+    local game_name = ""
+    local parent_rom = ""
     local active_adapter = universal_adapter
     local adapter_state = {}
     local inputs_summary = "none"
@@ -976,7 +979,7 @@ function simhub_bridge.startplugin()
         end
 
         return string.format(
-            '{"adapter":"%s","genre":"%s","rom":"%s","inputs":"%s","in_game":%s,"paused":%s,'
+            '{"adapter":"%s","genre":"%s","rom":"%s","parent_rom":"%s","game_name":"%s","inputs":"%s","in_game":%s,"paused":%s,'
                 .. '"speed":%.4f,"curvature":%.4f,"slope":%.4f,"offroad_flag":%d,"crash_flag":%d,"gear_high":%d,'
                 .. '"speed_kmh":%.2f,"speed_norm":%.4f,"rpm_norm":%.4f,'
                 .. '"steer":%.4f,"throttle":%.4f,"brake":%.4f,"road_curve":%.4f,"gear":"%s",'
@@ -988,6 +991,8 @@ function simhub_bridge.startplugin()
             adapter_id,
             genre,
             rom_name,
+            parent_rom,
+            game_name,
             inputs,
             bool_json(in_game),
             bool_json(paused),
@@ -1029,6 +1034,19 @@ function simhub_bridge.startplugin()
         reset_session_caches()
         rom_name = sanitize_json_str(emu.romname() or "unknown")
         rom_lower = string.lower(rom_name)
+        game_name = ""
+        parent_rom = ""
+        pcall(function()
+            if manager and manager.machine and manager.machine.system then
+                local sys = manager.machine.system
+                if type(sys.description) == "string" and sys.description ~= "" then
+                    game_name = sanitize_json_str(sys.description)
+                end
+                if type(sys.parent) == "string" and sys.parent ~= "" and sys.parent ~= "0" then
+                    parent_rom = sanitize_json_str(sys.parent)
+                end
+            end
+        end)
         frame_count = 0
         next_bind_frame = 0
 
@@ -1036,6 +1054,16 @@ function simhub_bridge.startplugin()
         ctx.frame = 0
 
         active_adapter = select_adapter(loaded_adapters, rom_lower)
+        if active_adapter == universal_adapter and parent_rom ~= "" then
+            active_adapter = select_adapter(loaded_adapters, string.lower(parent_rom))
+        end
+        if game_name == "" then
+            if active_adapter and active_adapter ~= universal_adapter and type(active_adapter.name) == "string" and active_adapter.name ~= "" then
+                game_name = sanitize_json_str(active_adapter.name)
+            else
+                game_name = rom_name
+            end
+        end
         local ok_d, st = pcall(active_adapter.discover, ctx)
         if ok_d and type(st) == "table" then
             adapter_state = st
@@ -1049,7 +1077,7 @@ function simhub_bridge.startplugin()
         if ensure_listener() and not client_connected and not announced_listen then
             announced_listen = true
             try_popmessage(
-                "Motion Forge v3 ready (:" .. tostring(active_listen_port) .. " | " .. rom_name .. " | " .. active_adapter.id .. ")"
+                "Motion Forge v3.5 ready (:" .. tostring(active_listen_port) .. " | " .. game_name .. " [" .. rom_name .. "] | " .. active_adapter.id .. ")"
             )
         end
     end

@@ -1478,7 +1478,7 @@ public sealed class SimHubOutputSettings : System.ComponentModel.INotifyProperty
 
 public sealed class AppConfig
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     private readonly object _saveLock = new();
 
@@ -1487,6 +1487,12 @@ public sealed class AppConfig
     public bool AutoSwitchRunningGame { get; set; } = true;
     public TelemetrySourceMode ActiveSource { get; set; } = TelemetrySourceMode.ControllerPhysics;
     public Dictionary<string, TelemetrySourceMode> PerGameConnectionModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Dynamically discovered MAME games (beyond the built-in catalog) persisted so each MAME game keeps
+    /// its own selectable profile entry in the GAME dropdown across restarts.
+    /// </summary>
+    public List<CustomMameGameEntry> CustomMameGames { get; set; } = new();
 
     /// <summary>
     /// Per-game auto-saved tuning snapshots (Motion + ButtKicker + Stick/Wheel FFB + Impact Detection) keyed by game Id.
@@ -1535,8 +1541,12 @@ public sealed class AppConfig
 
     public static bool IsMameGameId(string? gameId) =>
         !string.IsNullOrWhiteSpace(gameId) &&
-        (gameId.Equals(MameGameId, StringComparison.OrdinalIgnoreCase) ||
-         gameId.Equals(MameFlightGameId, StringComparison.OrdinalIgnoreCase));
+        gameId.Trim().StartsWith("mame_", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsGenericMameGameId(string? gameId) =>
+        !string.IsNullOrWhiteSpace(gameId) &&
+        (gameId.Trim().Equals(MameGameId, StringComparison.OrdinalIgnoreCase) ||
+         gameId.Trim().Equals(MameFlightGameId, StringComparison.OrdinalIgnoreCase));
 
     public void SaveActiveControllersProfile(string gameId)
     {
@@ -1561,6 +1571,21 @@ public sealed class AppConfig
             saved.Sanitize();
             Controllers.CopyFrom(saved);
             return true;
+        }
+
+        // First visit to a dedicated per-game MAME profile (e.g. "mame_outrun"): inherit saved generic MAME controller assignments if present
+        if (IsMameGameId(targetKey) && !IsGenericMameGameId(targetKey))
+        {
+            string romToken = targetKey["mame_".Length..];
+            var romInfo = Sources.MameRomCatalog.Resolve(romToken);
+            string baseMameKey = romInfo.Genre.IsGroundVehicle() ? MameGameId : MameFlightGameId;
+            if (PerGameControllers.TryGetValue(baseMameKey, out var baseCtrl) && baseCtrl != null)
+            {
+                baseCtrl.Sanitize();
+                Controllers.CopyFrom(baseCtrl);
+                PerGameControllers[targetKey] = baseCtrl.Clone();
+                return true;
+            }
         }
 
         // First visit to this game: initialize clean genre defaults (MOZA AB9 + VKB STECS / Simagic Wheel + Pedals + Shifter)
@@ -1697,7 +1722,7 @@ public sealed class AppConfig
             default:
                 tuning.UseSpaceRollFolding = false;
                 tuning.MaxPitchAngleDeg = 14f;
-                tuning.MaxRollAngleDeg = 16f;
+                tuning.MaxRollAngleDeg = 20f;
                 tuning.MaxGForceClamp = 2.2f;
                 break;
         }
@@ -1741,8 +1766,9 @@ public sealed class AppConfig
     /// <summary>
     /// Switches active Motion, ButtKicker, Stick FFB, and Impact Detection settings between games or MAME per-ROM keys:
     /// saves <paramref name="outgoingGameId"/> first (if requested), then restores <paramref name="targetGameId"/>
-    /// if a saved profile exists. When switching to a brand-new MAME per-ROM key ("mame_arcade_racing::&lt;romFamily&gt;"),
-    /// inherits the user's saved "mame_arcade_racing" defaults (if any) and applies genre-appropriate safety limits.
+    /// if a saved profile exists. When switching to a brand-new per-game MAME profile (<c>mame_&lt;romFamily&gt;</c>
+    /// or legacy <c>mame_arcade_racing::&lt;romFamily&gt;</c>), seamlessly inherits any existing saved legacy per-ROM
+    /// or base MAME defaults and applies genre-appropriate safety limits.
     /// Returns true if an existing saved tuning profile was restored.
     /// </summary>
     public bool SwitchGameTuningProfile(string outgoingGameId, string targetGameId, bool saveOutgoing = true)
@@ -1778,6 +1804,38 @@ public sealed class AppConfig
             }
 
             var romInfo = Sources.MameRomCatalog.Resolve(romFamily);
+            ApplyGenreSafetyDefaults(Tuning, romInfo.Genre);
+        }
+        else if (IsMameGameId(targetId) && !IsGenericMameGameId(targetId))
+        {
+            // Dedicated first-class per-game MAME profile (e.g. "mame_outrun"):
+            // 1. Check if a legacy "mame_arcade_racing::<romFamily>" profile was saved previously -> migrate cleanly!
+            string romToken = targetId["mame_".Length..];
+            string legacyRomKey = BuildMameRomProfileKey(romToken);
+            if (PerGameTuningProfiles.TryGetValue(legacyRomKey, out var legacySaved))
+            {
+                if (legacySaved.Tuning != null)
+                    Tuning.CopyFrom(legacySaved.Tuning);
+                if (legacySaved.StickFfb != null)
+                    StickFfb.CopyFrom(legacySaved.StickFfb);
+                if (legacySaved.Impact != null)
+                    Impact.CopyFrom(legacySaved.Impact);
+                return true;
+            }
+
+            // 2. Otherwise inherit from the matching generic MAME base profile (Racing vs Flight) if saved, then apply genre safety defaults
+            var romInfo = Sources.MameRomCatalog.Resolve(romToken);
+            string baseMameKey = romInfo.Genre.IsGroundVehicle() ? MameGameId : MameFlightGameId;
+            if (PerGameTuningProfiles.TryGetValue(baseMameKey, out var baseMame))
+            {
+                if (baseMame.Tuning != null)
+                    Tuning.CopyFrom(baseMame.Tuning);
+                if (baseMame.StickFfb != null)
+                    StickFfb.CopyFrom(baseMame.StickFfb);
+                if (baseMame.Impact != null)
+                    Impact.CopyFrom(baseMame.Impact);
+            }
+
             ApplyGenreSafetyDefaults(Tuning, romInfo.Genre);
         }
 
@@ -2152,6 +2210,7 @@ public sealed class AppConfig
                 cfg.Controllers ??= new ControllerAssignmentSettings();
                 cfg.Controllers.Sanitize();
 
+                cfg.CustomMameGames ??= new();
                 cfg.PerShipHotasProfiles = new Dictionary<string, HotasBindingSettings>(
                     cfg.PerShipHotasProfiles ?? new(), StringComparer.OrdinalIgnoreCase);
                 cfg.PerGameLastShipPreset = new Dictionary<string, string>(
@@ -2170,6 +2229,8 @@ public sealed class AppConfig
                     cfg.ApplyV27RgoDefaultsMigration();
                 if (cfg.ConfigSchemaVersion < 3)
                     cfg.ApplyV225RacingFfbDefaultsMigration();
+                if (cfg.ConfigSchemaVersion < 4)
+                    cfg.AutoSwitchRunningGame = true;
 
                 cfg.ConfigSchemaVersion = CurrentSchemaVersion;
                 cfg.SanitizeSafetyBounds();
@@ -2271,4 +2332,16 @@ public sealed class AppConfig
             File.Move(tempPath, path, overwrite: true);
         }
     }
+}
+
+/// <summary>
+/// Persisted descriptor for a dynamically discovered MAME game (beyond the built-in catalog)
+/// so its dedicated per-game profile remains selectable in the GAME dropdown across restarts.
+/// </summary>
+public sealed class CustomMameGameEntry
+{
+    public string Id { get; set; } = string.Empty;
+    public string RomFamily { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public GameGenre Genre { get; set; } = GameGenre.ArcadeRacing;
 }
