@@ -121,11 +121,11 @@
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="READINESS:" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
 
-                        <!-- Pill 1: SimHub -> Tab 4 (index 3) -->
+                        <!-- Pill 1: SimHub -> Tab 5 (index 4) -->
                         <Button Style="{StaticResource ReadinessPillButton}"
                                 Command="{Binding OpenSimHubTabCommand}"
                                 Margin="0,0,8,0"
-                                ToolTip="Click to open Tab 4: Configure Applications">
+                                ToolTip="Click to open Tab 5: Configure Applications">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Ellipse.Style>
@@ -146,11 +146,11 @@
                             </StackPanel>
                         </Button>
 
-                        <!-- Pill 2: Controls -> Tab 2 (index 1) -->
+                        <!-- Pill 2: Controls -> Tab 3 (index 2) -->
                         <Button Style="{StaticResource ReadinessPillButton}"
-                                Command="{Binding OpenGameSetupTabCommand}"
+                                Command="{Binding OpenControllersTabCommand}"
                                 Margin="0,0,8,0"
-                                ToolTip="Click to open Tab 2: Game Setup &amp; Controls">
+                                ToolTip="Click to open Tab 3: Controllers (Flight Stick/Throttle &amp; Wheel/Pedals/Shifter)">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Ellipse.Style>
@@ -242,7 +242,7 @@
             </StackPanel>
         </Border>
 
-        <!-- ═══ MODULAR 4-TAB WORKSPACE ══════════════════════════════════════════ -->
+        <!-- ═══ MODULAR 5-TAB WORKSPACE ══════════════════════════════════════════ -->
         <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex}">
             <TabItem Header="1. LIVE HUD">
                 <views:LiveHudView x:Name="LiveHudTabView"/>
@@ -252,11 +252,15 @@
                 <views:GameSetupView/>
             </TabItem>
 
-            <TabItem Header="3. MOTION, FFB &amp; BUTTKICKER">
+            <TabItem Header="3. CONTROLLERS">
+                <views:ControllersView/>
+            </TabItem>
+
+            <TabItem Header="4. MOTION, FFB &amp; BUTTKICKER">
                 <views:TuningOutputsView/>
             </TabItem>
 
-            <TabItem Header="4. CONFIGURE APPLICATIONS">
+            <TabItem Header="5. CONFIGURE APPLICATIONS">
                 <views:SimHubHealthView/>
             </TabItem>
         </TabControl>

@@ -202,6 +202,15 @@ public sealed class DirectInputButtonHub : IDisposable
         }
     }
 
+    public enum ControllerHardwareRole
+    {
+        FlightStick = 0,
+        FlightThrottle = 1,
+        RacingWheel = 2,
+        RacingPedals = 3,
+        RacingShifter = 4
+    }
+
     public readonly record struct CapturedDeviceAxis(
         string DeviceGuid,
         string DeviceName,
@@ -210,8 +219,133 @@ public sealed class DirectInputButtonHub : IDisposable
     private Dictionary<string, int[]>? _axisCaptureBaselines;
 
     /// <summary>
+    /// Returns clean deduplicated product names of all currently connected DirectInput controllers.
+    /// </summary>
+    public IReadOnlyList<string> EnumerateProductNames()
+    {
+        var list = new List<string>();
+        lock (_lock)
+        {
+            if (_disposed)
+                return list;
+            RefreshDevicesLocked(forceReapplyCoopLevel: false);
+            foreach (var d in _devices)
+            {
+                if (!string.IsNullOrWhiteSpace(d.ProductName) &&
+                    !list.Contains(d.ProductName, StringComparer.OrdinalIgnoreCase))
+                {
+                    list.Add(d.ProductName);
+                }
+            }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Resolves the best matching connected DirectInput controller for a user's selection or Auto role preference
+    /// (MOZA AB9, VKB STECS, Simagic Wheel, Simagic Pedals, Simagic Shifter). Returns null if none match or disabled.
+    /// </summary>
+    public string? ResolveControllerName(string? selection, ControllerHardwareRole role)
+    {
+        if (ControllerAssignmentSettings.IsDisabledSelection(selection))
+            return null;
+
+        lock (_lock)
+        {
+            if (_disposed || _devices.Count == 0)
+                return null;
+            return FindDeviceForRoleLocked(selection, role)?.ProductName;
+        }
+    }
+
+    /// <summary>
+    /// Reads a signed -1..+1 axis value from a controller matched by explicit selection or hardware role.
+    /// </summary>
+    public bool TryGetSignedAxisForRole(string? selection, ControllerHardwareRole role, int axisIndex, out float valueSigned, out string resolvedName)
+    {
+        valueSigned = 0f;
+        resolvedName = string.Empty;
+        if (axisIndex < 0 || axisIndex >= AxisCount || ControllerAssignmentSettings.IsDisabledSelection(selection))
+            return false;
+
+        lock (_lock)
+        {
+            if (_disposed || _devices.Count == 0)
+                return false;
+
+            DeviceEntry? match = FindDeviceForRoleLocked(selection, role);
+            if (match == null || !match.IsValid)
+                return false;
+
+            valueSigned = System.Math.Clamp((match.Axes[axisIndex] / 32767.5f) - 1f, -1f, 1f);
+            resolvedName = match.ProductName;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Reads raw 0..65535 DirectInput axes from a controller matched by explicit selection or hardware role
+    /// (e.g., separate Simagic P1000/P2000 USB pedals).
+    /// </summary>
+    public bool TryGetRawAxesForRole(string? selection, ControllerHardwareRole role, int[] destination, out int axisCount, out string resolvedName)
+    {
+        axisCount = 0;
+        resolvedName = string.Empty;
+        if (destination.Length < AxisCount || ControllerAssignmentSettings.IsDisabledSelection(selection))
+            return false;
+
+        lock (_lock)
+        {
+            if (_disposed || _devices.Count == 0)
+                return false;
+
+            DeviceEntry? match = FindDeviceForRoleLocked(selection, role);
+            if (match == null || !match.IsValid)
+                return false;
+
+            Array.Copy(match.Axes, destination, AxisCount);
+            axisCount = match.AxisCount;
+            resolvedName = match.ProductName;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Reads the first currently active digital button/gate slot (1..144) on a controller matched by role
+    /// (e.g., Simagic DS-8X / Q1S shifter gear switch or sequential paddle).
+    /// </summary>
+    public bool TryGetFirstActiveDigitalSlotForRole(string? selection, ControllerHardwareRole role, out int activeSlot, out string resolvedName)
+    {
+        activeSlot = 0;
+        resolvedName = string.Empty;
+        if (ControllerAssignmentSettings.IsDisabledSelection(selection))
+            return false;
+
+        lock (_lock)
+        {
+            if (_disposed || _devices.Count == 0)
+                return false;
+
+            DeviceEntry? match = FindDeviceForRoleLocked(selection, role);
+            if (match == null || !match.IsValid)
+                return false;
+
+            resolvedName = match.ProductName;
+            for (int i = 0; i < DigitalSlotCount; i++)
+            {
+                if (match.DigitalSlots[i])
+                {
+                    activeSlot = i + 1;
+                    return true;
+                }
+            }
+            return true; // Device is connected and valid, currently in Neutral (activeSlot == 0)
+        }
+    }
+
+    /// <summary>
     /// Reads a normalized 0..1 axis value from a bound DirectInput controller (e.g. a separate VKB STECS throttle
-    /// paired with a MOZA AB9 stick).
+    /// paired with a MOZA AB9 stick, or separate Simagic P1000/P2000 pedals).
     /// </summary>
     public bool TryGetAxisNormalized01(string? deviceGuid, string? deviceName, int axisIndex, bool invert, out float value01)
     {
@@ -232,6 +366,79 @@ public sealed class DirectInputButtonHub : IDisposable
             value01 = invert ? (1f - norm) : norm;
             return true;
         }
+    }
+
+    private DeviceEntry? FindDeviceForRoleLocked(string? selection, ControllerHardwareRole role)
+    {
+        if (ControllerAssignmentSettings.IsDisabledSelection(selection))
+            return null;
+
+        if (!ControllerAssignmentSettings.IsAutoSelection(selection))
+            return FindDeviceLocked(null, selection);
+
+        DeviceEntry? best = null;
+        int bestScore = 0;
+        foreach (var d in _devices)
+        {
+            int score = ScoreDeviceForRole(d.ProductName, d.AxisCount, d.ButtonCount, role);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = d;
+            }
+        }
+        return bestScore > 0 ? best : null;
+    }
+
+    public static int ScoreDeviceForRole(string? productName, int axisCount, int buttonCount, ControllerHardwareRole role)
+    {
+        string name = productName ?? string.Empty;
+        bool isPedals = ContainsAny(name, "p1000", "p2000", "p500", "pedal", "heusinkveld", "crp", "sr-p", "tlcm", "t-lcm", "csl pedal", "clubsport pedal");
+        bool isShifter = ContainsAny(name, "ds-8x", "ds8x", "q1s", "q1 ", "shifter", "tb-1", "tb1", "th8a", "th8s", "shh", "handbrake", "sequential");
+        bool isSimagic = ContainsAny(name, "simagic");
+        bool isWheel = !isPedals && !isShifter && (
+            isSimagic ||
+            ContainsAny(name, "alpha", "wheel", "gt neo", "gts", "fx ", "evo", "fanatec", "dd1", "dd2", "csl dd", "moza r", "r5", "r9", "r12", "r16", "r21", "g29", "g920", "g923", "t300", "t500", "t818", "ts-pc", "simucube", "asetek"));
+        bool isFlightStick = ContainsAny(name, "ab9", "ab6", "gladiator", "gunfighter", "virpil", "warthog", "f-16", "f16", "f-18", "stick", "joystick", "flight");
+        bool isThrottle = ContainsAny(name, "stecs", "throttle", "twcs", "cm3", "orion", "x56 throttle", "x52 throttle", "warthog throttle");
+
+        return role switch
+        {
+            ControllerHardwareRole.FlightStick =>
+                ContainsAny(name, "ab9") ? 120 :
+                (ContainsAny(name, "ab6", "moza") && !ContainsAny(name, "moza r", "wheel", "pedal")) ? 105 :
+                (isFlightStick && !isThrottle && !isWheel && !isPedals && !isShifter) ? 80 : 0,
+
+            ControllerHardwareRole.FlightThrottle =>
+                ContainsAny(name, "stecs") ? 120 :
+                isThrottle ? 95 : 0,
+
+            ControllerHardwareRole.RacingWheel =>
+                (isSimagic && !isPedals && !isShifter) ? 120 :
+                (isWheel && !isFlightStick && !isThrottle) ? 90 : 0,
+
+            ControllerHardwareRole.RacingPedals =>
+                (isSimagic && isPedals) || ContainsAny(name, "p1000", "p2000", "p500") ? 120 :
+                isPedals ? 95 :
+                // Fallback: combined wheel+pedal base if no standalone pedals device exists
+                (isSimagic && !isShifter && axisCount >= 3) ? 35 : 0,
+
+            ControllerHardwareRole.RacingShifter =>
+                (isSimagic && isShifter) || ContainsAny(name, "ds-8x", "ds8x", "q1s") ? 120 :
+                isShifter ? 95 : 0,
+
+            _ => 0
+        };
+    }
+
+    private static bool ContainsAny(string text, params string[] keywords)
+    {
+        foreach (string kw in keywords)
+        {
+            if (text.Contains(kw, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     public void BeginAxisCapture()

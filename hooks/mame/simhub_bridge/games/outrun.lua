@@ -34,13 +34,15 @@ end
 local function decode_outrun_speed_digit(w)
     if type(w) ~= "number" then return nil end
     w = w & 0xFFFF
-    if w == 0x0000 or w == 0x8120 or w == 0x2081 then
+    if w == 0x0000 or w == 0x0020 or w == 0x2000 or w == 0x8120 or w == 0x2081 or ((w & 0x80FF) == 0x8020) then
         return -1 -- blank leading digit
     end
     local v = w
     if v < 0x8C60 or v > 0x8C73 then
         local sw = ((w & 0xFF) << 8) | ((w >> 8) & 0xFF)
         if sw >= 0x8C60 and sw <= 0x8C73 then
+            v = sw
+        elseif (v & 0x8000) == 0 and (sw & 0x8000) ~= 0 then
             v = sw
         end
     end
@@ -50,6 +52,16 @@ local function decode_outrun_speed_digit(w)
             return d
         end
     end
+    -- Palette-tolerant fallback: priority bit set + OutRun digit tile index 0x60..0x73 (even step)
+    if (v & 0x8000) ~= 0 then
+        local tile = v & 0x01FF
+        if tile >= 0x60 and tile <= 0x73 and ((tile & 1) == 0) then
+            local d = (tile - 0x60) >> 1
+            if d >= 0 and d <= 9 then
+                return d
+            end
+        end
+    end
     return nil
 end
 
@@ -57,14 +69,14 @@ local function is_rev_tile(w)
     if type(w) ~= "number" then return false, false end
     w = w & 0xFFFF
     local v = w
-    if (v & 0xF000) ~= 0x8000 then
+    if (v & 0x8000) == 0 then
         local sw = ((w & 0xFF) << 8) | ((w >> 8) & 0xFF)
-        if (sw & 0xF000) == 0x8000 then
+        if (sw & 0x8000) ~= 0 then
             v = sw
         end
     end
     local lo = v & 0xFF
-    if (v & 0xF000) == 0x8000 then
+    if (v & 0x8000) ~= 0 then
         if lo == 0xFD or lo == 0xFE then
             return true, true
         elseif lo == 0x20 then
@@ -74,14 +86,26 @@ local function is_rev_tile(w)
     return false, false
 end
 
-local function read_outrun_hud(ctx)
-    if not ctx.share_u16 then
-        return false, -1.0, -1.0, false
+local function read_textram_u16(ctx, st, offset)
+    if st.has_textram and ctx.share_u16 then
+        local w = ctx.share_u16(":textram", offset)
+        if w ~= nil then
+            return normalize_tile16(w)
+        end
     end
+    if st.has_maincpu and ctx.cpu_u16 then
+        local w = ctx.cpu_u16(":maincpu", "program", 0x110000 + offset)
+        if w ~= nil then
+            return normalize_tile16(w)
+        end
+    end
+    return nil
+end
 
-    local w3 = normalize_tile16(ctx.share_u16(":textram", 0xCB6))
-    local w2 = normalize_tile16(ctx.share_u16(":textram", 0xCB8))
-    local w1 = normalize_tile16(ctx.share_u16(":textram", 0xCBA))
+local function read_outrun_hud(ctx, st)
+    local w3 = read_textram_u16(ctx, st, 0xCB6)
+    local w2 = read_textram_u16(ctx, st, 0xCB8)
+    local w1 = read_textram_u16(ctx, st, 0xCBA)
     if w1 == nil then
         return false, -1.0, -1.0, false
     end
@@ -94,7 +118,7 @@ local function read_outrun_hud(ctx)
     local rev_valid_cells = 0
     local rev_lit_cells = 0
     for i = 0, 19 do
-        local rw = ctx.share_u16(":textram", 0xDB4 + i * 2)
+        local rw = read_textram_u16(ctx, st, 0xDB4 + i * 2)
         local valid, lit = is_rev_tile(rw)
         if valid then
             rev_valid_cells = rev_valid_cells + 1
@@ -104,7 +128,7 @@ local function read_outrun_hud(ctx)
         end
     end
 
-    local has_rev_hud = rev_valid_cells >= 12
+    local has_rev_hud = rev_valid_cells >= 10
     local has_speed_hud = (d1 ~= nil and d1 >= 0) and (d2 ~= nil) and (d3 ~= nil)
     if not has_speed_hud then
         return false, -1.0, has_rev_hud and (rev_lit_cells / 20.0) or -1.0, has_rev_hud
@@ -118,8 +142,7 @@ local function read_outrun_hud(ctx)
     end
 
     local rpm_norm = has_rev_hud and ctx.clamp(rev_lit_cells / 20.0, 0.0, 1.0) or -1.0
-    -- In-game is strictly true when BOTH speed HUD & rev counter bar are active
-    -- (OutRun's ohud.draw_rev_counter() explicitly skips attract/title screens!)
+    -- In-game is true when rev counter bar is active or vehicle speed is live
     local in_game = has_rev_hud or (speed_kmh > 0)
     return true, speed_kmh, rpm_norm, in_game
 end
@@ -127,11 +150,13 @@ end
 function adapter.discover(ctx)
     local is_turbo = ctx.starts_with(ctx.rom, "toutrun")
     local has_textram = (not is_turbo) and (ctx.share ~= nil and ctx.share(":textram") ~= nil)
+    local has_maincpu = (not is_turbo) and (ctx.cpu_space ~= nil and ctx.cpu_space(":maincpu", "program") ~= nil)
     local has_soundcpu = (not is_turbo) and (ctx.cpu_space ~= nil and ctx.cpu_space(":soundcpu", "program") ~= nil)
 
     local st = {
         is_turbo = is_turbo,
         has_textram = has_textram,
+        has_maincpu = has_maincpu,
         has_soundcpu = has_soundcpu,
         has_steer = ctx.port(":ADC.0") ~= nil,
         has_gas = ctx.port(":ADC.1") ~= nil,
@@ -154,11 +179,14 @@ function adapter.discover(ctx)
         crash_env = 0.0,
         prev_z80_crash = false,
         saw_live_hud = false,
+        hud_missing_frames = 0,
+        last_hud_speed_kmh = 0.0,
+        last_hud_rpm_norm = -1.0,
         inputs = "none"
     }
 
     local bound = {}
-    if has_textram then table.insert(bound, "hud_speed") end
+    if has_textram or has_maincpu then table.insert(bound, "hud_speed") end
     if has_soundcpu then table.insert(bound, "z80_skid_crash") end
     if st.has_service then table.insert(bound, "gear(tog)") end
     if st.has_steer or st.f_steer then table.insert(bound, "steer") end
@@ -245,19 +273,47 @@ function adapter.sample(ctx, st)
         if st.vib_pwm_env < 0.01 then st.vib_pwm_env = 0.0 end
     end
 
-    -- 1. REAL SPEED (0..293 km/h) & REAL REV COUNTER from verified ":textram" HUD share!
+    -- 1. REAL SPEED (0..293 km/h) & REAL REV COUNTER from verified ":textram" (or ":maincpu" 0x110000 fallback)
+    --    Hysteresis prevents single-frame HUD redraws from flickering in_game=false, and NEVER locks out
+    --    ROM revisions where the HUD tile signature has not yet been seen.
     local hud_ok = false
     local hud_speed_kmh = -1.0
     local hud_rpm_norm = -1.0
     local in_game = true
 
-    if st.has_textram then
-        hud_ok, hud_speed_kmh, hud_rpm_norm, in_game = read_outrun_hud(ctx)
-        if hud_ok then
+    if st.has_textram or st.has_maincpu then
+        local raw_hud_ok, raw_speed_kmh, raw_rpm_norm, raw_in_game = read_outrun_hud(ctx, st)
+        if raw_hud_ok and raw_in_game then
             st.saw_live_hud = true
+            st.hud_missing_frames = 0
+            st.last_hud_speed_kmh = raw_speed_kmh
+            st.last_hud_rpm_norm = raw_rpm_norm
+            hud_ok = true
+            hud_speed_kmh = raw_speed_kmh
+            hud_rpm_norm = raw_rpm_norm
+            in_game = true
         elseif st.saw_live_hud then
-            -- Once we've seen the real OutRun HUD, missing HUD tiles mean Title/Attract/Music Select
-            in_game = false
+            st.hud_missing_frames = st.hud_missing_frames + 1
+            if st.hud_missing_frames <= 10 then
+                -- Hold last valid HUD reading across brief redraw / palette flash frames (zero speed dropout)
+                hud_ok = true
+                hud_speed_kmh = st.last_hud_speed_kmh
+                hud_rpm_norm = st.last_hud_rpm_norm
+                in_game = true
+            elseif st.hud_missing_frames < 30 then
+                -- Grace window (~0.50s total) before declaring Attract/Title screen
+                hud_ok = true
+                hud_speed_kmh = st.last_hud_speed_kmh
+                hud_rpm_norm = st.last_hud_rpm_norm
+                in_game = true
+            else
+                -- Continuously absent for >= 30 frames (~0.5s): confirmed Title/Attract/Music Select
+                in_game = false
+            end
+        else
+            -- Never seen live HUD yet: keep in_game=true and fall back smoothly to pedal kinematics
+            -- so non-standard OutRun ROM revisions or custom builds NEVER lock out motion!
+            in_game = true
         end
     end
 
@@ -265,12 +321,12 @@ function adapter.sample(ctx, st)
     if hud_ok then
         speed_kmh_out = hud_speed_kmh
         st.speed_norm = ctx.clamp(hud_speed_kmh / 293.0, 0.0, 1.15)
-    elseif st.has_textram and not in_game then
-        -- Title/attract screen with verified textram: hold cleanly at 0 km/h
+    elseif st.saw_live_hud and not in_game then
+        -- Confirmed Title/Attract screen after live HUD disappeared: hold cleanly at 0 km/h
         speed_kmh_out = 0.0
         st.speed_norm = 0.0
     else
-        -- Fallback speed kinematics (Turbo OutRun or when textram share unavailable)
+        -- Fallback speed kinematics (Turbo OutRun or when textram HUD is unavailable)
         local max_for_gear = (gear_num == 1) and 0.62 or (turbo and 1.12 or 1.0)
         local accel = gas * ((gear_num == 1) and 0.52 or 0.36) + (turbo and 0.25 or 0.0)
         local decel = brake * 0.85 + 0.09 * st.speed_norm
@@ -315,15 +371,18 @@ function adapter.sample(ctx, st)
         end
     end
 
-    -- Combine verified Z80 skid with graceful fallback for Turbo OutRun / clones
+    -- Combine verified Z80 skid with graceful high-speed cornering fallback (works on all OutRun & Turbo OutRun revisions)
     local skid_target = 0.0
     if z80_skid then
         -- Scale intensity slightly with speed so high-speed slides feel stronger than slow slides
         skid_target = ctx.clamp(0.55 + st.speed_norm * 0.45, 0.55, 1.0)
-    elseif not st.has_soundcpu and in_game then
+    elseif in_game then
         local corner_load = math.abs(st.smooth_steer) * st.speed_norm
-        if corner_load > 0.55 then
-            skid_target = ctx.clamp((corner_load - 0.55) * 2.5, 0.0, 1.0)
+        local bank_load = math.abs(bank_curve) * st.speed_norm
+        if corner_load > 0.58 then
+            skid_target = ctx.clamp((corner_load - 0.58) * 2.4, 0.0, 0.85)
+        elseif bank_load > 0.48 then
+            skid_target = ctx.clamp((bank_load - 0.48) * 2.2, 0.0, 0.75)
         end
     end
     if skid_target > st.skid_env then

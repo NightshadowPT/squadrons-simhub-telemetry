@@ -54,10 +54,20 @@ public sealed partial class MainViewModel
             string outgoingGameId = _selectedGameProfile.Id;
             string outgoingTuningKey = GetActiveTuningProfileKey();
 
-            // Save outgoing game's active controller profile before switching games
+            // Save outgoing game's active controller & role assignments before switching games
             Config.SaveActiveShipHotasProfile(outgoingGameId);
 
-            // Switch per-game (or outgoing per-ROM MAME) Motion, Stick FFB, and Impact tuning cleanly
+            _suppressControllersAutosave = true;
+            try
+            {
+                Config.SwitchGameControllersProfile(outgoingGameId, value.Id, saveOutgoing: true);
+            }
+            finally
+            {
+                _suppressControllersAutosave = false;
+            }
+
+            // Switch per-game (or outgoing per-ROM MAME) Motion, FFB, and Impact tuning cleanly
             bool restoredTuning;
             _suppressTuningAutosave = true;
             try
@@ -66,12 +76,16 @@ public sealed partial class MainViewModel
                 if (!restoredTuning)
                 {
                     // Apply genre-appropriate safety & hardware defaults for first-time visit to this game
-                    // (Racing -> Simagic Wheel/Pedals with AB9 Stick FFB off; Flight -> MOZA AB9 + VKB STECS with AB9 FFB on)
+                    // (Racing -> Simagic Wheel & Pedals FFB; Flight -> MOZA AB9 Stick FFB)
                     Config.Tuning.UseSpaceRollFolding = value.UseSpaceRollFolding;
                     Config.Tuning.MaxPitchAngleDeg = value.DefaultMaxPitchDeg;
                     Config.Tuning.MaxRollAngleDeg = value.DefaultMaxRollDeg;
                     Config.Tuning.MaxGForceClamp = value.DefaultMaxGClamp;
-                    Config.StickFfb.Enabled = !value.Genre.IsGroundVehicle();
+                    Config.StickFfb.Enabled = true;
+                    Config.StickFfb.PreferredDeviceName = value.Genre.IsGroundVehicle()
+                        ? StickFfbSettings.AutoDetectWheelLabel
+                        : StickFfbSettings.AutoDetectDeviceLabel;
+                    Config.StickFfb.EnablePedalHaptics = value.Genre.IsGroundVehicle();
                 }
             }
             finally
@@ -95,6 +109,9 @@ public sealed partial class MainViewModel
             // Restore last saved controller profile or initialize tailored Simagic / MOZA AB9+VKB STECS defaults
             RefreshVehiclePresetsForProfile(value, preserveExistingIfValid: false);
             EnsureRequiredDefaultsPopulated(value);
+            PopulateControllerRoleDropdowns();
+            SyncFfbRoutingForActiveGenre(value.Genre.IsGroundVehicle(), syncFfbDeviceFromRole: false);
+            SyncWinMmJoystickIndexFromSelectedRole();
 
             // Populate memory profile defaults for this game
             Config.MemoryProfile.Name = value.DisplayName;
@@ -128,6 +145,7 @@ public sealed partial class MainViewModel
 
             // If switching to a MAME profile while a ROM is already connected over TCP, immediately load that ROM's per-ROM profile
             SyncActiveMameRomTuningIfChanged();
+            SquadronsTelemetry.Core.Diagnostics.AppDiagnosticsLogger.Info("GAME", $"Switched active game: {outgoingGameId} -> {value.Id} ({_selectedConnectionOption.Mode}, stoppedMotion={stoppedMotionOnSwitch})");
 
             OnPropertyChanged();
             OnPropertyChanged(nameof(GameConnectionOptions));
@@ -259,7 +277,7 @@ public sealed partial class MainViewModel
     public bool IsManualSimMode => IsTestRigMode && ActiveManeuver == SimulatorManeuver.ManualSliders;
 
     public string ActiveConnectionSummary => IsTestRigMode
-        ? $"TEST RIG MODE ({ActiveManeuver}) — click 'TEST RIG: ON' in Tab 3 to return to {_selectedGameProfile.DisplayName}"
+        ? $"TEST RIG MODE ({ActiveManeuver}) — click 'TEST RIG: ON' in Tab 4 to return to {_selectedGameProfile.DisplayName}"
         : (AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
            UsesMameBridge(_selectedConnectionOption.Mode) &&
            _mameSource.IsHookConnected
@@ -539,6 +557,7 @@ public sealed partial class MainViewModel
     public bool IsListeningBtn3 => _listeningBindSlot == ActionBindSlot.Drift;
     public bool IsListeningBtn4 => _listeningBindSlot == ActionBindSlot.AuxFire;
     public bool IsListeningThrottle => _listeningBindSlot == ActionBindSlot.ThrottleAxis;
+    public bool IsListeningBrake => _listeningBindSlot == ActionBindSlot.BrakeAxis;
     public bool IsListeningMotionToggle => _listeningBindSlot == ActionBindSlot.MotionToggle;
 
     public string MotionToggleBindButtonText => IsListeningMotionToggle
@@ -552,6 +571,16 @@ public sealed partial class MainViewModel
     public string ThrottleBindButtonText => IsListeningThrottle
         ? "MOVE THROTTLE..."
         : HotasBindingSettings.FormatThrottleBindingDisplay(Config.Hotas.ThrottleDeviceName, Config.Hotas.ThrottleDirectInputAxisIndex);
+
+    public string GasPedalBindButtonText => IsListeningThrottle
+        ? "PRESS GAS PEDAL..."
+        : (Config.Hotas.ThrottleDirectInputAxisIndex >= 0
+            ? HotasBindingSettings.FormatThrottleBindingDisplay(Config.Hotas.ThrottleDeviceName, Config.Hotas.ThrottleDirectInputAxisIndex)
+            : "Auto (Detect Gas Pedal)");
+
+    public string BrakePedalBindButtonText => IsListeningBrake
+        ? "PRESS BRAKE PEDAL..."
+        : HotasBindingSettings.FormatBrakeBindingDisplay(Config.Hotas.BrakeDeviceName, Config.Hotas.BrakeDirectInputAxisIndex);
 
     public string Btn1BindingDisplay => IsListeningBtn1
         ? "PRESS BTN / KEY..."
@@ -567,10 +596,14 @@ public sealed partial class MainViewModel
         : HotasBindingSettings.FormatBindingDisplay(Config.Hotas.AuxFireButton, Config.Hotas.AuxFireKeyVk, Config.Hotas.AuxFireJoystickIndex, Config.Hotas.JoystickIndex, Config.Hotas.AuxFireDeviceName);
 
     public string BindListenHintText => IsListeningThrottle
-        ? "Listening for Throttle Axis — slide your VKB STECS / USB throttle lever forward or back (Esc cancels)..."
-        : (IsListeningForBind
-            ? $"Listening for {GetBindSlotDisplayName(_listeningBindSlot)} — press ANY button/hat on ANY USB stick/throttle (AB9, VKB STECS, etc.) or keyboard key (Esc cancels)..."
-            : "Click any action button below (or Detect Throttle above), then press a button/lever on ANY USB controller (AB9, VKB STECS, etc.) or keyboard key (auto-saves per ship).");
+        ? (IsGroundVehicleGenre
+            ? "Listening for Gas Pedal Axis — press your Gas pedal down firmly (Esc cancels)..."
+            : "Listening for Throttle Axis — slide your VKB STECS / USB throttle lever forward or back (Esc cancels)...")
+        : (IsListeningBrake
+            ? "Listening for Brake Pedal Axis — press your Brake pedal down firmly (Esc cancels)..."
+            : (IsListeningForBind
+                ? $"Listening for {GetBindSlotDisplayName(_listeningBindSlot)} — press ANY button/hat on ANY USB controller (AB9, VKB STECS, Simagic, etc.) or keyboard key (Esc cancels)..."
+                : "Click any action button below (or Detect Throttle/Pedal), then press a button/lever/pedal on ANY USB controller or keyboard key (auto-saves per game)."));
 
     // ── Genre-Aware Dynamic Labels (reacts live to ActiveEffectiveGenre across all 4 genres) ──
     public bool IsRacingGenre => ActiveEffectiveGenre.IsGroundVehicle();
@@ -889,6 +922,8 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(EffectHitImpactLabel));
         OnPropertyChanged(nameof(EffectRoadHapticsHeader));
         OnPropertyChanged(nameof(EffectRoadRumbleLabel));
+        NotifyDynamicFfbUiLabels();
+        NotifyResolvedControllerStatus();
     }
 
     private void InstallMamePlugin()
@@ -1140,6 +1175,48 @@ public sealed partial class MainViewModel
         SaveBanner = $"Reset throttle axis to primary stick (saved for {Config.Hotas.ShipPresetName})";
     }
 
+    private void StartBindBrakeAxis()
+    {
+        if (_listeningBindSlot == ActionBindSlot.BrakeAxis)
+        {
+            CancelBindListen("Brake pedal axis detection canceled.");
+            return;
+        }
+
+        _inputReader.EndInputCapture();
+        _bindBaseline = null;
+        _inputReader.BeginThrottleAxisCapture();
+        _listeningBindSlot = ActionBindSlot.BrakeAxis;
+        _bindListenExpiresUtc = DateTime.UtcNow.AddSeconds(10.0);
+        NotifyActionBindingDisplayProperties();
+        SaveBanner = BindListenHintText;
+    }
+
+    private void ClearBindBrakeAxis()
+    {
+        if (_listeningBindSlot == ActionBindSlot.BrakeAxis)
+        {
+            _listeningBindSlot = ActionBindSlot.None;
+            _inputReader.EndThrottleAxisCapture();
+        }
+
+        _suppressHotasAutosave = true;
+        try
+        {
+            Config.Hotas.BrakeDeviceId = string.Empty;
+            Config.Hotas.BrakeDeviceName = string.Empty;
+            Config.Hotas.BrakeDirectInputAxisIndex = -1;
+        }
+        finally
+        {
+            _suppressHotasAutosave = false;
+        }
+
+        FlushAutosaveNow();
+        NotifyActionBindingDisplayProperties();
+        SaveBanner = $"Reset brake pedal axis to Auto (saved for {_selectedGameProfile.DisplayName})";
+    }
+
     private void StartBindSlot(object? parameter)
     {
         ActionBindSlot slot = ParseBindSlot(parameter);
@@ -1217,8 +1294,8 @@ public sealed partial class MainViewModel
             return true;
         }
 
-        // Throttle axis capture only binds analog USB axes, not keyboard keys
-        if (_listeningBindSlot == ActionBindSlot.ThrottleAxis)
+        // Throttle & Brake axis capture only binds analog USB axes, not keyboard keys
+        if (_listeningBindSlot is ActionBindSlot.ThrottleAxis or ActionBindSlot.BrakeAxis)
             return true;
 
         ActionBindSlot slot = _listeningBindSlot;
@@ -1255,23 +1332,35 @@ public sealed partial class MainViewModel
             return;
         }
 
-        if (_listeningBindSlot == ActionBindSlot.ThrottleAxis)
+        if (_listeningBindSlot is ActionBindSlot.ThrottleAxis or ActionBindSlot.BrakeAxis)
         {
             var movedAxis = _inputReader.PollCapturedThrottleAxis();
             if (movedAxis is not { } ax)
                 return;
 
+            bool isBrake = _listeningBindSlot == ActionBindSlot.BrakeAxis;
             _listeningBindSlot = ActionBindSlot.None;
             _inputReader.EndThrottleAxisCapture();
 
             _suppressHotasAutosave = true;
             try
             {
-                Config.Hotas.ThrottleDeviceId = ax.DeviceGuid;
-                Config.Hotas.ThrottleDeviceName = ax.DeviceName;
-                Config.Hotas.ThrottleDirectInputAxisIndex = ax.AxisIndex;
-                if (ax.AxisIndex >= 0 && ax.AxisIndex < AxisSlotNames.Length)
-                    Config.Hotas.ThrottleAxis = ax.AxisIndex;
+                if (isBrake)
+                {
+                    Config.Hotas.BrakeDeviceId = ax.DeviceGuid;
+                    Config.Hotas.BrakeDeviceName = ax.DeviceName;
+                    Config.Hotas.BrakeDirectInputAxisIndex = ax.AxisIndex;
+                    if (ax.AxisIndex >= 0 && ax.AxisIndex < AxisSlotNames.Length)
+                        Config.Hotas.BrakeAxis = ax.AxisIndex;
+                }
+                else
+                {
+                    Config.Hotas.ThrottleDeviceId = ax.DeviceGuid;
+                    Config.Hotas.ThrottleDeviceName = ax.DeviceName;
+                    Config.Hotas.ThrottleDirectInputAxisIndex = ax.AxisIndex;
+                    if (ax.AxisIndex >= 0 && ax.AxisIndex < AxisSlotNames.Length)
+                        Config.Hotas.ThrottleAxis = ax.AxisIndex;
+                }
             }
             finally
             {
@@ -1280,8 +1369,18 @@ public sealed partial class MainViewModel
 
             FlushAutosaveNow();
             NotifyActionBindingDisplayProperties();
-            string label = HotasBindingSettings.FormatThrottleBindingDisplay(ax.DeviceName, ax.AxisIndex);
-            SaveBanner = $"Bound Throttle Axis → {label} (saved for {Config.Hotas.ShipPresetName})";
+            if (isBrake)
+            {
+                string brakeLabel = HotasBindingSettings.FormatBrakeBindingDisplay(ax.DeviceName, ax.AxisIndex);
+                SaveBanner = $"Bound Brake Pedal Axis → {brakeLabel} (saved for {_selectedGameProfile.DisplayName})";
+            }
+            else
+            {
+                string label = HotasBindingSettings.FormatThrottleBindingDisplay(ax.DeviceName, ax.AxisIndex);
+                SaveBanner = IsGroundVehicleGenre
+                    ? $"Bound Gas Pedal Axis → {label} (saved for {_selectedGameProfile.DisplayName})"
+                    : $"Bound Throttle Axis → {label} (saved for {Config.Hotas.ShipPresetName})";
+            }
             return;
         }
 
@@ -1523,8 +1622,11 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsListeningBtn3));
         OnPropertyChanged(nameof(IsListeningBtn4));
         OnPropertyChanged(nameof(IsListeningThrottle));
+        OnPropertyChanged(nameof(IsListeningBrake));
         OnPropertyChanged(nameof(IsListeningMotionToggle));
         OnPropertyChanged(nameof(ThrottleBindButtonText));
+        OnPropertyChanged(nameof(GasPedalBindButtonText));
+        OnPropertyChanged(nameof(BrakePedalBindButtonText));
         OnPropertyChanged(nameof(Btn1BindingDisplay));
         OnPropertyChanged(nameof(Btn2BindingDisplay));
         OnPropertyChanged(nameof(Btn3BindingDisplay));
@@ -1564,6 +1666,7 @@ public sealed partial class MainViewModel
         DetectedDevices.Clear();
         foreach (string dev in _inputReader.EnumerateDevices())
             DetectedDevices.Add(dev);
+        PopulateControllerRoleDropdowns();
         OnPropertyChanged(nameof(ControlsPillState));
         OnPropertyChanged(nameof(ControlsPillText));
     }

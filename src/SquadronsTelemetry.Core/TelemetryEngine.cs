@@ -1249,6 +1249,11 @@ public sealed class TelemetryEngine : IDisposable
             if (gain > 0.01f)
                 activeEffects |= ActiveOutputEffects.MotionHitImpact;
         }
+        else if (active && raw.Genre.IsGroundVehicle() && raw.CrashImpact > 0.05f && gain > 0.01f)
+        {
+            // Racing sources already inject their calibrated damped crash surge/heave directly; light the UI indicator without double-injecting.
+            activeEffects |= ActiveOutputEffects.MotionHitImpact;
+        }
 
         // Layer 4: Asymptotic soft-knee tanh clamps (angles <= 35 deg, angular rates, linear G-forces <= 3.0 G)
         float pitchTarget = SlewRateLimiter.SoftClamp(pitchSmoothed * pitchGain * gain, maxPitchDeg, out bool pClamp);
@@ -1945,12 +1950,13 @@ public sealed class TelemetryEngine : IDisposable
             lock (_stateLock)
                 effectiveRaw = _lastEffectiveRaw;
 
-            // Serialize MOZA AB9 synthesis + dispatch under _ffbLock so TriggerEmergencyPark() can NEVER race an in-flight ApplyCommand!
+            // Serialize FFB synthesis + dispatch under _ffbLock so TriggerEmergencyPark() can NEVER race an in-flight ApplyCommand!
             StickFfbCommand ffbCmd;
             lock (_ffbLock)
             {
                 if (_stickFfbService != null)
                 {
+                    _stickFfbService.SetRacingMode(effectiveRaw.Genre.IsGroundVehicle());
                     int gen = _stickFfbService.ConnectGeneration;
                     if (gen != _lastStickConnectGen)
                     {

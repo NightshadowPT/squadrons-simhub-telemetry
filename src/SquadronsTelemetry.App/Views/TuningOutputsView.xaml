@@ -255,13 +255,13 @@
                 </StackPanel>
 
                 <!-- ─────────────────────────────────────────────────────────────── -->
-                <!-- SECTION 2: STICK FORCE FEEDBACK (MOZA AB9 / DIRECTINPUT FFB)    -->
+                <!-- SECTION 2: FORCE FEEDBACK (SIMAGIC WHEEL & PEDALS / MOZA AB9)   -->
                 <!-- ─────────────────────────────────────────────────────────────── -->
                 <StackPanel Grid.Column="2">
                     <Border Style="{StaticResource HudCard}" Margin="0,0,0,12" BorderBrush="#0E7490">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,6">
-                                <TextBlock Text="2. STICK FORCE FEEDBACK" Style="{StaticResource SectionHeader}" Foreground="{StaticResource AccentCyanBrush}" Margin="0" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding FfbSectionHeaderText}" Style="{StaticResource SectionHeader}" Foreground="{StaticResource AccentCyanBrush}" Margin="0" VerticalAlignment="Center"/>
                                 <TextBlock Text="{Binding StickFfbCueSummary}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center"/>
                             </DockPanel>
 
@@ -278,20 +278,32 @@
                                 </TextBlock.Style>
                             </TextBlock>
 
-                            <CheckBox Content="Enable Stick FFB (MOZA AB9 / AB6 — keeps MOZA spring)"
+                            <CheckBox Content="{Binding FfbEnableCheckboxText}"
                                       IsChecked="{Binding Config.StickFfb.Enabled}" FontWeight="SemiBold" Margin="0,0,0,6"/>
 
                             <DockPanel Margin="0,0,0,8">
                                 <Button Content="Refresh" Command="{Binding RefreshFfbDevicesCommand}" Padding="8,2" FontSize="11" DockPanel.Dock="Right" Margin="6,0,0,0"/>
-                                <TextBlock Text="FFB Base:" Style="{StaticResource MutedLabel}" Width="62" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding FfbDeviceSelectorLabel}" Style="{StaticResource MutedLabel}" Width="66" VerticalAlignment="Center"/>
                                 <ComboBox ItemsSource="{Binding DetectedFfbDevices}" SelectedItem="{Binding Config.StickFfb.PreferredDeviceName}"/>
                             </DockPanel>
 
-                            <TextBlock Text="{Binding Config.StickFfb.MasterGain, StringFormat='Master Stick FFB Strength: {0:P0} (Safe 9 Nm Cap)'}" Style="{StaticResource MutedLabel}" FontWeight="SemiBold"/>
+                            <!-- Racing-only Pedal Haptics strip (Simagic P1000 / P2000 HPR / DirectInput Pedals) -->
+                            <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="0,0,0,8"
+                                    Visibility="{Binding IsGroundVehicleGenre, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,3">
+                                        <Button DockPanel.Dock="Right" Content="Controllers..." Command="{Binding OpenControllersTabCommand}" Padding="7,1" FontSize="10"/>
+                                        <CheckBox Content="Enable Pedal Haptics" IsChecked="{Binding Config.StickFfb.EnablePedalHaptics}" FontSize="11" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding SecondaryPedalsFfbStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="{Binding FfbMasterGainLabel}" Style="{StaticResource MutedLabel}" FontWeight="SemiBold"/>
                             <Slider Minimum="0.0" Maximum="1.0" Value="{Binding Config.StickFfb.MasterGain}" Margin="0,2,0,10"/>
 
-                            <!-- Independent Stick FFB Effects (exact same names & order; flashes green while active) -->
-                            <TextBlock Text="EFFECTS (0.00x = OFF ON STICK)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,6"/>
+                            <!-- Independent FFB Effects (exact same names & order; flashes green while active) -->
+                            <TextBlock Text="{Binding FfbEffectsSubheaderText}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,6"/>
 
                             <TextBlock Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickEngineLive, Mode=OneWay}"><Run Text="{Binding EffectEngineRpmLabel, Mode=OneWay}"/><Run Text="{Binding Config.StickFfb.EngineAndBuffetGain, StringFormat=': {0:F2}x'}"/></TextBlock>
                             <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.StickFfb.EngineAndBuffetGain}" Margin="0,2,0,7"/>
@@ -314,11 +326,11 @@
                             <TextBlock Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickHitLive, Mode=OneWay}"><Run Text="{Binding EffectHitImpactLabel, Mode=OneWay}"/><Run Text="{Binding Config.Impact.StickFfbHitStrength, StringFormat=': {0:F2}x'}"/></TextBlock>
                             <Slider Minimum="0.0" Maximum="2.0" Value="{Binding Config.Impact.StickFfbHitStrength}" Margin="0,2,0,10"/>
 
-                            <TextBlock Text="STICK-SPECIFIC FORCE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5"/>
-                            <TextBlock Text="{Binding Config.StickFfb.DynamicGLoadGain, StringFormat='Dynamic G-Load Stick Weight: {0:F2}x'}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickGLoadLive, Mode=OneWay}"/>
+                            <TextBlock Text="{Binding FfbSpecificForceHeaderText}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5"/>
+                            <TextBlock Text="{Binding FfbDynamicLoadLabel}" Style="{StaticResource ActiveEffectLabel}" Tag="{Binding IsStickGLoadLive, Mode=OneWay}"/>
                             <Slider Minimum="0.0" Maximum="1.5" Value="{Binding Config.StickFfb.DynamicGLoadGain}" Margin="0,2,0,8"/>
 
-                            <CheckBox Content="Invert Pitch Recoil Direction" IsChecked="{Binding Config.StickFfb.InvertPitchForce}" Margin="0,0,0,8"/>
+                            <CheckBox Content="{Binding FfbInvertDirectionLabel}" IsChecked="{Binding Config.StickFfb.InvertPitchForce}" Margin="0,0,0,8"/>
 
                             <DockPanel Margin="0,0,0,8">
                                 <TextBlock Text="LIVE FORCE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Width="76" VerticalAlignment="Center"/>
@@ -326,11 +338,11 @@
                             </DockPanel>
 
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                <Button Style="{StaticResource PrimaryButton}" Content="Test Gun Burst" Command="{Binding TestStickGunFfbCommand}" Margin="0,0,8,0"/>
-                                <Button Content="Test Missile Kick" Command="{Binding TestStickMissileFfbCommand}"/>
+                                <Button Style="{StaticResource PrimaryButton}" Content="{Binding FfbTestBtn1Text}" Command="{Binding TestStickGunFfbCommand}" Margin="0,0,8,0"/>
+                                <Button Content="{Binding FfbTestBtn2Text}" Command="{Binding TestStickMissileFfbCommand}"/>
                             </StackPanel>
 
-                            <TextBlock Text="MOZA Cockpit Tip: Keep DirectInput / Composite Game FFB enabled in MOZA Cockpit (100%) and dial force here. Stick FFB only fires while Motion is enabled (except Test clicks)."
+                            <TextBlock Text="{Binding FfbHardwareTipText}"
                                        Style="{StaticResource MutedLabel}" FontSize="10" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>

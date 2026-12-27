@@ -250,23 +250,39 @@ public sealed class StickFfbSynthesizer
 
         bool gunsActive = (effectiveMotionEnabled && !isRacing && raw.WeaponsFiring) || testGuns;
         bool missileTrigger = (effectiveMotionEnabled && !isRacing && raw.MissileFired) || testMissile;
-        bool boostActive = effectiveMotionEnabled && !isRacing && raw.BoostActive;
+        bool boostActive = effectiveMotionEnabled && raw.BoostActive;
 
         float cfX = 0f;
         float cfY = 0f;
         float wVibMag = 0f;
         float wVibFreq = MinSafePeriodicFreqHz;
-        float wDirX = 0f;
-        float wDirY = -1f;
+        float wDirX = isRacing ? 1f : 0f;
+        float wDirY = isRacing ? 0f : -1f;
         float eVibMag = 0f;
         float eVibFreq = MinSafePeriodicFreqHz;
 
         var cues = new List<string>(6);
         var activeEffects = ActiveStickFfbEffects.None;
 
-        // 1) Primary Guns (Fire 1 — Machine Gun / Autocannon / Laser Recoil)
+        // 1) Primary Guns (Flight) / Gear Shift & ABS Pulse (Racing)
         float gunGain = System.Math.Clamp(SanitizeFinite(settings.GunRecoilGain), 0f, 2f);
-        if (gunsActive && gunGain > 0.01f)
+        if (isRacing)
+        {
+            float shiftEnv = effectiveMotionEnabled ? System.Math.Clamp(SanitizeFinite(raw.ShiftKickImpulse), 0f, 1f) : 0f;
+            if ((shiftEnv > 0.04f || testGuns) && gunGain > 0.01f)
+            {
+                float kick = testGuns ? 0.65f : shiftEnv;
+                cfX += 0.24f * kick * gunGain;
+                wVibMag = System.Math.Max(wVibMag, 0.52f * kick * gunGain);
+                wVibFreq = 28.0f;
+                wDirX = 1.0f;
+                wDirY = 0f;
+                cues.Add(testGuns ? "TEST SHIFT" : "SHIFT");
+                activeEffects |= ActiveStickFfbEffects.GunRecoil;
+            }
+            _gunPulseTimer = 0.105f;
+        }
+        else if (gunsActive && gunGain > 0.01f)
         {
             _gunPulseTimer += dt;
             if (_gunPulseTimer >= 0.105f)
@@ -301,7 +317,7 @@ public sealed class StickFfbSynthesizer
             _gunPulseTimer = 0.105f;
         }
 
-        // 2) Fire 2 — Missile Launch (Heavy Tube-Ejection Clunk + Rocket-Motor Ignition Whoosh)
+        // 2) Fire 2 — Missile Launch (Flight) / Hard Brake & Curb Kick (Racing)
         if (_missileCooldown > 0f)
             _missileCooldown = System.Math.Max(0f, _missileCooldown - dt);
         if (_missileTimer > 0f)
@@ -320,7 +336,31 @@ public sealed class StickFfbSynthesizer
         }
 
         float missileGain = System.Math.Clamp(SanitizeFinite(settings.MissileKickGain), 0f, 2f);
-        if (_missileTimer > 0.001f && missileGain > 0.01f)
+        if (isRacing)
+        {
+            float rawBrake = effectiveMotionEnabled ? System.Math.Clamp(SanitizeFinite(raw.Brake), 0f, 1f) : 0f;
+            float rawOffRoadCurb = effectiveMotionEnabled ? System.Math.Clamp(SanitizeFinite(raw.OffRoadIntensity), 0f, 1f) : 0f;
+            float speedFactor = System.Math.Clamp(SanitizeFinite(raw.SpeedKmh) / 140f, 0f, 1f);
+            float brakePulse = rawBrake > 0.35f && speedFactor > 0.12f ? (rawBrake - 0.35f) / 0.65f * speedFactor : 0f;
+            float curbOrBrake = System.Math.Max(brakePulse * 0.65f, rawOffRoadCurb * 0.85f);
+            if (testMissile || (_isTestMissileActive && _missileTimer > 0.001f))
+                curbOrBrake = System.Math.Max(curbOrBrake, 0.72f);
+
+            if (curbOrBrake > 0.06f && missileGain > 0.01f)
+            {
+                float vib = 0.56f * curbOrBrake * missileGain;
+                if (vib >= wVibMag)
+                {
+                    wVibMag = vib;
+                    wVibFreq = 24f + curbOrBrake * 14f;
+                    wDirX = 1.0f;
+                    wDirY = 0f;
+                }
+                cues.Add((_isTestMissileActive && _missileTimer > 0.001f) ? "TEST CURB/SKID" : (rawOffRoadCurb > brakePulse ? "CURB/GRAVEL" : "BRAKE ABS"));
+                activeEffects |= ActiveStickFfbEffects.MissileKick;
+            }
+        }
+        else if (_missileTimer > 0.001f && missileGain > 0.01f)
         {
             float elapsed = MissileDurationSec - _missileTimer;
             if (elapsed < 0.095f)
@@ -353,29 +393,52 @@ public sealed class StickFfbSynthesizer
             activeEffects |= ActiveStickFfbEffects.MissileKick;
         }
 
-        // 2b) Incoming Hit Impact (Hybrid Audio + Screen Shield/Flash Detector)
-        float hitEnv = effectiveMotionEnabled ? System.Math.Clamp(SanitizeFinite(processed.HitImpactIntensity), 0f, 1f) : 0f;
+        // 2b) Incoming Hit Impact (Flight) / Crash & Collision Impact (Racing)
+        float rawCrashEnv = isRacing && effectiveMotionEnabled ? System.Math.Clamp(SanitizeFinite(raw.CrashImpact), 0f, 1f) : 0f;
+        float hitEnv = effectiveMotionEnabled
+            ? System.Math.Max(System.Math.Clamp(SanitizeFinite(processed.HitImpactIntensity), 0f, 1f), rawCrashEnv)
+            : 0f;
         float hitGain = System.Math.Clamp(SanitizeFinite(hitImpactStrength, 1.0f), 0f, 2f);
         if (hitEnv > 0.02f && hitGain > 0.01f)
         {
             float hitDirX = System.Math.Clamp(SanitizeFinite(processed.HitDirectionX), -1f, 1f);
-            cfX += hitDirX * 0.68f * hitEnv * hitGain;
-            cfY += -0.58f * hitEnv * hitGain * pitchSign;
-            float hitVib = 0.84f * hitEnv * hitGain;
-            if (hitVib >= wVibMag)
+            if (isRacing)
             {
-                wVibMag = hitVib;
-                wVibFreq = 32f - (1f - hitEnv) * 10f; // Crisp 32 Hz shield crack decaying to 22 Hz hull ring
-                wDirX = MathF.Abs(hitDirX) > 0.1f ? hitDirX : 0.45f;
-                wDirY = -0.85f * pitchSign;
+                // Racing steering wheel collision jolt strictly on X axis (oscillating kick safely capped by EnforceHardwareSafety)
+                float wheelKickSign = MathF.Abs(hitDirX) > 0.1f
+                    ? MathF.Sign(hitDirX)
+                    : (MathF.Sin(_clock * 48f) >= 0f ? 1f : -1f);
+                cfX += wheelKickSign * 0.62f * hitEnv * hitGain;
+                float crashVib = 0.80f * hitEnv * hitGain;
+                if (crashVib >= wVibMag)
+                {
+                    wVibMag = crashVib;
+                    wVibFreq = 30f - (1f - hitEnv) * 8f;
+                    wDirX = 1.0f;
+                    wDirY = 0f;
+                }
+                cues.Add("CRASH IMPACT!");
             }
-            cues.Add("HIT IMPACT!");
+            else
+            {
+                cfX += hitDirX * 0.68f * hitEnv * hitGain;
+                cfY += -0.58f * hitEnv * hitGain * pitchSign;
+                float hitVib = 0.84f * hitEnv * hitGain;
+                if (hitVib >= wVibMag)
+                {
+                    wVibMag = hitVib;
+                    wVibFreq = 32f - (1f - hitEnv) * 10f; // Crisp 32 Hz shield crack decaying to 22 Hz hull ring
+                    wDirX = MathF.Abs(hitDirX) > 0.1f ? hitDirX : 0.45f;
+                    wDirY = -0.85f * pitchSign;
+                }
+                cues.Add("HIT IMPACT!");
+            }
             activeEffects |= ActiveStickFfbEffects.HitImpact;
         }
 
-        // 3) 2-Phase Deterministic Afterburner:
+        // 3) 2-Phase Deterministic Afterburner / Turbo:
         //    Phase 1 (0.00s..0.15s): Crisp Ignition Kick (BoostRumbleGain)
-        //    Phase 2 (0.08s..0.18s handoff -> steady while held): Afterburner Sustain Vibration (BoostSustainGain)
+        //    Phase 2 (0.08s..0.18s handoff -> steady while held): Sustain Vibration (BoostSustainGain)
         const float boostKickDuration = 0.15f;
         if (boostActive && !_prevBoost)
         {
@@ -400,34 +463,36 @@ public sealed class StickFfbSynthesizer
         }
         float boostSustainSmooth = _boostSustainFade * _boostSustainFade * (3f - 2f * _boostSustainFade);
 
-        // Phase 1: Initial Boost / Afterburner Ignition Kick
+        // Phase 1: Initial Boost / Turbo Ignition Kick
         float boostKickGain = System.Math.Clamp(SanitizeFinite(settings.BoostRumbleGain), 0f, 2f);
         if (_boostKickTimer > 0.001f && boostKickGain > 0.01f)
         {
             float kickEnv = _boostKickTimer / boostKickDuration;
-            cfY += -(0.34f * kickEnv) * boostKickGain * pitchSign;
+            if (!isRacing)
+                cfY += -(0.34f * kickEnv) * boostKickGain * pitchSign;
             float kickVib = 0.48f * kickEnv * boostKickGain;
             if (kickVib > eVibMag)
             {
                 eVibMag = kickVib;
                 eVibFreq = 22f;
             }
-            cues.Add("BOOST KICK");
+            cues.Add(isRacing ? "TURBO KICK" : "BOOST KICK");
             activeEffects |= ActiveStickFfbEffects.BoostRoar;
         }
 
-        // Phase 2: Sustained Afterburner Vibration (independent slider; 0.00x = OFF!)
+        // Phase 2: Sustained Afterburner / Turbo Vibration (independent slider; 0.00x = OFF!)
         float boostSustainGain = System.Math.Clamp(SanitizeFinite(settings.BoostSustainGain), 0f, 2f);
         if (boostSustainSmooth > 0.02f && boostSustainGain > 0.01f)
         {
-            cfY += -(0.10f * boostSustainSmooth) * boostSustainGain * pitchSign;
+            if (!isRacing)
+                cfY += -(0.10f * boostSustainSmooth) * boostSustainGain * pitchSign;
             float sustainVib = 0.42f * boostSustainSmooth * boostSustainGain;
             if (sustainVib > eVibMag)
             {
                 eVibMag = sustainVib;
                 eVibFreq = 26f;
             }
-            cues.Add("AB SUSTAIN");
+            cues.Add(isRacing ? "TURBO" : "AB SUSTAIN");
             activeEffects |= ActiveStickFfbEffects.BoostSustain;
         }
 
@@ -495,11 +560,27 @@ public sealed class StickFfbSynthesizer
             }
         }
 
-        // 5) Optional Subtle Dynamic G-Load Stick Weight (light resistance proportional to turn/pitch Gs)
+        // 5) Optional Dynamic G-Load Stick Weight (Flight) / Self-Aligning Cornering Torque (Racing Wheel X-Axis)
         float gLoadGain = System.Math.Clamp(SanitizeFinite(settings.DynamicGLoadGain), 0f, 2f);
         float rawPitchDeg = SanitizeFinite(raw.PitchDegrees);
         float rawRollDeg = SanitizeFinite(raw.RollDegrees);
-        if (effectiveMotionEnabled && !isRacing && gLoadGain > 0.01f && processed.IsSessionRunning && (processed.IsFlightRumbleActive || boostActive || MathF.Abs(rawPitchDeg) > 3f || MathF.Abs(rawRollDeg) > 3f))
+        if (effectiveMotionEnabled && isRacing && gLoadGain > 0.01f && processed.IsSessionRunning && SanitizeFinite(raw.SpeedKmh) > 5f)
+        {
+            // Self-aligning cornering resistance on the steering wheel (lightens smoothly when tires lose grip in a skid!)
+            float gripFactor = 1f - 0.55f * System.Math.Clamp(SanitizeFinite(raw.SkidIntensity), 0f, 1f);
+            float steerAlignSign = settings.InvertPitchForce ? 1f : -1f;
+            float targetWheelX = System.Math.Clamp(steerAlignSign * SanitizeFinite(processed.SwayG) * 0.34f * gripFactor, -0.45f, 0.45f) * gLoadGain;
+            float alpha = 1f - MathF.Exp(-10f * dt);
+            _smoothLoadX = SanitizeFinite(_smoothLoadX) + (targetWheelX - SanitizeFinite(_smoothLoadX)) * alpha;
+            _smoothLoadY = 0f;
+            cfX += _smoothLoadX;
+            if (MathF.Abs(_smoothLoadX) > 0.015f)
+            {
+                cues.Add("CORNER LOAD");
+                activeEffects |= ActiveStickFfbEffects.DynamicGLoad;
+            }
+        }
+        else if (effectiveMotionEnabled && !isRacing && gLoadGain > 0.01f && processed.IsSessionRunning && (processed.IsFlightRumbleActive || boostActive || MathF.Abs(rawPitchDeg) > 3f || MathF.Abs(rawRollDeg) > 3f))
         {
             float targetLoadX = System.Math.Clamp(SanitizeFinite(processed.SwayG) * 0.14f, -0.30f, 0.30f) * gLoadGain;
             float targetLoadY = System.Math.Clamp(-SanitizeFinite(processed.HeaveG) * 0.12f - SanitizeFinite(processed.SurgeG) * 0.08f, -0.32f, 0.32f) * gLoadGain * pitchSign;

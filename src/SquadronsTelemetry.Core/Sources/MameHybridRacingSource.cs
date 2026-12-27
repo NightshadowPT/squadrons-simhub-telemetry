@@ -49,10 +49,14 @@ public sealed class MameHybridRacingSource : ITelemetrySource
     private double _posE;
 
     private bool _hasPrevGameState;
-    private float _prevSpeedMps;
-    private float _lastSpeedAccelMs2;
-    private float _timeSinceSpeedChange;
+    private float _filteredSpeedMps;
+    private float _prevFilteredSpeedMps;
+    private float _smoothAccelMs2;
+    private bool _sawLiveMameSpeed;
+    private float _fallbackSpeedNorm;
     private string _prevGear = "1";
+    private int _prevShifterSlot;
+    private float _shiftCooldownRemaining;
     private bool _prevCrashActive;
 
     private float _smoothRollDeg;
@@ -82,6 +86,7 @@ public sealed class MameHybridRacingSource : ITelemetrySource
 
     public TelemetrySourceMode Mode => TelemetrySourceMode.MameHybridRacing;
     public string DisplayName => "MAME Hybrid Telemetry (Wheel/Pedals + Live Game Speed/Shift/Skid/Crash)";
+    public FlightControlInput LastInput { get; private set; } = new();
 
     public void Start()
     {
@@ -103,10 +108,14 @@ public sealed class MameHybridRacingSource : ITelemetrySource
     private void ResetState()
     {
         _hasPrevGameState = false;
-        _prevSpeedMps = 0f;
-        _lastSpeedAccelMs2 = 0f;
-        _timeSinceSpeedChange = 0f;
+        _filteredSpeedMps = 0f;
+        _prevFilteredSpeedMps = 0f;
+        _smoothAccelMs2 = 0f;
+        _sawLiveMameSpeed = false;
+        _fallbackSpeedNorm = 0f;
         _prevGear = "1";
+        _prevShifterSlot = 0;
+        _shiftCooldownRemaining = 0f;
         _prevCrashActive = false;
         _smoothRollDeg = 0f;
         _smoothPitchDeg = 0f;
@@ -127,9 +136,12 @@ public sealed class MameHybridRacingSource : ITelemetrySource
 
         if (_crashCooldownRemaining > 0f)
             _crashCooldownRemaining = System.Math.Max(0f, _crashCooldownRemaining - dt);
+        if (_shiftCooldownRemaining > 0f)
+            _shiftCooldownRemaining = System.Math.Max(0f, _shiftCooldownRemaining - dt);
 
         HotasBindingSettings bindings = _getBindings();
         FlightControlInput ctrl = _inputProvider.ReadInput(bindings);
+        LastInput = ctrl;
         MameHybridTelemetrySnapshot snap = _mameSource.GetHybridSnapshot();
 
         // Direct 100 Hz Wheel & Pedals inputs (Simagic / DirectInput / WinMM / XInput)
@@ -176,8 +188,32 @@ public sealed class MameHybridRacingSource : ITelemetrySource
         GameGenre genre = rom.Genre.IsGroundVehicle() ? rom.Genre : GameGenre.ArcadeRacing;
         bool isBike = genre == GameGenre.ArcadeMotorcycle;
 
-        float speedKmh = activeRace ? System.Math.Clamp(SanitizeFinite(snap.SpeedKmh, 0f), 0f, 500f) : 0f;
-        float speedNorm = activeRace ? System.Math.Clamp(SanitizeFinite(snap.SpeedNorm, 0f), 0f, 1.25f) : 0f;
+        float rawSpeedKmh = activeRace ? System.Math.Clamp(SanitizeFinite(snap.SpeedKmh, 0f), 0f, 500f) : 0f;
+        float rawSpeedNorm = activeRace ? System.Math.Clamp(SanitizeFinite(snap.SpeedNorm, 0f), 0f, 1.25f) : 0f;
+        if (activeRace && rawSpeedKmh > 1.0f)
+        {
+            _sawLiveMameSpeed = true;
+            _fallbackSpeedNorm = rawSpeedNorm;
+        }
+        else if (activeRace && !_sawLiveMameSpeed && (gasPedal > 0.04f || _fallbackSpeedNorm > 0.005f))
+        {
+            // Graceful pedal-speed fallback ONLY if MAME has not yet reported live HUD speed (e.g. non-standard ROM revision)
+            // Stationary start line with gas == 0 stays strictly at 0.0!
+            float maxForGear = !snap.GearHigh ? 0.62f : 1.0f;
+            float accel = gasPedal * (!snap.GearHigh ? 0.52f : 0.36f);
+            float decel = brakePedal * 0.85f + 0.12f * _fallbackSpeedNorm;
+            _fallbackSpeedNorm = System.Math.Clamp(_fallbackSpeedNorm + (accel - decel) * dt, 0f, maxForGear);
+            if (_fallbackSpeedNorm < 0.004f && gasPedal <= 0.04f) _fallbackSpeedNorm = 0f;
+            rawSpeedNorm = _fallbackSpeedNorm;
+            rawSpeedKmh = _fallbackSpeedNorm * 293f;
+        }
+        else if (!activeRace)
+        {
+            _fallbackSpeedNorm = 0f;
+        }
+
+        float speedKmh = rawSpeedKmh;
+        float speedNorm = rawSpeedNorm;
         float speedMps = speedKmh / 3.6f;
 
         float targetRollDeg = 0f;
@@ -196,44 +232,41 @@ public sealed class MameHybridRacingSource : ITelemetrySource
 
         if (activeRace)
         {
-            // 1. Real game speed acceleration delta (holds 60 Hz MAME updates across 100 Hz ticks cleanly)
+            // 1. Low-pass filtered speed derivative: eliminates OutRun's integer km/h stair-step sawtooth spikes!
             float realAccelMs2;
             if (!_hasPrevGameState)
             {
+                _filteredSpeedMps = speedMps;
+                _prevFilteredSpeedMps = speedMps;
+                _smoothAccelMs2 = 0f;
                 realAccelMs2 = 0f;
-                _lastSpeedAccelMs2 = 0f;
-                _timeSinceSpeedChange = 0f;
-            }
-            else if (MathF.Abs(speedMps - _prevSpeedMps) > 1e-4f)
-            {
-                float effDt = System.Math.Max(dt, _timeSinceSpeedChange + dt);
-                realAccelMs2 = System.Math.Clamp((speedMps - _prevSpeedMps) / effDt, -22f, 18f);
-                _lastSpeedAccelMs2 = realAccelMs2;
-                _timeSinceSpeedChange = 0f;
             }
             else
             {
-                _timeSinceSpeedChange += dt;
-                if (_timeSinceSpeedChange <= 0.035f)
-                {
-                    realAccelMs2 = _lastSpeedAccelMs2;
-                }
-                else
-                {
-                    _lastSpeedAccelMs2 *= MathF.Exp(-14f * dt);
-                    if (MathF.Abs(_lastSpeedAccelMs2) < 0.05f) _lastSpeedAccelMs2 = 0f;
-                    realAccelMs2 = _lastSpeedAccelMs2;
-                }
+                float speedLpAlpha = 1f - MathF.Exp(-dt / 0.14f);
+                _filteredSpeedMps += (speedMps - _filteredSpeedMps) * speedLpAlpha;
+                float rawDeriv = System.Math.Clamp((_filteredSpeedMps - _prevFilteredSpeedMps) / dt, -10f, 8f);
+                float accelLpAlpha = 1f - MathF.Exp(-dt / 0.12f);
+                _smoothAccelMs2 += (rawDeriv - _smoothAccelMs2) * accelLpAlpha;
+                _prevFilteredSpeedMps = _filteredSpeedMps;
+                realAccelMs2 = _smoothAccelMs2;
             }
 
-            // 2. GEAR SHIFT KICK from MAME Game Telemetry (Low <-> High or 1..4)
+            // 2. GEAR SHIFT KICK from MAME Game Telemetry (Low <-> High or 1..4) OR hardware Shifter slot change
             string currentGear = string.IsNullOrWhiteSpace(snap.Gear) ? "1" : snap.Gear;
-            if (_hasPrevGameState && !string.Equals(currentGear, _prevGear, StringComparison.Ordinal))
+            bool mameGearChanged = _hasPrevGameState && !string.Equals(currentGear, _prevGear, StringComparison.Ordinal);
+            bool hwShifterChanged = _hasPrevGameState && ctrl.ShifterActiveSlot > 0 && ctrl.ShifterActiveSlot != _prevShifterSlot;
+            if ((mameGearChanged || hwShifterChanged) && _shiftCooldownRemaining <= 0f)
             {
-                bool upshift = CompareGearOrder(currentGear, _prevGear) >= 0;
+                bool upshift = mameGearChanged
+                    ? CompareGearOrder(currentGear, _prevGear) >= 0
+                    : ctrl.ShifterActiveSlot >= _prevShifterSlot;
                 _shiftKickElapsed = 0f;
                 _shiftKickDir = upshift ? 1f : -0.78f;
+                _shiftCooldownRemaining = 0.18f;
             }
+            if (ctrl.ShifterActiveSlot > 0)
+                _prevShifterSlot = ctrl.ShifterActiveSlot;
 
             float shiftSurgeMs2 = 0f;
             const float shiftDuration = 0.14f;
@@ -265,18 +298,18 @@ public sealed class MameHybridRacingSource : ITelemetrySource
 
             float crashSurgeMs2 = 0f;
             float crashHeaveMs2 = 0f;
-            const float crashDuration = 0.24f;
+            const float crashDuration = 0.30f;
             if (_crashPulseElapsed >= 0f)
             {
                 _crashPulseElapsed += dt;
                 if (_crashPulseElapsed <= crashDuration)
                 {
                     float u = _crashPulseElapsed / crashDuration;
-                    float decay = MathF.Exp(-4.0f * u);
+                    float decay = MathF.Exp(-2.6f * u);
                     float osc = MathF.Sin(MathF.PI * 2.5f * u);
                     crashEnvelope = System.Math.Clamp(_crashPeak * decay, 0f, 1f);
-                    crashSurgeMs2 = -13.5f * crashEnvelope;
-                    crashHeaveMs2 = -10.5f * crashEnvelope * osc;
+                    crashSurgeMs2 = -18.5f * crashEnvelope;
+                    crashHeaveMs2 = -11.5f * crashEnvelope * osc;
                 }
                 else
                 {
@@ -289,7 +322,7 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             //    - Brake pedal drives braking surge (-Surge) & nose-down dive (+Pitch), gated to 0 when stationary
             float launchAuthority = speedKmh > 2.0f ? 1.0f : 0.35f;
             float topSpeedTaper = 0.55f + 0.45f * System.Math.Clamp(1f - speedNorm * 0.65f, 0f, 1f);
-            float crashGasSuppress = System.Math.Clamp(1f - crashEnvelope * 1.25f, 0f, 1f);
+            float crashGasSuppress = System.Math.Clamp(1f - crashEnvelope * 2.0f, 0f, 1f);
             float gasSurgeMs2 = gasPedal * 9.5f * launchAuthority * topSpeedTaper * crashGasSuppress;
 
             float brakeSpeedGate = System.Math.Clamp(speedNorm / 0.10f, 0f, 1f);
@@ -297,9 +330,9 @@ public sealed class MameHybridRacingSource : ITelemetrySource
 
             float turboSurgeMs2 = snap.TurboBoost ? 6.5f : 0f;
 
-            // Blend direct pedal authority (instant 100 Hz response) with real game speed derivative
+            // Blend direct pedal authority (instant 100 Hz response) with smoothed real game speed derivative
             targetSurgeMs2 = System.Math.Clamp(
-                gasSurgeMs2 + brakeSurgeMs2 + (realAccelMs2 * 0.45f) + turboSurgeMs2 + shiftSurgeMs2 + crashSurgeMs2,
+                gasSurgeMs2 + brakeSurgeMs2 + (realAccelMs2 * 0.40f) + turboSurgeMs2 + shiftSurgeMs2 + crashSurgeMs2,
                 -22f, 20f);
 
             // SimHub Pitch convention: -Pitch = nose up (acceleration squat), +Pitch = nose down (braking dive)
@@ -331,7 +364,6 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             float speedRoadHeave = speedNorm * 0.75f * MathF.Sin(_simTime * (14f + speedNorm * 26f));
             targetHeaveMs2 = System.Math.Clamp(offroadHeave + skidHeaveChatter + crashHeaveMs2 + speedRoadHeave, -18f, 18f);
 
-            _prevSpeedMps = speedMps;
             _prevGear = currentGear;
             _prevCrashActive = crashNow;
             _hasPrevGameState = true;
@@ -341,9 +373,9 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             _shiftKickElapsed = -1f;
             _crashPulseElapsed = -1f;
             _hasPrevGameState = false;
-            _prevSpeedMps = 0f;
-            _lastSpeedAccelMs2 = 0f;
-            _timeSinceSpeedChange = 0f;
+            _filteredSpeedMps = 0f;
+            _prevFilteredSpeedMps = 0f;
+            _smoothAccelMs2 = 0f;
             _prevCrashActive = snap.CrashFlag;
         }
 
@@ -439,8 +471,8 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             OffRoadIntensity = SanitizeFinite(offroad, 0f),
             CrashImpact = SanitizeFinite(crashEnvelope, 0f),
             ShiftKickImpulse = SanitizeFinite(shiftKickImpulse, 0f),
-            HitImpactIntensity = SanitizeFinite(crashEnvelope, 0f),
-            BoostLevel = SanitizeFinite(shiftKickActive ? 1.0f : skid, 0f),
+            HitImpactIntensity = 0f, // Single crash channel (CrashImpact) — prevents double-firing Motion + ButtKicker crash impulses!
+            BoostLevel = SanitizeFinite(snap.TurboBoost ? 1.0f : 0f, 0f),
             EngineRpm = System.Math.Clamp(SanitizeFinite(rpm, 950f), 900f, rom.MaxRpm),
             EngineMaxRpm = rom.MaxRpm,
             Gear = string.IsNullOrWhiteSpace(snap.Gear) ? "1" : snap.Gear,
@@ -466,6 +498,10 @@ public sealed class MameHybridRacingSource : ITelemetrySource
         _shiftKickElapsed = -1f;
         _crashPulseElapsed = -1f;
         _hasPrevGameState = false;
+        _filteredSpeedMps = 0f;
+        _prevFilteredSpeedMps = 0f;
+        _smoothAccelMs2 = 0f;
+        _fallbackSpeedNorm = 0f;
     }
 
     private static int CompareGearOrder(string current, string prev)

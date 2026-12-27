@@ -314,6 +314,30 @@
                     </StackPanel>
                 </Border>
             </Grid>
+
+            <!-- ══════════════════════════════════════════════════════════════════ -->
+            <!-- DIAGNOSTIC LOGS & CRASH / FREEZE WATCHDOG                         -->
+            <!-- ══════════════════════════════════════════════════════════════════ -->
+            <Border Style="{StaticResource HudCard}" Margin="0,6,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="DIAGNOSTIC LOGS &amp; FREEZE WATCHDOG" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource MutedLabel}" FontSize="11" Margin="0,0,0,4"
+                                   Text="Motion Forge continuously records startup events, UI responsiveness watchdog alerts ([UI-HANG]), controller/FFB routing, and unhandled exceptions to a rotating log file."/>
+                        <TextBlock Text="{Binding DiagnosticLogPathText}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentCyanBrush}" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                        <Button Style="{StaticResource PrimaryButton}" Content="Open Logs Folder" Command="{Binding OpenLogsFolderCommand}" Padding="12,7" Margin="0,0,8,0"/>
+                        <Button Content="Open Log File" Command="{Binding OpenLogFileCommand}" Padding="12,7"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

@@ -1,5 +1,5 @@
 -- ============================================================================
--- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.3.0)
+-- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.4.0)
 -- Works on stock MAME (0.240 - 0.290+, Windows & Linux) with zero patches or DLLs.
 -- Streams 60 Hz v3 multi-genre JSON telemetry over a 100% NON-BLOCKING local TCP
 -- listening socket (127.0.0.1:20791-20794) so MAME NEVER hangs or stutters even when
@@ -19,7 +19,7 @@
 
 local exports = {
     name = "simhub_bridge",
-    version = "3.3.0",
+    version = "3.4.0",
     description = "Streams MAME multi-genre arcade telemetry to Motion Forge",
     license = "MIT",
     author = "Motion Forge",
@@ -473,6 +473,10 @@ local function raw_space_u8(sp, addr)
     return sp:read_u8(addr)
 end
 
+local function raw_space_u16(sp, addr)
+    return sp:read_u16(addr)
+end
+
 -- ============================================================================
 -- Plugin Entry Point
 -- ============================================================================
@@ -844,6 +848,16 @@ function simhub_bridge.startplugin()
         local ok, v = pcall(raw_space_u8, sp, addr)
         if ok and type(v) == "number" then
             return math.floor(v) & 0xFF
+        end
+        return nil
+    end
+
+    function ctx.cpu_u16(cpu_tag, space_name, addr)
+        local sp = ctx.cpu_space(cpu_tag, space_name)
+        if not sp or type(addr) ~= "number" then return nil end
+        local ok, v = pcall(raw_space_u16, sp, addr)
+        if ok and type(v) == "number" then
+            return math.floor(v) & 0xFFFF
         end
         return nil
     end

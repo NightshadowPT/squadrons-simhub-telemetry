@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
+using SquadronsTelemetry.Core.Diagnostics;
 
 namespace SquadronsTelemetry.App;
 
@@ -33,6 +34,7 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += (_, args) =>
         {
             WriteLog($"[UnobservedTaskException] {args.Exception}");
+            AppDiagnosticsLogger.Error("TASK", "UnobservedTaskException", args.Exception);
             args.SetObserved();
         };
 
@@ -42,6 +44,7 @@ public partial class App : Application
             WriteLog($"=== Starting Motion Forge ({DateTime.Now:yyyy-MM-dd HH:mm:ss}) ===");
             WriteLog($"BaseDirectory: {AppContext.BaseDirectory}");
             WriteLog($".NET Runtime: {Environment.Version} | OS: {Environment.OSVersion}");
+            AppDiagnosticsLogger.Info("STARTUP", $"=== Starting Motion Forge | BaseDir={AppContext.BaseDirectory} | .NET={Environment.Version} | OS={Environment.OSVersion} ===");
 
             base.OnStartup(e);
 
@@ -66,6 +69,7 @@ public partial class App : Application
             window.Show();
             window.Activate();
             WriteLog("MainWindow shown successfully.");
+            AppDiagnosticsLogger.Info("STARTUP", "MainWindow shown successfully.");
 
             await splash.FadeOutAndCloseAsync(320);
         }
@@ -75,6 +79,12 @@ public partial class App : Application
             ReportCrash("Startup Error", ex);
             Shutdown(1);
         }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        AppDiagnosticsLogger.Info("SHUTDOWN", $"Application exiting with code {e.ApplicationExitCode}.");
+        base.OnExit(e);
     }
 
     private static void WriteLog(string message)
@@ -93,13 +103,14 @@ public partial class App : Application
     private static void ReportCrash(string title, Exception ex)
     {
         WriteLog($"[FATAL: {title}] {ex}");
+        AppDiagnosticsLogger.Error("FATAL", title, ex);
         try
         {
             string details =
-                $"Motion Forge encountered an error during startup:\n\n" +
+                $"Motion Forge encountered an error:\n\n" +
                 $"{ex.GetType().Name}: {ex.Message}\n\n" +
                 $"{(ex.InnerException != null ? $"Inner: {ex.InnerException.GetType().Name}: {ex.InnerException.Message}\n\n" : "")}" +
-                $"Full log saved to:\n{LogPath}";
+                $"Diagnostic logs saved to:\n{AppDiagnosticsLogger.LogFilePath}\n{LogPath}";
 
             MessageBox.Show(details, $"Motion Forge — {title}", MessageBoxButton.OK, MessageBoxImage.Error);
         }

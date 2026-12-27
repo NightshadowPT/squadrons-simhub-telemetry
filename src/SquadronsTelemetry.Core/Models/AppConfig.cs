@@ -479,10 +479,15 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     private int _driftJoystickIndex = -1;
     private int _auxFireJoystickIndex = -1;
 
-    // Optional DirectInput8 separate throttle device (e.g. VKB STECS throttle paired with MOZA AB9 stick)
+    // Optional DirectInput8 separate throttle/gas device (e.g. VKB STECS throttle or Simagic Pedals)
     private string _throttleDeviceId = string.Empty;
     private string _throttleDeviceName = string.Empty;
     private int _throttleDirectInputAxisIndex = -1; // -1 = use primary JoystickIndex + ThrottleAxis
+
+    // Optional DirectInput8 separate brake pedal device (e.g. Simagic P1000/P2000 separate USB pedals)
+    private string _brakeDeviceId = string.Empty;
+    private string _brakeDeviceName = string.Empty;
+    private int _brakeDirectInputAxisIndex = -1; // -1 = auto-read from assigned Pedals controller or primary JoystickIndex + BrakeAxis
 
     // Optional DirectInput8 device identity per action (supports 128-button devices like VKB STECS, Virpil, WinWing, MOZA AB9)
     private string _primaryFireDeviceId = string.Empty;
@@ -551,6 +556,10 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     public string ThrottleDeviceName { get => _throttleDeviceName; set => SetField(ref _throttleDeviceName, value ?? string.Empty); }
     public int ThrottleDirectInputAxisIndex { get => _throttleDirectInputAxisIndex; set => SetField(ref _throttleDirectInputAxisIndex, value); }
 
+    public string BrakeDeviceId { get => _brakeDeviceId; set => SetField(ref _brakeDeviceId, value ?? string.Empty); }
+    public string BrakeDeviceName { get => _brakeDeviceName; set => SetField(ref _brakeDeviceName, value ?? string.Empty); }
+    public int BrakeDirectInputAxisIndex { get => _brakeDirectInputAxisIndex; set => SetField(ref _brakeDirectInputAxisIndex, value); }
+
     public string PrimaryFireDeviceId { get => _primaryFireDeviceId; set => SetField(ref _primaryFireDeviceId, value ?? string.Empty); }
     public string PrimaryFireDeviceName { get => _primaryFireDeviceName; set => SetField(ref _primaryFireDeviceName, value ?? string.Empty); }
     public string BoostDeviceId { get => _boostDeviceId; set => SetField(ref _boostDeviceId, value ?? string.Empty); }
@@ -585,6 +594,13 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         if (diAxisIndex >= 0 && !string.IsNullOrWhiteSpace(deviceName))
             return $"{ShortenDeviceName(deviceName)}: {FormatAxisName(diAxisIndex)}";
         return "Detect Throttle";
+    }
+
+    public static string FormatBrakeBindingDisplay(string? deviceName, int diAxisIndex)
+    {
+        if (diAxisIndex >= 0 && !string.IsNullOrWhiteSpace(deviceName))
+            return $"{ShortenDeviceName(deviceName)}: {FormatAxisName(diAxisIndex)}";
+        return "Detect Brake";
     }
 
     public static string FormatButtonSlotName(int slot)
@@ -629,6 +645,14 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
             return string.Empty;
 
         string name = productName.Trim();
+        if (name.Contains("SIMAGIC", StringComparison.OrdinalIgnoreCase))
+            return "Simagic";
+        if (name.Contains("P1000", StringComparison.OrdinalIgnoreCase))
+            return "P1000";
+        if (name.Contains("P2000", StringComparison.OrdinalIgnoreCase))
+            return "P2000";
+        if (name.Contains("DS-8X", StringComparison.OrdinalIgnoreCase) || name.Contains("Q1S", StringComparison.OrdinalIgnoreCase))
+            return "Shifter";
         if (name.Contains("STECS", StringComparison.OrdinalIgnoreCase))
             return "STECS";
         if (name.Contains("AB9", StringComparison.OrdinalIgnoreCase))
@@ -771,6 +795,9 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         _throttleDeviceId = _throttleDeviceId,
         _throttleDeviceName = _throttleDeviceName,
         _throttleDirectInputAxisIndex = _throttleDirectInputAxisIndex,
+        _brakeDeviceId = _brakeDeviceId,
+        _brakeDeviceName = _brakeDeviceName,
+        _brakeDirectInputAxisIndex = _brakeDirectInputAxisIndex,
         _primaryFireDeviceId = _primaryFireDeviceId,
         _primaryFireDeviceName = _primaryFireDeviceName,
         _boostDeviceId = _boostDeviceId,
@@ -816,6 +843,9 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         ThrottleDeviceId = source.ThrottleDeviceId;
         ThrottleDeviceName = source.ThrottleDeviceName;
         ThrottleDirectInputAxisIndex = source.ThrottleDirectInputAxisIndex;
+        BrakeDeviceId = source.BrakeDeviceId;
+        BrakeDeviceName = source.BrakeDeviceName;
+        BrakeDirectInputAxisIndex = source.BrakeDirectInputAxisIndex;
         PrimaryFireDeviceId = source.PrimaryFireDeviceId;
         PrimaryFireDeviceName = source.PrimaryFireDeviceName;
         BoostDeviceId = source.BoostDeviceId;
@@ -841,18 +871,94 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
 }
 
 /// <summary>
-/// DirectInput Force Feedback (FFB) settings for force-feedback flight stick bases such as the MOZA AB9 / AB6.
-/// Never overrides MOZA Cockpit's centering spring or damping — layers additive recoil, missile, boost, engine hum,
-/// buffet, and optional G-load effects within a strict torque safety cap.
+/// Per-game controller assignments for Flight/Space sims (Flight Stick + Throttle, defaulting to MOZA AB9 &amp; VKB STECS)
+/// and Driving/Racing &amp; Bikes games (Wheel + Pedals + Shifter, defaulting to Simagic Wheel, Pedals &amp; Shifter).
+/// </summary>
+public sealed class ControllerAssignmentSettings : System.ComponentModel.INotifyPropertyChanged
+{
+    public const string DefaultFlightStickLabel = "Auto (Prefer MOZA AB9)";
+    public const string DefaultFlightThrottleLabel = "Auto (Prefer VKB STECS)";
+    public const string DefaultRacingWheelLabel = "Auto (Prefer Simagic Wheel)";
+    public const string DefaultRacingPedalsLabel = "Auto (Prefer Simagic Pedals)";
+    public const string DefaultRacingShifterLabel = "Auto (Prefer Simagic Shifter)";
+    public const string NoneLabel = "None / Disabled";
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    private string _flightStickDevice = DefaultFlightStickLabel;
+    private string _flightThrottleDevice = DefaultFlightThrottleLabel;
+    private string _racingWheelDevice = DefaultRacingWheelLabel;
+    private string _racingPedalsDevice = DefaultRacingPedalsLabel;
+    private string _racingShifterDevice = DefaultRacingShifterLabel;
+
+    public string FlightStickDevice { get => _flightStickDevice; set => SetField(ref _flightStickDevice, string.IsNullOrWhiteSpace(value) ? DefaultFlightStickLabel : value); }
+    public string FlightThrottleDevice { get => _flightThrottleDevice; set => SetField(ref _flightThrottleDevice, string.IsNullOrWhiteSpace(value) ? DefaultFlightThrottleLabel : value); }
+    public string RacingWheelDevice { get => _racingWheelDevice; set => SetField(ref _racingWheelDevice, string.IsNullOrWhiteSpace(value) ? DefaultRacingWheelLabel : value); }
+    public string RacingPedalsDevice { get => _racingPedalsDevice; set => SetField(ref _racingPedalsDevice, string.IsNullOrWhiteSpace(value) ? DefaultRacingPedalsLabel : value); }
+    public string RacingShifterDevice { get => _racingShifterDevice; set => SetField(ref _racingShifterDevice, string.IsNullOrWhiteSpace(value) ? DefaultRacingShifterLabel : value); }
+
+    public ControllerAssignmentSettings Clone() => new()
+    {
+        _flightStickDevice = _flightStickDevice,
+        _flightThrottleDevice = _flightThrottleDevice,
+        _racingWheelDevice = _racingWheelDevice,
+        _racingPedalsDevice = _racingPedalsDevice,
+        _racingShifterDevice = _racingShifterDevice
+    };
+
+    public void CopyFrom(ControllerAssignmentSettings source)
+    {
+        if (source == null)
+            return;
+        FlightStickDevice = source.FlightStickDevice;
+        FlightThrottleDevice = source.FlightThrottleDevice;
+        RacingWheelDevice = source.RacingWheelDevice;
+        RacingPedalsDevice = source.RacingPedalsDevice;
+        RacingShifterDevice = source.RacingShifterDevice;
+    }
+
+    public void Sanitize()
+    {
+        if (string.IsNullOrWhiteSpace(_flightStickDevice)) _flightStickDevice = DefaultFlightStickLabel;
+        if (string.IsNullOrWhiteSpace(_flightThrottleDevice)) _flightThrottleDevice = DefaultFlightThrottleLabel;
+        if (string.IsNullOrWhiteSpace(_racingWheelDevice)) _racingWheelDevice = DefaultRacingWheelLabel;
+        if (string.IsNullOrWhiteSpace(_racingPedalsDevice)) _racingPedalsDevice = DefaultRacingPedalsLabel;
+        if (string.IsNullOrWhiteSpace(_racingShifterDevice)) _racingShifterDevice = DefaultRacingShifterLabel;
+    }
+
+    public static bool IsAutoSelection(string? value) =>
+        string.IsNullOrWhiteSpace(value) || value.StartsWith("Auto (", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsDisabledSelection(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Equals(NoneLabel, StringComparison.OrdinalIgnoreCase);
+
+    private void SetField<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return;
+        field = value;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
+    }
+}
+
+/// <summary>
+/// DirectInput Force Feedback (FFB) settings for force-feedback flight stick bases (MOZA AB9 / AB6)
+/// and driving steering wheels + pedals (Simagic Wheel &amp; Pedals).
+/// Never overrides MOZA Cockpit / SimPro Manager's centering spring or damping — layers additive effects
+/// within a strict hardware torque safety cap.
 /// </summary>
 public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChanged
 {
     public const string AutoDetectDeviceLabel = "Auto (Prefer MOZA AB9)";
+    public const string AutoDetectWheelLabel = "Auto (Prefer Simagic Wheel)";
+    public const string AutoDetectPedalsLabel = "Auto (Prefer Simagic Pedals)";
 
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
     private bool _enabled = true;
     private string _preferredDeviceName = AutoDetectDeviceLabel;
+    private string _secondaryPedalsDeviceName = AutoDetectPedalsLabel;
+    private bool _enablePedalHaptics = true;
     private float _masterGain = 0.40f;
     private float _gunRecoilGain = 1.00f;
     private float _missileKickGain = 1.00f;
@@ -865,24 +971,26 @@ public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChan
 
     public bool Enabled { get => _enabled; set => SetField(ref _enabled, value); }
     public string PreferredDeviceName { get => _preferredDeviceName; set => SetField(ref _preferredDeviceName, value); }
+    public string SecondaryPedalsDeviceName { get => _secondaryPedalsDeviceName; set => SetField(ref _secondaryPedalsDeviceName, string.IsNullOrWhiteSpace(value) ? AutoDetectPedalsLabel : value); }
+    public bool EnablePedalHaptics { get => _enablePedalHaptics; set => SetField(ref _enablePedalHaptics, value); }
 
     /// <summary>
-    /// Conservative master force multiplier (default 40%, internally safety-capped at 75% DI max for 12 Nm bases like MOZA AB9).
+    /// Conservative master force multiplier (default 40%, internally safety-capped at 75% DI max).
     /// </summary>
     public float MasterGain { get => _masterGain; set => SetField(ref _masterGain, value); }
     public float GunRecoilGain { get => _gunRecoilGain; set => SetField(ref _gunRecoilGain, value); }
     public float MissileKickGain { get => _missileKickGain; set => SetField(ref _missileKickGain, value); }
     public float BoostRumbleGain { get => _boostRumbleGain; set => SetField(ref _boostRumbleGain, value); }
     /// <summary>
-    /// Independent sustained afterburner vibration strength on the stick after the initial kick (0 = OFF).
+    /// Independent sustained afterburner / turbo vibration strength after the initial kick (0 = OFF).
     /// </summary>
     public float BoostSustainGain { get => _boostSustainGain; set => SetField(ref _boostSustainGain, value); }
     /// <summary>
-    /// Engine / jet-turbine hum strength on the flight stick (kept as EngineAndBuffetGain for backward-compatible config loading).
+    /// Engine RPM vibration strength on the stick or wheel (kept as EngineAndBuffetGain for backward-compatible config loading).
     /// </summary>
     public float EngineAndBuffetGain { get => _engineAndBuffetGain; set => SetField(ref _engineAndBuffetGain, value); }
     /// <summary>
-    /// Independent Drift / High-G / Skid buffet vibration strength on the flight stick (0 = OFF).
+    /// Independent Drift / High-G / Skid buffet vibration strength on the stick or wheel (0 = OFF).
     /// </summary>
     public float BuffetGain { get => _buffetGain; set => SetField(ref _buffetGain, value); }
     public float DynamicGLoadGain { get => _dynamicGLoadGain; set => SetField(ref _dynamicGLoadGain, value); }
@@ -892,6 +1000,8 @@ public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChan
     {
         _enabled = _enabled,
         _preferredDeviceName = _preferredDeviceName,
+        _secondaryPedalsDeviceName = _secondaryPedalsDeviceName,
+        _enablePedalHaptics = _enablePedalHaptics,
         _masterGain = _masterGain,
         _gunRecoilGain = _gunRecoilGain,
         _missileKickGain = _missileKickGain,
@@ -907,6 +1017,8 @@ public sealed class StickFfbSettings : System.ComponentModel.INotifyPropertyChan
     {
         Enabled = source.Enabled;
         PreferredDeviceName = source.PreferredDeviceName;
+        SecondaryPedalsDeviceName = source.SecondaryPedalsDeviceName;
+        EnablePedalHaptics = source.EnablePedalHaptics;
         MasterGain = source.MasterGain;
         GunRecoilGain = source.GunRecoilGain;
         MissileKickGain = source.MissileKickGain;
@@ -1366,7 +1478,7 @@ public sealed class SimHubOutputSettings : System.ComponentModel.INotifyProperty
 
 public sealed class AppConfig
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 
     private readonly object _saveLock = new();
 
@@ -1377,9 +1489,15 @@ public sealed class AppConfig
     public Dictionary<string, TelemetrySourceMode> PerGameConnectionModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Per-game auto-saved tuning snapshots (Motion + ButtKicker + Stick FFB + Impact Detection) keyed by game Id.
+    /// Per-game auto-saved tuning snapshots (Motion + ButtKicker + Stick/Wheel FFB + Impact Detection) keyed by game Id.
     /// </summary>
     public Dictionary<string, PerGameTuningProfile> PerGameTuningProfiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Per-game auto-saved controller device assignments (Flight Stick + Throttle for flight sims;
+    /// Steering Wheel + Pedals + Shifter for driving games) keyed by game Id.
+    /// </summary>
+    public Dictionary<string, ControllerAssignmentSettings> PerGameControllers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Per-ship (per-vehicle) autosaved joystick / HOTAS configurations keyed by "{gameId}::{shipPresetName}".
@@ -1400,6 +1518,7 @@ public sealed class AppConfig
     public MotionTuningSettings Tuning { get; set; } = new();
     public PointerChainProfile MemoryProfile { get; set; } = new();
     public HotasBindingSettings Hotas { get; set; } = new();
+    public ControllerAssignmentSettings Controllers { get; set; } = new();
     public StickFfbSettings StickFfb { get; set; } = new();
     public ImpactDetectionSettings Impact { get; set; } = new();
     public HookSettings Hooks { get; set; } = new();
@@ -1419,10 +1538,42 @@ public sealed class AppConfig
         (gameId.Equals(MameGameId, StringComparison.OrdinalIgnoreCase) ||
          gameId.Equals(MameFlightGameId, StringComparison.OrdinalIgnoreCase));
 
+    public void SaveActiveControllersProfile(string gameId)
+    {
+        if (string.IsNullOrWhiteSpace(gameId))
+            return;
+
+        Controllers.Sanitize();
+        PerGameControllers[gameId.Trim()] = Controllers.Clone();
+    }
+
+    public bool SwitchGameControllersProfile(string outgoingGameId, string targetGameId, bool saveOutgoing = true)
+    {
+        if (saveOutgoing && !string.IsNullOrWhiteSpace(outgoingGameId))
+            SaveActiveControllersProfile(outgoingGameId);
+
+        if (string.IsNullOrWhiteSpace(targetGameId))
+            return false;
+
+        string targetKey = targetGameId.Trim();
+        if (PerGameControllers.TryGetValue(targetKey, out var saved) && saved != null)
+        {
+            saved.Sanitize();
+            Controllers.CopyFrom(saved);
+            return true;
+        }
+
+        // First visit to this game: initialize clean genre defaults (MOZA AB9 + VKB STECS / Simagic Wheel + Pedals + Shifter)
+        var defaults = new ControllerAssignmentSettings();
+        Controllers.CopyFrom(defaults);
+        PerGameControllers[targetKey] = defaults.Clone();
+        return false;
+    }
+
     /// <summary>
     /// Applies tailored controller &amp; FFB defaults for a first-time game profile (only when no saved
-    /// per-game selection exists yet): Racing profiles cater to Simagic Wheel &amp; Pedals; Flight/Space
-    /// profiles cater to MOZA AB9 Stick &amp; VKB STECS Throttle.
+    /// per-game selection exists yet): Racing profiles cater to Simagic Wheel, Pedals &amp; Shifter (with Wheel &amp; Pedals FFB);
+    /// Flight/Space profiles cater to MOZA AB9 Stick &amp; VKB STECS Throttle (with AB9 Stick FFB).
     /// </summary>
     public static void ApplyGenreControllerDefaults(
         HotasBindingSettings hotas,
@@ -1433,17 +1584,22 @@ public sealed class AppConfig
     {
         if (genre.IsGroundVehicle())
         {
-            // Simagic Wheel & Pedals defaults: tight 2% deadzone, non-inverted pedals/wheel, Stick FFB off while racing
+            // Simagic Wheel, Pedals & Shifter defaults: tight 2% deadzone, non-inverted pedals/wheel, Wheel & Pedals FFB on Simagic
             hotas.RollAxis = 0;      // Steering Wheel X
-            hotas.ThrottleAxis = 2;  // Gas Pedal Z
-            hotas.BrakeAxis = 4;     // Brake Pedal U
+            hotas.ThrottleAxis = 2;  // Gas Pedal Z (or separate Simagic Pedals DI axis)
+            hotas.BrakeAxis = 4;     // Brake Pedal U (or separate Simagic Pedals DI axis)
             hotas.Deadzone = 0.02f;
             hotas.InvertPitchAxis = defaultInvertPitch ?? false;
             hotas.InvertRollAxis = defaultInvertRoll ?? false;
             hotas.InvertThrottleAxis = false;
             hotas.InvertBrakeAxis = false;
             if (stickFfb != null)
-                stickFfb.Enabled = false;
+            {
+                stickFfb.Enabled = true;
+                stickFfb.PreferredDeviceName = StickFfbSettings.AutoDetectWheelLabel;
+                stickFfb.SecondaryPedalsDeviceName = StickFfbSettings.AutoDetectPedalsLabel;
+                stickFfb.EnablePedalHaptics = true;
+            }
         }
         else
         {
@@ -1460,7 +1616,10 @@ public sealed class AppConfig
             hotas.InvertThrottleAxis = true;
             hotas.InvertBrakeAxis = false;
             if (stickFfb != null)
+            {
                 stickFfb.Enabled = true;
+                stickFfb.PreferredDeviceName = StickFfbSettings.AutoDetectDeviceLabel;
+            }
         }
     }
 
@@ -1986,10 +2145,19 @@ public sealed class AppConfig
                     profile.Impact.PerGameShieldRegions = new Dictionary<string, NormalizedScreenRect>(
                         profile.Impact.PerGameShieldRegions ?? new(), StringComparer.OrdinalIgnoreCase);
                 }
+                cfg.PerGameControllers = new Dictionary<string, ControllerAssignmentSettings>(
+                    cfg.PerGameControllers ?? new(), StringComparer.OrdinalIgnoreCase);
+                foreach (var c in cfg.PerGameControllers.Values)
+                    c?.Sanitize();
+                cfg.Controllers ??= new ControllerAssignmentSettings();
+                cfg.Controllers.Sanitize();
+
                 cfg.PerShipHotasProfiles = new Dictionary<string, HotasBindingSettings>(
                     cfg.PerShipHotasProfiles ?? new(), StringComparer.OrdinalIgnoreCase);
                 cfg.PerGameLastShipPreset = new Dictionary<string, string>(
                     cfg.PerGameLastShipPreset ?? new(), StringComparer.OrdinalIgnoreCase);
+                cfg.PerGameLastManeuver = new Dictionary<string, SimulatorManeuver>(
+                    cfg.PerGameLastManeuver ?? new(), StringComparer.OrdinalIgnoreCase);
                 cfg.StickFfb ??= new StickFfbSettings();
                 cfg.Impact ??= new ImpactDetectionSettings();
                 cfg.Hooks ??= new HookSettings();
@@ -1998,12 +2166,12 @@ public sealed class AppConfig
                 cfg.Impact.PerGameShieldRegions = new Dictionary<string, NormalizedScreenRect>(
                     cfg.Impact.PerGameShieldRegions ?? new(), StringComparer.OrdinalIgnoreCase);
 
-                if (cfg.ConfigSchemaVersion < CurrentSchemaVersion)
-                {
+                if (cfg.ConfigSchemaVersion < 2)
                     cfg.ApplyV27RgoDefaultsMigration();
-                    cfg.ConfigSchemaVersion = CurrentSchemaVersion;
-                }
+                if (cfg.ConfigSchemaVersion < 3)
+                    cfg.ApplyV225RacingFfbDefaultsMigration();
 
+                cfg.ConfigSchemaVersion = CurrentSchemaVersion;
                 cfg.SanitizeSafetyBounds();
                 return cfg;
             }
@@ -2044,6 +2212,48 @@ public sealed class AppConfig
         {
             Hotas.InvertPitchAxis = true;
             Hotas.InvertRollAxis = true;
+        }
+    }
+
+    /// <summary>
+    /// One-time migration for configs upgraded from &lt;= v2.24.0-alpha.1:
+    /// switches saved MAME Racing &amp; Bikes profiles (and per-ROM racing sub-profiles) off MOZA AB9
+    /// onto Simagic Wheel &amp; Pedals Force Feedback. Leaves Rebel Galaxy Outlaw and all flight profiles untouched.
+    /// </summary>
+    private void ApplyV225RacingFfbDefaultsMigration()
+    {
+        foreach (var kvp in PerGameTuningProfiles)
+        {
+            bool isMameRacingProfile =
+                kvp.Key.Equals(MameGameId, StringComparison.OrdinalIgnoreCase) ||
+                (TryParseMameRomProfileKey(kvp.Key, out string romFam) &&
+                 Sources.MameRomCatalog.Resolve(romFam).Genre.IsGroundVehicle());
+
+            if (!isMameRacingProfile || kvp.Value?.StickFfb == null)
+                continue;
+
+            var ffb = kvp.Value.StickFfb;
+            if (string.IsNullOrWhiteSpace(ffb.PreferredDeviceName) ||
+                ffb.PreferredDeviceName.Equals(StickFfbSettings.AutoDetectDeviceLabel, StringComparison.OrdinalIgnoreCase) ||
+                ffb.PreferredDeviceName.Contains("AB9", StringComparison.OrdinalIgnoreCase) ||
+                ffb.PreferredDeviceName.Contains("MOZA", StringComparison.OrdinalIgnoreCase))
+            {
+                ffb.PreferredDeviceName = StickFfbSettings.AutoDetectWheelLabel;
+                ffb.SecondaryPedalsDeviceName = StickFfbSettings.AutoDetectPedalsLabel;
+                ffb.EnablePedalHaptics = true;
+                ffb.Enabled = true;
+            }
+        }
+
+        if (ActiveGameId.Equals(MameGameId, StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(StickFfb.PreferredDeviceName) ||
+             StickFfb.PreferredDeviceName.Equals(StickFfbSettings.AutoDetectDeviceLabel, StringComparison.OrdinalIgnoreCase) ||
+             StickFfb.PreferredDeviceName.Contains("AB9", StringComparison.OrdinalIgnoreCase)))
+        {
+            StickFfb.PreferredDeviceName = StickFfbSettings.AutoDetectWheelLabel;
+            StickFfb.SecondaryPedalsDeviceName = StickFfbSettings.AutoDetectPedalsLabel;
+            StickFfb.EnablePedalHaptics = true;
+            StickFfb.Enabled = true;
         }
     }
 

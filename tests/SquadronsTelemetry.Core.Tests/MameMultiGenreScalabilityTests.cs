@@ -900,18 +900,18 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.True(File.Exists(manifestPath));
         Assert.True(Directory.Exists(gamesDir));
 
-        // Verify plugin.json version == "3.3.0"
+        // Verify plugin.json version == "3.4.0"
         using (var doc = JsonDocument.Parse(File.ReadAllText(manifestPath)))
         {
             var plugin = doc.RootElement.GetProperty("plugin");
             Assert.Equal("simhub_bridge", plugin.GetProperty("name").GetString());
-            Assert.Equal("3.3.0", plugin.GetProperty("version").GetString());
+            Assert.Equal("3.4.0", plugin.GetProperty("version").GetString());
         }
 
         // Verify exact 9 modular adapters exist and have verified MAME driver tags/outputs/shares
         var expectedAdapters = new Dictionary<string, string[]>
         {
-            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", ":textram", "0xCB6", "0xDB4", ":soundcpu", "0xFA20", "0xFA2E", "0xFA60", "0xFA6E", "read_port_analog", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp", "offroad_flag", "crash_flag", "curvature", "slope", "gear_high"],
+            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", ":textram", "0xCB6", "0xDB4", ":soundcpu", "0xFA20", "0xFA2E", "0xFA60", "0xFA6E", "read_port_analog", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp", "offroad_flag", "crash_flag", "curvature", "slope", "gear_high", "hud_missing_frames", "last_hud_speed_kmh"],
             ["chasehq.lua"]       = [":DSWA", ":STEER", ":STICKX", ":STICKY", "genout5", "genout6", "genout7", "nightstr"],
             ["afterburner.lua"]   = [":mainpcb:ADC0", ":ADC.5", "left_motor_position_nor", "right_motor_position_nor", "crash_lamp", "P1_Gun_Recoil"],
             ["galaxyforce.lua"]   = [":ADC.0", ":ADC.1", ":ADC.2", ":GENERAL", "gforce2"],
@@ -930,10 +930,11 @@ public sealed class MameMultiGenreScalabilityTests
 
         // Audit init.lua + all 9 games/*.lua for zero unverified 68k workram guesses, non-blocking listening socket, & MAME 0.251 compatibility
         string initContent = File.ReadAllText(initPath);
-        Assert.Contains("3.3.0", initContent);
+        Assert.Contains("3.4.0", initContent);
         Assert.Contains("read_port_analog", initContent);
         Assert.Contains("share_u16", initContent);
         Assert.Contains("cpu_u8", initContent);
+        Assert.Contains("cpu_u16", initContent);
         Assert.Contains("analog_reverse", initContent);
         Assert.Contains("emu.file, \"\", 7", initContent);
         Assert.Contains("emu.file, \"rwc\"", initContent);
@@ -1163,17 +1164,20 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.Equal(512, height);
         Assert.Equal(height * 2, width);
 
-        // 2. Verify Tab 4 renamed to Configure Applications
+        // 2. Verify 5-tab workspace with Controllers (Tab 3), Motion/FFB/ButtKicker (Tab 4), and Configure Applications (Tab 5)
         string mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "MainWindow.xaml"));
-        Assert.Contains("4. CONFIGURE APPLICATIONS", mainWindowXaml);
+        Assert.Contains("3. CONTROLLERS", mainWindowXaml);
+        Assert.Contains("4. MOTION, FFB &amp; BUTTKICKER", mainWindowXaml);
+        Assert.Contains("5. CONFIGURE APPLICATIONS", mainWindowXaml);
         Assert.DoesNotContain("SIMHUB &amp; HEALTH CHECK", mainWindowXaml);
 
-        // 3. Verify Configure Applications view has MAME directory browse + 1-click configuration + health checks
+        // 3. Verify Configure Applications view has MAME directory browse + 1-click configuration + health checks + diagnostic logs
         string appConfigXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "Views", "SimHubHealthView.xaml"));
         Assert.Contains("BrowseMameFolderCommand", appConfigXaml);
         Assert.Contains("InstallMamePluginCommand", appConfigXaml);
         Assert.Contains("MameHealthChecks", appConfigXaml);
         Assert.Contains("BrowseSimHubFolderCommand", appConfigXaml);
+        Assert.Contains("OpenLogsFolderCommand", appConfigXaml);
 
         // 4. Verify Vehicle Preset selector, duplicate hotkey checkbox, and voice preview buttons are removed from GameSetupView
         string gameSetupXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "Views", "GameSetupView.xaml"));

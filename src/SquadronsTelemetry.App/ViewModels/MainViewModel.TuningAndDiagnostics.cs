@@ -119,6 +119,11 @@ public sealed partial class MainViewModel
         if (!Config.StickFfb.Enabled)
             _stickFfbService.StopAll();
 
+        if (e.PropertyName is nameof(StickFfbSettings.MasterGain) or null)
+            OnPropertyChanged(nameof(FfbMasterGainLabel));
+        if (e.PropertyName is nameof(StickFfbSettings.DynamicGLoadGain) or null)
+            OnPropertyChanged(nameof(FfbDynamicLoadLabel));
+
         if (_suppressTuningAutosave)
             return;
 
@@ -463,13 +468,18 @@ public sealed partial class MainViewModel
 
     private void RefreshFfbDevices()
     {
+        bool isRacing = ActiveEffectiveGenre.IsGroundVehicle();
+        string defaultLabel = isRacing
+            ? StickFfbSettings.AutoDetectWheelLabel
+            : StickFfbSettings.AutoDetectDeviceLabel;
+
         if (string.IsNullOrWhiteSpace(Config.StickFfb.PreferredDeviceName))
-            Config.StickFfb.PreferredDeviceName = StickFfbSettings.AutoDetectDeviceLabel;
+            Config.StickFfb.PreferredDeviceName = defaultLabel;
 
         string current = Config.StickFfb.PreferredDeviceName;
 
         DetectedFfbDevices.Clear();
-        foreach (string dev in _stickFfbService.EnumerateFfbDevices())
+        foreach (string dev in _stickFfbService.EnumerateFfbDevices(isRacing))
             DetectedFfbDevices.Add(dev);
 
         if (!DetectedFfbDevices.Contains(current, StringComparer.OrdinalIgnoreCase))
@@ -477,6 +487,8 @@ public sealed partial class MainViewModel
 
         OnPropertyChanged(nameof(IsStickFfbConnected));
         OnPropertyChanged(nameof(StickFfbStatusText));
+        OnPropertyChanged(nameof(SecondaryPedalsFfbStatusText));
+        OnPropertyChanged(nameof(IsSecondaryPedalsFfbConnected));
     }
 
     private void TestStickGunFfb()
@@ -484,8 +496,11 @@ public sealed partial class MainViewModel
         if (!EnsureNotEmergencyParkedForTest()) return;
         if (!Config.StickFfb.Enabled)
             Config.StickFfb.Enabled = true;
+        _stickFfbService.SetRacingMode(ActiveEffectiveGenre.IsGroundVehicle());
         _engine.TriggerTestStickGunBurst();
-        SaveBanner = "Testing MOZA AB9 / Stick FFB — Machine Gun Recoil Burst!";
+        SaveBanner = ActiveEffectiveGenre.IsGroundVehicle()
+            ? "Testing Simagic Wheel & Pedals FFB — Gear Shift Kick!"
+            : "Testing MOZA AB9 / Stick FFB — Machine Gun Recoil Burst!";
     }
 
     private void TestStickMissileFfb()
@@ -493,8 +508,11 @@ public sealed partial class MainViewModel
         if (!EnsureNotEmergencyParkedForTest()) return;
         if (!Config.StickFfb.Enabled)
             Config.StickFfb.Enabled = true;
+        _stickFfbService.SetRacingMode(ActiveEffectiveGenre.IsGroundVehicle());
         _engine.TriggerTestStickMissileKick();
-        SaveBanner = "Testing MOZA AB9 / Stick FFB — Missile Ejection & Rocket Whoosh!";
+        SaveBanner = ActiveEffectiveGenre.IsGroundVehicle()
+            ? "Testing Simagic Wheel & Pedals FFB — Curb / Hard Brake & Crash Jolt!"
+            : "Testing MOZA AB9 / Stick FFB — Missile Ejection & Rocket Whoosh!";
     }
 
     // ── Live Incoming Hook Receiver Monitor (Pre-Filter Raw Telemetry) ───────

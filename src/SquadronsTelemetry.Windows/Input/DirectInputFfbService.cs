@@ -1,24 +1,26 @@
 using System.Diagnostics;
 using SharpDX.DirectInput;
 using SquadronsTelemetry.Core;
+using SquadronsTelemetry.Core.Diagnostics;
 using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Core.Output;
 
 namespace SquadronsTelemetry.Windows.Input;
 
 /// <summary>
-/// Native Windows DirectInput8 Force Feedback driver targeting the MOZA AB9 / AB6 FFB Flight Bases
-/// and other standard DirectInput PID force-feedback sticks.
+/// Native Windows DirectInput8 Force Feedback driver supporting BOTH:
+///   1) Flight / Space profiles -> 2-axis FFB Flight Sticks (MOZA AB9 / AB6, Rhino, FFB2)
+///   2) Driving / Racing &amp; Bikes profiles -> 1-axis FFB Steering Wheels (Simagic Alpha / Mini / U / Evo, Fanatec, etc.)
+///      PLUS optional secondary DirectInput Pedals haptic channel (Simagic P1000 / P2000 HPR when exposed via DI FFB).
 ///
 /// Key engineering safeguards:
-/// - Auto-prioritizes MOZA AB9 / AB6 (VID 0x346E or "MOZA" / "AB9" name).
-/// - Uses CooperativeLevel.Exclusive | Background so FFB works while games (like Rebel Galaxy Outlaw) are focused,
-///   without blocking non-exclusive joystick input reading.
-/// - NEVER resets the base or disables AutoCenter, preserving MOZA Cockpit's centering spring, damping, and soft limits.
-/// - Pre-allocates 3 lightweight reusable effect slots (ConstantForce + Weapon Sine + Engine/Buffet Sine), rate-limited
-///   with monotonic Stopwatch timestamps and deadband filtering to prevent USB/HID saturation or motor ticking.
-/// - Immediately yields after fresh USB connect/reconnect so TelemetryEngine resets Soft-Enable fade before torque ramps.
-/// - Instantly stops all forces and unacquires on disable, E-Stop [F12], or exit.
+/// - Strict genre isolation: in Racing mode, auto-detect NEVER selects or energizes a flight stick (MOZA AB9 / AB6)!
+/// - Auto-detects 1-axis steering wheels vs 2-axis flight sticks via ForceFeedbackActuator capability enumeration so
+///   1-axis wheels (Simagic Alpha) never fail with DIERR_INVALIDPARAM on 2-axis [X, Y] effect creation.
+/// - All UI-facing status properties (IsConnected, ConnectedDeviceName, StatusText, SecondaryPedalsStatusText) are
+///   lock-free volatile fields so the 30 Hz WPF UI thread can NEVER stall on a USB/DirectInput driver lock!
+/// - Preserves MOZA Cockpit &amp; SimPro Manager centering springs, damping, and soft limits (never resets AutoCenter).
+/// - Instantly stops all forces and unacquires on disable, E-Stop [F12], genre switch, or exit.
 /// </summary>
 public sealed class DirectInputFfbService : IStickFfbService
 {
@@ -26,19 +28,38 @@ public sealed class DirectInputFfbService : IStickFfbService
     private const int ActiveThreshold = 140; // Below ~1.4% force -> cleanly Stop() the effect for silent motors
     private const double MinUpdateIntervalMs = 15.5; // Clean 16.7 ms (60 Hz) @ 60 Hz AND clean 20 ms (50 Hz) @ 100/200 Hz
     private const double ReconnectRetrySeconds = 2.5;
-    private const float FreqDeadbandHz = 0.75f; // Linear Hz deadband across 18-60 Hz (avoids 3.6-10.4 Hz us non-linearity)
+    private const float FreqDeadbandHz = 0.75f; // Linear Hz deadband across 18-60 Hz
 
     private readonly object _lock = new();
     private DirectInput? _directInput;
+
+    // Primary FFB device (Flight Stick in Flight mode; Steering Wheel in Racing mode)
     private Joystick? _joystick;
+    private Guid _primaryGuid;
+    private bool _primaryIsSingleAxis;
     private Effect? _constantEffect;
     private Effect? _weaponPeriodicEffect;
     private Effect? _enginePeriodicEffect;
 
+    // Optional Secondary Pedals FFB device (Racing mode only, e.g., Simagic Pedals exposing DI FFB)
+    private Joystick? _pedalsJoystick;
+    private bool _pedalsIsSingleAxis = true;
+    private Effect? _pedalsPeriodicEffect;
+    private bool _pedalsPlaying;
+    private int _lastPedalsMag;
+    private float _lastPedalsFreqHz;
+    private string _lastPreferredPedalsSetting = StickFfbSettings.AutoDetectPedalsLabel;
+
     private IntPtr _hwnd = IntPtr.Zero;
-    private string _connectedDeviceName = string.Empty;
+    private volatile bool _isRacingMode;
+    private volatile bool _isConnected;
+    private volatile string _connectedDeviceName = string.Empty;
+    private volatile string _statusText = "Waiting for window initialization...";
+    private volatile bool _isSecondaryPedalsConnected;
+    private volatile string _secondaryPedalsStatusText = "Not active";
+    private volatile int _connectGeneration;
+
     private string _lastPreferredSetting = StickFfbSettings.AutoDetectDeviceLabel;
-    private string _statusText = "Waiting for window initialization...";
     private long _lastConnectAttemptTicks;
     private long _lastSendTicks;
 
@@ -53,14 +74,16 @@ public sealed class DirectInputFfbService : IStickFfbService
     private int _lastWDirY;
     private int _lastEMag;
     private float _lastEFreqHz;
-    private int _connectGeneration;
     private bool _emergencyInhibited;
     private bool _disposed;
 
-    public bool IsConnected { get { lock (_lock) return _joystick != null && _constantEffect != null; } }
-    public string ConnectedDeviceName { get { lock (_lock) return _connectedDeviceName; } }
-    public string StatusText { get { lock (_lock) return _statusText; } }
-    public int ConnectGeneration { get { lock (_lock) return _connectGeneration; } }
+    // Strictly lock-free UI properties (zero risk of blocking WPF UI thread on DirectInput driver calls!)
+    public bool IsConnected => _isConnected;
+    public string ConnectedDeviceName => _connectedDeviceName;
+    public string StatusText => _statusText;
+    public bool IsSecondaryPedalsConnected => _isSecondaryPedalsConnected;
+    public string SecondaryPedalsStatusText => _secondaryPedalsStatusText;
+    public int ConnectGeneration => _connectGeneration;
 
     private static double ElapsedSeconds(long sinceTicks) =>
         sinceTicks == 0 ? double.PositiveInfinity : Stopwatch.GetElapsedTime(sinceTicks).TotalSeconds;
@@ -78,6 +101,27 @@ public sealed class DirectInputFfbService : IStickFfbService
         }
     }
 
+    public void SetRacingMode(bool isRacing)
+    {
+        lock (_lock)
+        {
+            if (_isRacingMode == isRacing)
+                return;
+
+            _isRacingMode = isRacing;
+            ReleaseDeviceLocked();
+            _lastConnectAttemptTicks = 0;
+            _lastSendTicks = 0;
+            _statusText = isRacing
+                ? "Standby — Simagic Wheel & Pedals idle (Click START MOTION to enable FFB)"
+                : "Standby — AB9 idle (Click START MOTION to enable FFB)";
+            _secondaryPedalsStatusText = isRacing
+                ? "Simagic Pedals: Standby"
+                : "Not active (Flight profile)";
+            AppDiagnosticsLogger.Info("FFB", $"Switched FFB target mode -> {(isRacing ? "Racing (Simagic Wheel & Pedals)" : "Flight (MOZA AB9)")}");
+        }
+    }
+
     public void SetEmergencyInhibit(bool inhibited)
     {
         lock (_lock)
@@ -88,25 +132,28 @@ public sealed class DirectInputFfbService : IStickFfbService
                 _lastConnectAttemptTicks = Stopwatch.GetTimestamp();
                 _lastSendTicks = 0;
                 StopPlayingEffectsLocked();
-                if (_joystick != null)
-                {
-                    try { _joystick.Unacquire(); } catch { }
-                    ReleaseDeviceLocked();
-                }
-                _statusText = "SOFT E-STOP ACTIVE — AB9 Motors Inhibited";
+                ReleaseDeviceLocked();
+                _statusText = _isRacingMode
+                    ? "SOFT E-STOP ACTIVE — Wheel & Pedals FFB Inhibited"
+                    : "SOFT E-STOP ACTIVE — AB9 Motors Inhibited";
             }
             else
             {
-                // Explicit E-Stop clear allows immediate smooth reconnection without a 2.5 s blackout
                 _lastConnectAttemptTicks = 0;
                 _lastSendTicks = 0;
             }
         }
     }
 
-    public IReadOnlyList<string> EnumerateFfbDevices()
+    public IReadOnlyList<string> EnumerateFfbDevices() => EnumerateFfbDevices(_isRacingMode);
+
+    public IReadOnlyList<string> EnumerateFfbDevices(bool isRacing)
     {
-        var list = new List<string> { StickFfbSettings.AutoDetectDeviceLabel };
+        string autoLabel = isRacing
+            ? StickFfbSettings.AutoDetectWheelLabel
+            : StickFfbSettings.AutoDetectDeviceLabel;
+        var list = new List<string> { autoLabel };
+
         lock (_lock)
         {
             try
@@ -115,7 +162,7 @@ public sealed class DirectInputFfbService : IStickFfbService
                 if (_directInput == null)
                     return list;
 
-                var devices = GetCandidateFfbDevicesLocked();
+                var devices = GetCandidateFfbDevicesLocked(isRacing);
                 foreach (var dev in devices)
                 {
                     string label = FormatDeviceLabel(dev);
@@ -123,9 +170,9 @@ public sealed class DirectInputFfbService : IStickFfbService
                         list.Add(label);
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Non-Windows or DirectInput unavailable
+                AppDiagnosticsLogger.Warn("FFB", $"EnumerateFfbDevices failed: {ex.Message}");
             }
         }
         return list;
@@ -140,16 +187,17 @@ public sealed class DirectInputFfbService : IStickFfbService
 
             if (_emergencyInhibited)
             {
-                if (_joystick != null)
+                if (_joystick != null || _pedalsJoystick != null)
                     ReleaseDeviceLocked();
                 return;
             }
 
             if (!settings.Enabled)
             {
-                if (_joystick != null)
+                if (_joystick != null || _pedalsJoystick != null)
                     ReleaseDeviceLocked();
-                _statusText = "Stick FFB Disabled";
+                _statusText = _isRacingMode ? "Wheel & Pedals FFB Disabled" : "Stick FFB Disabled";
+                _secondaryPedalsStatusText = _isRacingMode ? "Disabled" : "Not active";
                 return;
             }
 
@@ -159,13 +207,21 @@ public sealed class DirectInputFfbService : IStickFfbService
                 return;
             }
 
+            string defaultAuto = _isRacingMode
+                ? StickFfbSettings.AutoDetectWheelLabel
+                : StickFfbSettings.AutoDetectDeviceLabel;
             string preferred = string.IsNullOrWhiteSpace(settings.PreferredDeviceName)
-                ? StickFfbSettings.AutoDetectDeviceLabel
+                ? defaultAuto
                 : settings.PreferredDeviceName;
+            string preferredPedals = string.IsNullOrWhiteSpace(settings.SecondaryPedalsDeviceName)
+                ? StickFfbSettings.AutoDetectPedalsLabel
+                : settings.SecondaryPedalsDeviceName;
 
-            if (!string.Equals(preferred, _lastPreferredSetting, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(preferred, _lastPreferredSetting, StringComparison.OrdinalIgnoreCase) ||
+                (_isRacingMode && !string.Equals(preferredPedals, _lastPreferredPedalsSetting, StringComparison.OrdinalIgnoreCase)))
             {
                 _lastPreferredSetting = preferred;
+                _lastPreferredPedalsSetting = preferredPedals;
                 ReleaseDeviceLocked();
                 _lastConnectAttemptTicks = 0;
                 _lastSendTicks = 0;
@@ -177,11 +233,10 @@ public sealed class DirectInputFfbService : IStickFfbService
                     return;
 
                 _lastConnectAttemptTicks = Stopwatch.GetTimestamp();
-                if (!TryConnectLocked(preferred))
+                if (!TryConnectLocked(preferred, preferredPedals, settings.EnablePedalHaptics))
                     return;
 
-                // HIGH-1 fix: Clear retry throttle on successful connect so subsequent StopAll()->reconnect
-                // (e.g. Test Gun -> Test Missile or Start -> Stop -> Start within 2.5 s) never blacks out the AB9,
+                // Clear retry throttle on successful connect so subsequent StopAll()->reconnect never blacks out,
                 // and yield with _lastSendTicks = 0 so RunLoop observes ConnectGeneration++ on tick N+1 and ramps from 0.0.
                 _lastConnectAttemptTicks = 0;
                 _lastSendTicks = 0;
@@ -211,17 +266,20 @@ public sealed class DirectInputFfbService : IStickFfbService
                 UpdateConstantForceLocked(command.ConstantForceX, command.ConstantForceY, isReleasing);
                 UpdateWeaponPeriodicLocked(command.WeaponVibMagnitude, command.WeaponVibFreqHz, command.WeaponVibDirX, command.WeaponVibDirY, isReleasing);
                 UpdateEnginePeriodicLocked(command.EngineVibMagnitude, command.EngineVibFreqHz, isReleasing);
+                if (_isRacingMode && settings.EnablePedalHaptics && _pedalsPeriodicEffect != null)
+                    UpdatePedalsPeriodicLocked(command, isReleasing);
             }
             catch (SharpDX.SharpDXException ex)
             {
-                // Handle transient device loss (e.g., USB sleep, MOZA Cockpit profile switch, or exclusive focus steal)
                 _statusText = $"FFB device lost ({ex.ResultCode.Code:X8}) — reconnecting...";
+                AppDiagnosticsLogger.Warn("FFB", $"DirectInput device lost (0x{ex.ResultCode.Code:X8}): {ex.Message}");
                 ReleaseDeviceLocked();
                 _lastConnectAttemptTicks = Stopwatch.GetTimestamp();
             }
             catch (Exception ex)
             {
                 _statusText = $"FFB warning: {ex.Message}";
+                AppDiagnosticsLogger.Warn("FFB", $"DirectInput update error: {ex.Message}");
                 ReleaseDeviceLocked();
                 _lastConnectAttemptTicks = Stopwatch.GetTimestamp();
             }
@@ -235,10 +293,7 @@ public sealed class DirectInputFfbService : IStickFfbService
             if (_disposed)
                 return;
 
-            // Stop active DirectInput effects immediately while keeping _joystick acquired
-            // so returning focus / unpausing resumes with zero reconnect latency or USB thrashing.
-            // If any hardware Stop() call fails, force-release the device fail-safely.
-            if (StopPlayingEffectsLocked() && _joystick != null)
+            if (StopPlayingEffectsLocked() && (_joystick != null || _pedalsJoystick != null))
                 ReleaseDeviceLocked();
         }
     }
@@ -247,18 +302,17 @@ public sealed class DirectInputFfbService : IStickFfbService
     {
         lock (_lock)
         {
-            // Do NOT stamp _lastConnectAttemptTicks on normal Standby/Stop/Test teardown:
-            // emergency lockout is enforced by _emergencyInhibited, while normal Stops and Standby test clicks
-            // must be able to reconnect immediately (zero 2.5 s blackout!).
             _lastSendTicks = 0;
             StopPlayingEffectsLocked();
-            if (_joystick != null)
+            ReleaseDeviceLocked();
+            if (!_emergencyInhibited &&
+                !_statusText.StartsWith("Stick FFB Disabled", StringComparison.Ordinal) &&
+                !_statusText.StartsWith("Wheel & Pedals FFB Disabled", StringComparison.Ordinal))
             {
-                try { _joystick.Unacquire(); } catch { }
-                ReleaseDeviceLocked();
+                _statusText = _isRacingMode
+                    ? "Standby — Simagic Wheel & Pedals idle (Click START MOTION to enable FFB)"
+                    : "Standby — AB9 idle (Click START MOTION to enable FFB)";
             }
-            if (!_emergencyInhibited && !_statusText.StartsWith("Stick FFB Disabled", StringComparison.Ordinal))
-                _statusText = "Standby — AB9 idle (Click START MOTION to enable FFB)";
         }
     }
 
@@ -267,7 +321,7 @@ public sealed class DirectInputFfbService : IStickFfbService
         _directInput ??= new DirectInput();
     }
 
-    private List<DeviceInstance> GetCandidateFfbDevicesLocked()
+    private List<DeviceInstance> GetCandidateFfbDevicesLocked(bool isRacing)
     {
         var result = new List<DeviceInstance>();
         if (_directInput == null)
@@ -277,19 +331,20 @@ public sealed class DirectInputFfbService : IStickFfbService
         foreach (var d in _directInput.GetDevices(DeviceClass.GameControl, DeviceEnumerationFlags.AttachedOnly | DeviceEnumerationFlags.ForceFeedback))
             result.Add(d);
 
-        // Also include any MOZA flight base even if driver delayed advertising the FFB flag in enumeration
+        // Also include MOZA flight bases (flight) or Simagic wheelbases/pedals (racing) if driver delayed advertising the FFB flag
         foreach (var d in _directInput.GetDevices(DeviceClass.GameControl, DeviceEnumerationFlags.AttachedOnly))
         {
-            if (IsMozaDevice(d) && !result.Any(x => x.InstanceGuid == d.InstanceGuid))
+            bool includeFallback = isRacing ? (IsSimagicDevice(d) || IsDrivingWheelDevice(d)) : IsMozaFlightDevice(d);
+            if (includeFallback && !result.Any(x => x.InstanceGuid == d.InstanceGuid))
                 result.Add(d);
         }
 
-        // Sort so MOZA AB9 / AB6 always appear first
-        result.Sort((a, b) => GetDevicePriority(b).CompareTo(GetDevicePriority(a)));
+        // Strict genre sort: Simagic wheels first in Racing (flight sticks penalized to negative); MOZA AB9 first in Flight
+        result.Sort((a, b) => GetDevicePriority(b, isRacing).CompareTo(GetDevicePriority(a, isRacing)));
         return result;
     }
 
-    private bool TryConnectLocked(string preferredDeviceName)
+    private bool TryConnectLocked(string preferredDeviceName, string preferredPedalsName, bool enablePedalHaptics)
     {
         try
         {
@@ -297,15 +352,23 @@ public sealed class DirectInputFfbService : IStickFfbService
             if (_directInput == null)
                 return false;
 
-            var candidates = GetCandidateFfbDevicesLocked();
+            bool isRacing = _isRacingMode;
+            var candidates = GetCandidateFfbDevicesLocked(isRacing);
             if (candidates.Count == 0)
             {
-                _statusText = "No DirectInput FFB stick detected (plug in MOZA AB9 & ensure Game FFB enabled in MOZA Cockpit)";
+                _statusText = isRacing
+                    ? "No FFB steering wheel detected (plug in Simagic Wheel & enable DirectInput FFB in SimPro Manager)"
+                    : "No DirectInput FFB stick detected (plug in MOZA AB9 & ensure Game FFB enabled in MOZA Cockpit)";
+                _secondaryPedalsStatusText = isRacing ? "Simagic Pedals: Waiting for wheel/pedals" : "Not active";
                 return false;
             }
 
+            bool isAuto = ControllerAssignmentSettings.IsAutoSelection(preferredDeviceName) ||
+                          preferredDeviceName.Equals(StickFfbSettings.AutoDetectDeviceLabel, StringComparison.OrdinalIgnoreCase) ||
+                          preferredDeviceName.Equals(StickFfbSettings.AutoDetectWheelLabel, StringComparison.OrdinalIgnoreCase);
+
             DeviceInstance? target = null;
-            if (!string.Equals(preferredDeviceName, StickFfbSettings.AutoDetectDeviceLabel, StringComparison.OrdinalIgnoreCase))
+            if (!isAuto)
             {
                 target = candidates.FirstOrDefault(d =>
                     FormatDeviceLabel(d).Equals(preferredDeviceName, StringComparison.OrdinalIgnoreCase) ||
@@ -313,24 +376,43 @@ public sealed class DirectInputFfbService : IStickFfbService
                     (d.ProductName?.Contains(preferredDeviceName, StringComparison.OrdinalIgnoreCase) ?? false));
             }
 
-            target ??= candidates[0];
+            if (target == null)
+            {
+                if (isRacing)
+                {
+                    // CRITICAL: In Racing mode, NEVER fall back onto a flight stick (MOZA AB9 / AB6)!
+                    target = candidates.FirstOrDefault(d => GetDevicePriority(d, isRacing: true) > 0);
+                    if (target == null)
+                    {
+                        _statusText = "No FFB steering wheel found (MOZA AB9 flight stick excluded in Racing mode — connect Simagic Wheel)";
+                        _secondaryPedalsStatusText = "Simagic Pedals: Driven via SimHub / SimPro HPR";
+                        return false;
+                    }
+                }
+                else
+                {
+                    target = candidates[0];
+                }
+            }
 
-            var stick = new Joystick(_directInput, target.InstanceGuid);
-            // Exclusive + Background is required by DirectInput8 to drive FFB while the game window has focus.
-            // Games using NonExclusive DirectInput / WinMM / RawInput continue reading stick axes normally.
-            stick.SetCooperativeLevel(_hwnd, CooperativeLevel.Exclusive | CooperativeLevel.Background);
-            stick.Acquire();
+            var device = new Joystick(_directInput, target.InstanceGuid);
+            device.SetCooperativeLevel(_hwnd, CooperativeLevel.Exclusive | CooperativeLevel.Background);
+            device.Acquire();
 
-            // Pre-allocate our 3 lightweight reusable effects without touching AutoCenter or base spring!
-            var cf = CreateConstantForceEffect(stick);
-            var wPeriodic = CreatePeriodicSineEffect(stick, 18f);
-            var ePeriodic = CreatePeriodicSineEffect(stick, 20f);
+            // Auto-detect 1-axis steering wheel vs 2-axis flight stick so Simagic Alpha (1-axis X) NEVER throws INVALIDPARAM!
+            bool singleAxis = DetectIsSingleAxisFfb(device, isRacing);
+            var cf = CreateConstantForceEffect(device, singleAxis);
+            var wPeriodic = CreatePeriodicSineEffect(device, 18f, singleAxis);
+            var ePeriodic = CreatePeriodicSineEffect(device, 20f, singleAxis);
 
-            _joystick = stick;
+            _joystick = device;
+            _primaryGuid = target.InstanceGuid;
+            _primaryIsSingleAxis = singleAxis;
             _constantEffect = cf;
             _weaponPeriodicEffect = wPeriodic;
             _enginePeriodicEffect = ePeriodic;
             _connectedDeviceName = FormatDeviceLabel(target);
+            _isConnected = true;
             _constantPlaying = false;
             _weaponPlaying = false;
             _enginePlaying = false;
@@ -338,18 +420,115 @@ public sealed class DirectInputFfbService : IStickFfbService
             _lastWFreqHz = _lastEFreqHz = 0f;
             _connectGeneration++;
 
-            _statusText = $"CONNECTED — {_connectedDeviceName}";
+            // In Racing mode, optionally connect secondary DirectInput Pedals FFB device if Simagic Pedals expose one
+            if (isRacing && enablePedalHaptics)
+                TryConnectSecondaryPedalsLocked(candidates, preferredPedalsName);
+            else
+                _secondaryPedalsStatusText = isRacing ? "Pedal Haptics Disabled" : "Not active (Flight profile)";
+
+            string axisTag = singleAxis ? "1-Axis Wheel" : "2-Axis Stick";
+            _statusText = $"CONNECTED ({axisTag}) — {_connectedDeviceName}";
+            AppDiagnosticsLogger.Info("FFB", $"Connected primary FFB device: '{_connectedDeviceName}' ({axisTag}, RacingMode={isRacing}) | Pedals: {_secondaryPedalsStatusText}");
             return true;
         }
         catch (Exception ex)
         {
             ReleaseDeviceLocked();
-            _statusText = $"Waiting for FFB stick ({ex.Message})";
+            _statusText = _isRacingMode
+                ? $"Waiting for Simagic Wheel FFB ({ex.Message})"
+                : $"Waiting for FFB stick ({ex.Message})";
+            AppDiagnosticsLogger.Warn("FFB", $"TryConnectLocked failed (RacingMode={_isRacingMode}): {ex.Message}");
             return false;
         }
     }
 
-    private static Effect CreateConstantForceEffect(Joystick stick)
+    private void TryConnectSecondaryPedalsLocked(List<DeviceInstance> candidates, string preferredPedalsName)
+    {
+        _isSecondaryPedalsConnected = false;
+        if (_directInput == null || ControllerAssignmentSettings.IsDisabledSelection(preferredPedalsName))
+        {
+            _secondaryPedalsStatusText = "Pedal Haptics Disabled";
+            return;
+        }
+
+        bool isAuto = ControllerAssignmentSettings.IsAutoSelection(preferredPedalsName) ||
+                      preferredPedalsName.Equals(StickFfbSettings.AutoDetectPedalsLabel, StringComparison.OrdinalIgnoreCase);
+
+        DeviceInstance? pedalTarget = null;
+        foreach (var d in candidates)
+        {
+            if (d.InstanceGuid == _primaryGuid)
+                continue;
+            if (IsMozaFlightDevice(d))
+                continue;
+
+            string label = FormatDeviceLabel(d);
+            if (!isAuto && (label.Equals(preferredPedalsName, StringComparison.OrdinalIgnoreCase) ||
+                            label.Contains(preferredPedalsName, StringComparison.OrdinalIgnoreCase)))
+            {
+                pedalTarget = d;
+                break;
+            }
+            if (isAuto && IsPedalsDevice(d))
+            {
+                pedalTarget = d;
+                break;
+            }
+        }
+
+        if (pedalTarget == null)
+        {
+            // Normal for Simagic P1000/P2000 HPR reactors (SimHub / SimPro Manager drives HPR over HID telemetry rather than DI PID)
+            _secondaryPedalsStatusText = "Simagic Pedals: Driven via SimHub / SimPro HPR (no separate DI FFB endpoint)";
+            return;
+        }
+
+        try
+        {
+            var pedals = new Joystick(_directInput, pedalTarget.InstanceGuid);
+            pedals.SetCooperativeLevel(_hwnd, CooperativeLevel.Exclusive | CooperativeLevel.Background);
+            pedals.Acquire();
+            bool singleAxis = DetectIsSingleAxisFfb(pedals, isRacing: true);
+            var eff = CreatePeriodicSineEffect(pedals, 28f, singleAxis);
+            _pedalsJoystick = pedals;
+            _pedalsIsSingleAxis = singleAxis;
+            _pedalsPeriodicEffect = eff;
+            _pedalsPlaying = false;
+            _lastPedalsMag = 0;
+            _lastPedalsFreqHz = 0f;
+            _isSecondaryPedalsConnected = true;
+            _secondaryPedalsStatusText = $"CONNECTED — {FormatDeviceLabel(pedalTarget)}";
+        }
+        catch (Exception ex)
+        {
+            try { _pedalsPeriodicEffect?.Dispose(); } catch { }
+            try { _pedalsJoystick?.Unacquire(); } catch { }
+            try { _pedalsJoystick?.Dispose(); } catch { }
+            _pedalsPeriodicEffect = null;
+            _pedalsJoystick = null;
+            _isSecondaryPedalsConnected = false;
+            _secondaryPedalsStatusText = $"Simagic Pedals: Via SimHub / SimPro HPR ({ex.Message})";
+        }
+    }
+
+    private static bool DetectIsSingleAxisFfb(Joystick device, bool isRacing)
+    {
+        try
+        {
+            var actuators = device.GetObjects(DeviceObjectTypeFlags.ForceFeedbackActuator);
+            if (actuators.Count == 1)
+                return true;
+            if (actuators.Count >= 2)
+                return false;
+        }
+        catch
+        {
+            // Fall back to genre heuristic if capability enumeration is unsupported by driver
+        }
+        return isRacing;
+    }
+
+    private static Effect CreateConstantForceEffect(Joystick stick, bool singleAxis)
     {
         var effParams = new EffectParameters
         {
@@ -359,8 +538,8 @@ public sealed class DirectInputFfbService : IStickFfbService
             Gain = DiMaxForce,
             TriggerButton = -1,
             TriggerRepeatInterval = 0,
-            Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
-            Directions = [0, DiMaxForce],
+            Axes = singleAxis ? [(int)JoystickOffset.X] : [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+            Directions = singleAxis ? [DiMaxForce] : [0, DiMaxForce],
             Parameters = new ConstantForce { Magnitude = 0 }
         };
         return new Effect(stick, EffectGuid.ConstantForce, effParams);
@@ -368,7 +547,7 @@ public sealed class DirectInputFfbService : IStickFfbService
 
     private static float SanitizeFinite(float v, float fallback = 0f) => float.IsFinite(v) ? v : fallback;
 
-    private static Effect CreatePeriodicSineEffect(Joystick stick, float initialFreqHz)
+    private static Effect CreatePeriodicSineEffect(Joystick stick, float initialFreqHz, bool singleAxis)
     {
         float safeFreq = System.Math.Clamp(
             SanitizeFinite(initialFreqHz, StickFfbSynthesizer.MinSafePeriodicFreqHz),
@@ -383,8 +562,8 @@ public sealed class DirectInputFfbService : IStickFfbService
             Gain = DiMaxForce,
             TriggerButton = -1,
             TriggerRepeatInterval = 0,
-            Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
-            Directions = [0, DiMaxForce],
+            Axes = singleAxis ? [(int)JoystickOffset.X] : [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+            Directions = singleAxis ? [DiMaxForce] : [0, DiMaxForce],
             Parameters = new PeriodicForce
             {
                 Magnitude = 0,
@@ -402,11 +581,15 @@ public sealed class DirectInputFfbService : IStickFfbService
             return;
 
         float safeX = System.Math.Clamp(SanitizeFinite(fx), -StickFfbSynthesizer.HardSafetyCeiling, StickFfbSynthesizer.HardSafetyCeiling);
-        float safeY = System.Math.Clamp(SanitizeFinite(fy), -StickFfbSynthesizer.HardSafetyCeiling, StickFfbSynthesizer.HardSafetyCeiling);
+        float safeY = _primaryIsSingleAxis
+            ? 0f
+            : System.Math.Clamp(SanitizeFinite(fy), -StickFfbSynthesizer.HardSafetyCeiling, StickFfbSynthesizer.HardSafetyCeiling);
 
         int ix = (int)MathF.Round(safeX * DiMaxForce);
         int iy = (int)MathF.Round(safeY * DiMaxForce);
-        int mag = (int)MathF.Round(MathF.Sqrt((float)ix * ix + (float)iy * iy));
+        int mag = _primaryIsSingleAxis
+            ? System.Math.Abs(ix)
+            : (int)MathF.Round(MathF.Sqrt((float)ix * ix + (float)iy * iy));
         int maxAllowedDi = (int)MathF.Round(StickFfbSynthesizer.HardSafetyCeiling * DiMaxForce);
         mag = System.Math.Min(mag, maxAllowedDi);
 
@@ -429,13 +612,21 @@ public sealed class DirectInputFfbService : IStickFfbService
         _lastCfX = ix;
         _lastCfY = iy;
 
-        var p = new EffectParameters
-        {
-            Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
-            Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
-            Directions = [ix, iy],
-            Parameters = new ConstantForce { Magnitude = mag }
-        };
+        var p = _primaryIsSingleAxis
+            ? new EffectParameters
+            {
+                Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
+                Axes = [(int)JoystickOffset.X],
+                Directions = [ix >= 0 ? DiMaxForce : -DiMaxForce],
+                Parameters = new ConstantForce { Magnitude = ix }
+            }
+            : new EffectParameters
+            {
+                Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
+                Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+                Directions = [ix, iy],
+                Parameters = new ConstantForce { Magnitude = mag }
+            };
 
         UpdateEffectSafe(_constantEffect, p, includeDirection: true, ref _constantPlaying);
     }
@@ -466,9 +657,11 @@ public sealed class DirectInputFfbService : IStickFfbService
             return;
         }
 
-        int dx = (int)MathF.Round(System.Math.Clamp(SanitizeFinite(dirX), -1f, 1f) * DiMaxForce);
-        int dy = (int)MathF.Round(System.Math.Clamp(SanitizeFinite(dirY, -1f), -1f, 1f) * DiMaxForce);
-        if (dx == 0 && dy == 0)
+        int dx = (int)MathF.Round(System.Math.Clamp(SanitizeFinite(dirX, 1f), -1f, 1f) * DiMaxForce);
+        int dy = _primaryIsSingleAxis ? 0 : (int)MathF.Round(System.Math.Clamp(SanitizeFinite(dirY, -1f), -1f, 1f) * DiMaxForce);
+        if (_primaryIsSingleAxis && dx == 0)
+            dx = DiMaxForce;
+        else if (!_primaryIsSingleAxis && dx == 0 && dy == 0)
             dy = DiMaxForce;
 
         int magDeadband = isReleasing ? 40 : 140;
@@ -488,8 +681,8 @@ public sealed class DirectInputFfbService : IStickFfbService
         var p = new EffectParameters
         {
             Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
-            Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
-            Directions = [dx, dy],
+            Axes = _primaryIsSingleAxis ? [(int)JoystickOffset.X] : [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+            Directions = _primaryIsSingleAxis ? [dx] : [dx, dy],
             Parameters = new PeriodicForce
             {
                 Magnitude = mag,
@@ -536,12 +729,11 @@ public sealed class DirectInputFfbService : IStickFfbService
         _lastEMag = mag;
         _lastEFreqHz = safeFreq;
 
-        // 45-degree diagonal periodic rumble excites both X and Y servo motors smoothly for rich engine hum / buffet
         var p = new EffectParameters
         {
             Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
-            Axes = [(int)JoystickOffset.X, (int)JoystickOffset.Y],
-            Directions = [7071, 7071],
+            Axes = _primaryIsSingleAxis ? [(int)JoystickOffset.X] : [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+            Directions = _primaryIsSingleAxis ? [DiMaxForce] : [7071, 7071],
             Parameters = new PeriodicForce
             {
                 Magnitude = mag,
@@ -552,6 +744,69 @@ public sealed class DirectInputFfbService : IStickFfbService
         };
 
         UpdateEffectSafe(_enginePeriodicEffect, p, includeDirection: sendDir, ref _enginePlaying);
+    }
+
+    private void UpdatePedalsPeriodicLocked(StickFfbCommand cmd, bool isReleasing)
+    {
+        if (_pedalsPeriodicEffect == null)
+            return;
+
+        // Route tactile racing pulses (Shift/Curb/Brake/Crash + Skid/Engine vibration) safely to secondary DI FFB pedals
+        float combinedMag = System.Math.Max(
+            System.Math.Clamp(SanitizeFinite(cmd.WeaponVibMagnitude), 0f, StickFfbSynthesizer.HardSafetyCeiling),
+            System.Math.Clamp(SanitizeFinite(cmd.EngineVibMagnitude) * 0.85f, 0f, StickFfbSynthesizer.HardSafetyCeiling));
+        float targetFreq = cmd.WeaponVibMagnitude >= cmd.EngineVibMagnitude ? cmd.WeaponVibFreqHz : cmd.EngineVibFreqHz;
+        float safeFreq = System.Math.Clamp(
+            SanitizeFinite(targetFreq, 28f),
+            StickFfbSynthesizer.MinSafePeriodicFreqHz,
+            StickFfbSynthesizer.MaxSafePeriodicFreqHz);
+
+        int mag = (int)MathF.Round(combinedMag * DiMaxForce);
+        int period = (int)MathF.Round(1_000_000f / safeFreq);
+
+        if (mag < ActiveThreshold)
+        {
+            if (_pedalsPlaying)
+            {
+                try { _pedalsPeriodicEffect.Stop(); } catch { }
+                _pedalsPlaying = false;
+                _lastPedalsMag = 0;
+                _lastPedalsFreqHz = 0f;
+            }
+            return;
+        }
+
+        int deadband = isReleasing ? 40 : 140;
+        if (_pedalsPlaying && System.Math.Abs(mag - _lastPedalsMag) < deadband && MathF.Abs(safeFreq - _lastPedalsFreqHz) < FreqDeadbandHz)
+            return;
+
+        bool sendDir = !_pedalsPlaying;
+        _lastPedalsMag = mag;
+        _lastPedalsFreqHz = safeFreq;
+
+        var p = new EffectParameters
+        {
+            Flags = EffectFlags.Cartesian | EffectFlags.ObjectOffsets,
+            Axes = _pedalsIsSingleAxis ? [(int)JoystickOffset.X] : [(int)JoystickOffset.X, (int)JoystickOffset.Y],
+            Directions = _pedalsIsSingleAxis ? [DiMaxForce] : [7071, 7071],
+            Parameters = new PeriodicForce
+            {
+                Magnitude = mag,
+                Offset = 0,
+                Phase = 0,
+                Period = period
+            }
+        };
+
+        try
+        {
+            UpdateEffectSafe(_pedalsPeriodicEffect, p, includeDirection: sendDir, ref _pedalsPlaying);
+        }
+        catch
+        {
+            // Never let a secondary pedal glitch tear down primary steering wheel FFB
+            _pedalsPlaying = false;
+        }
     }
 
     private static void UpdateEffectSafe(Effect effect, EffectParameters parameters, bool includeDirection, ref bool isPlaying)
@@ -571,7 +826,6 @@ public sealed class DirectInputFfbService : IStickFfbService
         }
         catch (SharpDX.SharpDXException ex)
         {
-            // Never retry with Start if the device was lost or unacquired — propagate cleanly for reconnect!
             if (ex.ResultCode == ResultCode.InputLost ||
                 ex.ResultCode == ResultCode.NotAcquired ||
                 ex.ResultCode == ResultCode.OtherApplicationHasPriority)
@@ -579,16 +833,11 @@ public sealed class DirectInputFfbService : IStickFfbService
                 throw;
             }
 
-            // Some HID PID firmware rejects NoRestart on frequency updates — cleanly restart with Start flag
             effect.SetParameters(parameters, baseFlags | EffectParameterFlags.Start);
             isPlaying = true;
         }
     }
 
-    /// <summary>
-    /// Stops each DirectInput effect inside its own isolated try/catch so a fault on one effect
-    /// can never skip stopping the remaining servo channels (MED-2). Returns true if any Stop() failed.
-    /// </summary>
     private bool StopPlayingEffectsLocked()
     {
         bool anyFailed = false;
@@ -608,6 +857,11 @@ public sealed class DirectInputFfbService : IStickFfbService
             _enginePlaying = false;
             try { _enginePeriodicEffect?.Stop(); } catch { anyFailed = true; }
         }
+        if (_pedalsPlaying)
+        {
+            _pedalsPlaying = false;
+            try { _pedalsPeriodicEffect?.Stop(); } catch { anyFailed = true; }
+        }
 
         return anyFailed;
     }
@@ -622,37 +876,132 @@ public sealed class DirectInputFfbService : IStickFfbService
         try { _joystick?.Unacquire(); } catch { }
         try { _joystick?.Dispose(); } catch { }
 
+        try { _pedalsPeriodicEffect?.Dispose(); } catch { }
+        try { _pedalsJoystick?.Unacquire(); } catch { }
+        try { _pedalsJoystick?.Dispose(); } catch { }
+
         _constantEffect = null;
         _weaponPeriodicEffect = null;
         _enginePeriodicEffect = null;
         _joystick = null;
+        _primaryGuid = Guid.Empty;
+        _isConnected = false;
         _connectedDeviceName = string.Empty;
+
+        _pedalsPeriodicEffect = null;
+        _pedalsJoystick = null;
+        _isSecondaryPedalsConnected = false;
     }
 
-    private static bool IsMozaDevice(DeviceInstance d)
+    private static bool IsMozaFlightDevice(DeviceInstance d)
     {
         string name = $"{d.ProductName} {d.InstanceName}";
-        if (name.Contains("MOZA", StringComparison.OrdinalIgnoreCase) ||
-            name.Contains("AB9", StringComparison.OrdinalIgnoreCase) ||
+        if (name.Contains("AB9", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("AB6", StringComparison.OrdinalIgnoreCase))
-        {
             return true;
-        }
 
-        // Standard Windows DirectInput ProductGuid embeds USB VID in low 16 bits of Data1 (MOZA = 0x346E)
+        // MOZA Racing wheelbases ("MOZA R9/R12/R5") are NOT flight sticks
+        if (name.Contains("MOZA R", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Wheel", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (name.Contains("MOZA", StringComparison.OrdinalIgnoreCase))
+            return true;
+
         byte[] bytes = d.ProductGuid.ToByteArray();
         ushort vid = BitConverter.ToUInt16(bytes, 0);
-        return vid == 0x346E;
+        return vid == 0x346E && d.Type != DeviceType.Driving;
     }
 
-    private static int GetDevicePriority(DeviceInstance d)
+    private static bool IsSimagicDevice(DeviceInstance d)
     {
         string name = $"{d.ProductName} {d.InstanceName}";
-        if (name.Contains("AB9", StringComparison.OrdinalIgnoreCase)) return 100;
-        if (name.Contains("MOZA", StringComparison.OrdinalIgnoreCase) || IsMozaDevice(d)) return 90;
-        if (d.Type == DeviceType.Flight || d.Type == DeviceType.Joystick) return 50;
-        return 20;
+        if (name.Contains("Simagic", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Alpha", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("P1000", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("P2000", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        byte[] bytes = d.ProductGuid.ToByteArray();
+        ushort vid = BitConverter.ToUInt16(bytes, 0);
+        return vid is 0x3670 or 0x0483 && d.Type == DeviceType.Driving;
     }
+
+    private static bool IsPedalsDevice(DeviceInstance d)
+    {
+        string name = $"{d.ProductName} {d.InstanceName}";
+        return name.Contains("P1000", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("P2000", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("P500", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("Pedal", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("HPR", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsDrivingWheelDevice(DeviceInstance d)
+    {
+        if (IsPedalsDevice(d))
+            return false;
+        string name = $"{d.ProductName} {d.InstanceName}";
+        return d.Type == DeviceType.Driving ||
+               name.Contains("Simagic", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("Alpha", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("Wheel", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("Fanatec", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("Simucube", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("Asetek", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("G29", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("G920", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("G923", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("T300", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("T818", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static int ScoreFfbDeviceName(string? name, bool isDrivingType, bool isFlightOrJoystickType, bool isRacing)
+    {
+        string n = name ?? string.Empty;
+        bool isAb9 = n.Contains("AB9", StringComparison.OrdinalIgnoreCase) || n.Contains("AB6", StringComparison.OrdinalIgnoreCase);
+        bool isFlightStick = isAb9 ||
+                             n.Contains("Gladiator", StringComparison.OrdinalIgnoreCase) ||
+                             n.Contains("Gunfighter", StringComparison.OrdinalIgnoreCase) ||
+                             n.Contains("Virpil", StringComparison.OrdinalIgnoreCase) ||
+                             n.Contains("Warthog", StringComparison.OrdinalIgnoreCase) ||
+                             n.Contains("Rhino", StringComparison.OrdinalIgnoreCase) ||
+                             n.Contains("Flight", StringComparison.OrdinalIgnoreCase);
+        bool isPedals = n.Contains("P1000", StringComparison.OrdinalIgnoreCase) ||
+                        n.Contains("P2000", StringComparison.OrdinalIgnoreCase) ||
+                        n.Contains("Pedal", StringComparison.OrdinalIgnoreCase);
+        bool isSimagicWheel = !isPedals && (n.Contains("Simagic", StringComparison.OrdinalIgnoreCase) || n.Contains("Alpha", StringComparison.OrdinalIgnoreCase));
+        bool isWheel = !isPedals && !isFlightStick && (isSimagicWheel || isDrivingType ||
+                       n.Contains("Wheel", StringComparison.OrdinalIgnoreCase) ||
+                       n.Contains("Fanatec", StringComparison.OrdinalIgnoreCase) ||
+                       n.Contains("Simucube", StringComparison.OrdinalIgnoreCase) ||
+                       n.Contains("MOZA R", StringComparison.OrdinalIgnoreCase));
+
+        if (isRacing)
+        {
+            if (isFlightStick) return -100; // Strictly exclude MOZA AB9 / flight sticks in Racing mode!
+            if (isSimagicWheel) return 120;
+            if (isWheel) return 90;
+            if (isPedals) return 40;
+            return 0;
+        }
+        else
+        {
+            if (isAb9) return 120;
+            if (n.Contains("MOZA", StringComparison.OrdinalIgnoreCase) && !isWheel) return 100;
+            if (isFlightStick) return 80;
+            if (isFlightOrJoystickType && !isWheel && !isPedals) return 50;
+            if (isWheel || isPedals) return -50; // Do not auto-grab a racing wheel in Flight mode
+            return 20;
+        }
+    }
+
+    private static int GetDevicePriority(DeviceInstance d, bool isRacing) =>
+        ScoreFfbDeviceName(
+            $"{d.ProductName} {d.InstanceName}",
+            isDrivingType: d.Type == DeviceType.Driving,
+            isFlightOrJoystickType: d.Type is DeviceType.Flight or DeviceType.Joystick,
+            isRacing: isRacing);
 
     private static string FormatDeviceLabel(DeviceInstance d)
     {

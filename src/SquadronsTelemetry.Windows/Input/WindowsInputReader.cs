@@ -117,6 +117,8 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     private readonly SquadronsTelemetry.Core.Safety.ShortcutModifierGuard _hotkeyShortcutGuard = new();
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private readonly Func<bool>? _isGameFocused;
+    private readonly Func<ControllerAssignmentSettings>? _getControllers;
+    private readonly Func<GameGenre>? _getGenre;
     private float _keyboardThrottle = 0.5f;
     private float _keyboardOverlayThrottle;
     private double _lctrlSoloStartSec = -1.0;
@@ -126,14 +128,110 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     private bool _brakeAxisHasMoved;
     private float _brakeAxisRestSample;
 
-    public WindowsInputReader(Func<bool>? isGameFocused = null)
+    // Separate USB pedals DirectInput rest-baseline tracker (auto-handles normal 0..65535 vs inverted 65535..0 Simagic P1000/P2000 pedals)
+    private readonly int[] _diPedalAxesScratch = new int[DirectInputButtonHub.AxisCount];
+    private string _lastDiPedalsName = string.Empty;
+    private readonly int[] _diPedalRestBaseline = new int[DirectInputButtonHub.AxisCount];
+    private bool _diPedalBaselineValid;
+
+    public WindowsInputReader(
+        Func<bool>? isGameFocused = null,
+        Func<ControllerAssignmentSettings>? getControllers = null,
+        Func<GameGenre>? getGenre = null)
     {
         _isGameFocused = isGameFocused;
+        _getControllers = getControllers;
+        _getGenre = getGenre;
     }
 
     private bool IsKeyboardInputAllowed() => _isGameFocused == null || _isGameFocused();
 
     public void SetWindowHandle(IntPtr hwnd) => _diHub.SetWindowHandle(hwnd);
+
+    public IReadOnlyList<string> EnumerateSelectableControllerNames()
+    {
+        var list = new List<string>();
+        try
+        {
+            foreach (string name in _diHub.EnumerateProductNames())
+            {
+                if (!list.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    list.Add(name);
+            }
+        }
+        catch
+        {
+            // DirectInput unavailable
+        }
+
+        try
+        {
+            uint max = System.Math.Min(joyGetNumDevs(), 16u);
+            var info = new JOYINFOEX { dwSize = (uint)Marshal.SizeOf<JOYINFOEX>(), dwFlags = JOY_RETURNALL };
+            for (uint i = 0; i < max; i++)
+            {
+                if (joyGetPosEx(i, ref info) == JOYERR_NOERROR &&
+                    joyGetDevCapsW(i, out var caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR &&
+                    !string.IsNullOrWhiteSpace(caps.szPname))
+                {
+                    string pname = caps.szPname.Trim();
+                    if (!list.Contains(pname, StringComparer.OrdinalIgnoreCase))
+                        list.Add(pname);
+                }
+            }
+        }
+        catch
+        {
+            // WinMM unavailable
+        }
+
+        return list;
+    }
+
+    public string? ResolveControllerName(string? selection, DirectInputButtonHub.ControllerHardwareRole role)
+    {
+        try
+        {
+            return _diHub.ResolveControllerName(selection, role);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public int FindWinMmIndexForDeviceName(string? deviceName)
+    {
+        if (string.IsNullOrWhiteSpace(deviceName) ||
+            ControllerAssignmentSettings.IsAutoSelection(deviceName) ||
+            ControllerAssignmentSettings.IsDisabledSelection(deviceName))
+        {
+            return -1;
+        }
+
+        try
+        {
+            uint max = System.Math.Min(joyGetNumDevs(), 16u);
+            var info = new JOYINFOEX { dwSize = (uint)Marshal.SizeOf<JOYINFOEX>(), dwFlags = JOY_RETURNALL };
+            for (uint i = 0; i < max; i++)
+            {
+                if (joyGetPosEx(i, ref info) == JOYERR_NOERROR &&
+                    joyGetDevCapsW(i, out var caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR &&
+                    !string.IsNullOrWhiteSpace(caps.szPname) &&
+                    (caps.szPname.Equals(deviceName, StringComparison.OrdinalIgnoreCase) ||
+                     caps.szPname.Contains(deviceName, StringComparison.OrdinalIgnoreCase) ||
+                     deviceName.Contains(caps.szPname, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return (int)i;
+                }
+            }
+        }
+        catch
+        {
+            // Non-Windows
+        }
+        return -1;
+    }
 
     public IReadOnlyList<string> EnumerateDevices()
     {
@@ -247,8 +345,96 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
 
     public FlightControlInput ReadInput(HotasBindingSettings bindings)
     {
-        // Always poll DirectInput8 multi-device hub (covers VKB STECS 128 buttons, MOZA AB9, button boxes, etc.)
+        // Always poll DirectInput8 multi-device hub (covers Simagic Wheel/Pedals/Shifter, VKB STECS, MOZA AB9, etc.)
         _diHub.PollAll();
+
+        bool isRacing = _getGenre?.Invoke().IsGroundVehicle() ?? false;
+        ControllerAssignmentSettings? controllers = _getControllers?.Invoke();
+
+        // 0. Racing multi-device DirectInput path (supports separate USB Wheel + separate USB Pedals + separate USB Shifter!)
+        bool hasDiWheel = false;
+        float diWheelSteer = 0f;
+        string diWheelName = string.Empty;
+
+        bool hasDiGas = false;
+        float diGasValue = 0f;
+        bool hasDiBrake = false;
+        float diBrakeValue = 0f;
+        string diPedalsName = string.Empty;
+
+        int shifterActiveSlot = 0;
+        string shifterDevName = string.Empty;
+
+        if (isRacing && controllers != null)
+        {
+            // Steering Wheel (Simagic Alpha / Mini / U / Evo or user-selected wheel) -> Axis X (or configured RollAxis)
+            int wheelAxisIdx = System.Math.Clamp(bindings.RollAxis, 0, DirectInputButtonHub.AxisCount - 1);
+            if (_diHub.TryGetSignedAxisForRole(controllers.RacingWheelDevice, DirectInputButtonHub.ControllerHardwareRole.RacingWheel, wheelAxisIdx, out float rawWheel, out string wName))
+            {
+                hasDiWheel = true;
+                diWheelName = wName;
+                diWheelSteer = ApplyDeadzone(rawWheel, bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f);
+            }
+
+            // Explicit DirectInput Gas / Brake axis overrides take top priority if bound by user
+            if (bindings.ThrottleDirectInputAxisIndex >= 0 &&
+                (!string.IsNullOrWhiteSpace(bindings.ThrottleDeviceId) || !string.IsNullOrWhiteSpace(bindings.ThrottleDeviceName)) &&
+                _diHub.TryGetAxisNormalized01(bindings.ThrottleDeviceId, bindings.ThrottleDeviceName, bindings.ThrottleDirectInputAxisIndex, bindings.InvertThrottleAxis, out float boundGas))
+            {
+                hasDiGas = true;
+                diGasValue = boundGas;
+                diPedalsName = bindings.ThrottleDeviceName;
+            }
+
+            if (bindings.BrakeDirectInputAxisIndex >= 0 &&
+                (!string.IsNullOrWhiteSpace(bindings.BrakeDeviceId) || !string.IsNullOrWhiteSpace(bindings.BrakeDeviceName)) &&
+                _diHub.TryGetAxisNormalized01(bindings.BrakeDeviceId, bindings.BrakeDeviceName, bindings.BrakeDirectInputAxisIndex, bindings.InvertBrakeAxis, out float boundBrake))
+            {
+                hasDiBrake = true;
+                diBrakeValue = boundBrake;
+                if (string.IsNullOrWhiteSpace(diPedalsName))
+                    diPedalsName = bindings.BrakeDeviceName;
+            }
+
+            // Dedicated USB Pedals controller (e.g. Simagic P1000 / P2000) with automatic rest-polarity calibration
+            if ((!hasDiGas || !hasDiBrake) &&
+                _diHub.TryGetRawAxesForRole(controllers.RacingPedalsDevice, DirectInputButtonHub.ControllerHardwareRole.RacingPedals, _diPedalAxesScratch, out int pedalAxisCount, out string pName))
+            {
+                diPedalsName = pName;
+                if (!string.Equals(_lastDiPedalsName, pName, StringComparison.OrdinalIgnoreCase))
+                {
+                    _lastDiPedalsName = pName;
+                    Array.Copy(_diPedalAxesScratch, _diPedalRestBaseline, DirectInputButtonHub.AxisCount);
+                    _diPedalBaselineValid = true;
+                }
+
+                // Separate pedal sets (Simagic P1000/P2000) typically expose Gas on Axis 0 (X) or Axis 2 (Z) and Brake on Axis 1 (Y) or Axis 4 (Ry).
+                // If the pedals device is distinct from the steering wheel, map Gas=Axis 0 (X) and Brake=Axis 1 (Y) by default;
+                // if combined with the wheel, respect ThrottleAxis/BrakeAxis slots (2/4).
+                bool isSeparatePedalsDevice = !hasDiWheel || !string.Equals(pName, diWheelName, StringComparison.OrdinalIgnoreCase);
+                int gasSlot = isSeparatePedalsDevice ? 0 : System.Math.Clamp(bindings.ThrottleAxis, 0, DirectInputButtonHub.AxisCount - 1);
+                int brakeSlot = isSeparatePedalsDevice ? 1 : System.Math.Clamp(bindings.BrakeAxis, 0, DirectInputButtonHub.AxisCount - 1);
+
+                if (!hasDiGas && gasSlot < System.Math.Max(1, pedalAxisCount))
+                {
+                    hasDiGas = true;
+                    diGasValue = NormalizePedalWithAutoRestPolarity(_diPedalAxesScratch[gasSlot], _diPedalBaselineValid ? _diPedalRestBaseline[gasSlot] : 0, bindings.InvertThrottleAxis);
+                }
+
+                if (!hasDiBrake && brakeSlot < System.Math.Max(2, pedalAxisCount))
+                {
+                    hasDiBrake = true;
+                    diBrakeValue = NormalizePedalWithAutoRestPolarity(_diPedalAxesScratch[brakeSlot], _diPedalBaselineValid ? _diPedalRestBaseline[brakeSlot] : 0, bindings.InvertBrakeAxis);
+                }
+            }
+
+            // Dedicated USB Shifter controller (e.g. Simagic DS-8X / Q1S)
+            if (_diHub.TryGetFirstActiveDigitalSlotForRole(controllers.RacingShifterDevice, DirectInputButtonHub.ControllerHardwareRole.RacingShifter, out int shSlot, out string shName))
+            {
+                shifterActiveSlot = shSlot;
+                shifterDevName = shName;
+            }
+        }
 
         // 1. Try WinMM HOTAS / Joystick for primary axes + combined multi-device buttons
         try
@@ -260,40 +446,51 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
             };
 
             uint joyId = (uint)System.Math.Max(0, bindings.JoystickIndex);
-            if (joyGetPosEx(joyId, ref joy) == JOYERR_NOERROR)
+            bool winMmOk = joyGetPosEx(joyId, ref joy) == JOYERR_NOERROR;
+            if (winMmOk || (isRacing && (hasDiWheel || hasDiGas || hasDiBrake)))
             {
-                string devName = $"HOTAS #{joyId}";
-                bool hasCaps = joyGetDevCapsW(joyId, out var caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR;
+                string devName = winMmOk ? $"HOTAS #{joyId}" : diWheelName;
+                JOYCAPSW caps = default;
+                bool hasCaps = winMmOk && joyGetDevCapsW(joyId, out caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR;
                 if (hasCaps && !string.IsNullOrWhiteSpace(caps.szPname))
                 {
                     devName = caps.szPname;
                 }
 
-                float[] axes =
-                [
-                    NormalizeSigned(joy.dwXpos),
-                    NormalizeSigned(joy.dwYpos),
-                    NormalizeSigned(joy.dwZpos),
-                    NormalizeSigned(joy.dwRpos),
-                    NormalizeSigned(joy.dwUpos),
-                    NormalizeSigned(joy.dwVpos)
-                ];
+                float[] axes = winMmOk
+                    ? [
+                        NormalizeSigned(joy.dwXpos),
+                        NormalizeSigned(joy.dwYpos),
+                        NormalizeSigned(joy.dwZpos),
+                        NormalizeSigned(joy.dwRpos),
+                        NormalizeSigned(joy.dwUpos),
+                        NormalizeSigned(joy.dwVpos)
+                      ]
+                    : [0f, 0f, 0f, 0f, 0f, 0f];
 
-                float pitch = ApplyDeadzone(GetAxis(axes, bindings.PitchAxis), bindings.Deadzone) * (bindings.InvertPitchAxis ? -1f : 1f);
-                float roll = ApplyDeadzone(GetAxis(axes, bindings.RollAxis), bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f);
-                bool hasYawAxis = WinMmAxisCapabilities.HasAxis(caps.wCaps, hasCaps, bindings.YawAxis);
+                float pitch = winMmOk
+                    ? ApplyDeadzone(GetAxis(axes, bindings.PitchAxis), bindings.Deadzone) * (bindings.InvertPitchAxis ? -1f : 1f)
+                    : 0f;
+                float roll = hasDiWheel
+                    ? diWheelSteer
+                    : (winMmOk ? ApplyDeadzone(GetAxis(axes, bindings.RollAxis), bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f) : 0f);
+                bool hasYawAxis = winMmOk && WinMmAxisCapabilities.HasAxis(caps.wCaps, hasCaps, bindings.YawAxis);
                 float yaw = hasYawAxis
                     ? ApplyDeadzone(GetAxis(axes, bindings.YawAxis), bindings.Deadzone) * (bindings.InvertYawAxis ? -1f : 1f)
                     : 0f;
 
                 float throttle;
-                if (bindings.ThrottleDirectInputAxisIndex >= 0 &&
+                if (hasDiGas)
+                {
+                    throttle = diGasValue;
+                }
+                else if (bindings.ThrottleDirectInputAxisIndex >= 0 &&
                     (!string.IsNullOrWhiteSpace(bindings.ThrottleDeviceId) || !string.IsNullOrWhiteSpace(bindings.ThrottleDeviceName)) &&
                     _diHub.TryGetAxisNormalized01(bindings.ThrottleDeviceId, bindings.ThrottleDeviceName, bindings.ThrottleDirectInputAxisIndex, bindings.InvertThrottleAxis, out float diThrottle))
                 {
                     throttle = diThrottle;
                 }
-                else
+                else if (winMmOk)
                 {
                     bool hasThrottleAxis = WinMmAxisCapabilities.HasAxis(caps.wCaps, hasCaps, bindings.ThrottleAxis);
                     throttle = WinMmAxisCapabilities.ResolveUnipolarAxis01(
@@ -301,38 +498,74 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                         hasThrottleAxis,
                         bindings.InvertThrottleAxis);
                 }
-
-                if (_lastBrakeJoyId != joyId || _lastBrakeAxisSlot != bindings.BrakeAxis)
+                else
                 {
-                    _lastBrakeJoyId = joyId;
-                    _lastBrakeAxisSlot = bindings.BrakeAxis;
-                    _brakeAxisInitialized = false;
-                    _brakeAxisHasMoved = false;
-                    _brakeAxisRestSample = 0f;
+                    throttle = 0f;
                 }
 
-                bool hasBrakeAxis = WinMmAxisCapabilities.HasAxis(caps.wCaps, hasCaps, bindings.BrakeAxis);
-                float brake = WinMmAxisCapabilities.ResolveBrakeAxis01(
-                    GetAxis(axes, bindings.BrakeAxis),
-                    hasBrakeAxis,
-                    bindings.InvertBrakeAxis,
-                    ref _brakeAxisHasMoved,
-                    ref _brakeAxisRestSample,
-                    ref _brakeAxisInitialized);
+                float brake;
+                if (hasDiBrake)
+                {
+                    brake = diBrakeValue;
+                }
+                else if (bindings.BrakeDirectInputAxisIndex >= 0 &&
+                         (!string.IsNullOrWhiteSpace(bindings.BrakeDeviceId) || !string.IsNullOrWhiteSpace(bindings.BrakeDeviceName)) &&
+                         _diHub.TryGetAxisNormalized01(bindings.BrakeDeviceId, bindings.BrakeDeviceName, bindings.BrakeDirectInputAxisIndex, bindings.InvertBrakeAxis, out float diBoundBrake))
+                {
+                    brake = diBoundBrake;
+                }
+                else if (winMmOk)
+                {
+                    if (_lastBrakeJoyId != joyId || _lastBrakeAxisSlot != bindings.BrakeAxis)
+                    {
+                        _lastBrakeJoyId = joyId;
+                        _lastBrakeAxisSlot = bindings.BrakeAxis;
+                        _brakeAxisInitialized = false;
+                        _brakeAxisHasMoved = false;
+                        _brakeAxisRestSample = 0f;
+                    }
 
-                bool fire1 = EvaluateActionButton(joyId, devName, joy.dwButtons, bindings.PrimaryFireDeviceId, bindings.PrimaryFireDeviceName, bindings.PrimaryFireJoystickIndex, bindings.PrimaryFireButton);
-                bool boost = EvaluateActionButton(joyId, devName, joy.dwButtons, bindings.BoostDeviceId, bindings.BoostDeviceName, bindings.BoostJoystickIndex, bindings.BoostButton);
-                bool drift = EvaluateActionButton(joyId, devName, joy.dwButtons, bindings.DriftDeviceId, bindings.DriftDeviceName, bindings.DriftJoystickIndex, bindings.DriftButton);
-                bool fire2 = EvaluateActionButton(joyId, devName, joy.dwButtons, bindings.AuxFireDeviceId, bindings.AuxFireDeviceName, bindings.AuxFireJoystickIndex, bindings.AuxFireButton);
+                    bool hasBrakeAxis = WinMmAxisCapabilities.HasAxis(caps.wCaps, hasCaps, bindings.BrakeAxis);
+                    brake = WinMmAxisCapabilities.ResolveBrakeAxis01(
+                        GetAxis(axes, bindings.BrakeAxis),
+                        hasBrakeAxis,
+                        bindings.InvertBrakeAxis,
+                        ref _brakeAxisHasMoved,
+                        ref _brakeAxisRestSample,
+                        ref _brakeAxisInitialized);
+                }
+                else
+                {
+                    brake = 0f;
+                }
+
+                if (isRacing && (hasDiWheel || !string.IsNullOrWhiteSpace(diPedalsName) || !string.IsNullOrWhiteSpace(shifterDevName)))
+                {
+                    var parts = new List<string>(3);
+                    if (!string.IsNullOrWhiteSpace(diWheelName)) parts.Add(HotasBindingSettings.ShortenDeviceName(diWheelName));
+                    else if (!string.IsNullOrWhiteSpace(devName)) parts.Add(HotasBindingSettings.ShortenDeviceName(devName));
+                    if (!string.IsNullOrWhiteSpace(diPedalsName) && !string.Equals(diPedalsName, diWheelName, StringComparison.OrdinalIgnoreCase))
+                        parts.Add(HotasBindingSettings.ShortenDeviceName(diPedalsName));
+                    if (!string.IsNullOrWhiteSpace(shifterDevName))
+                        parts.Add(HotasBindingSettings.ShortenDeviceName(shifterDevName));
+                    if (parts.Count > 0)
+                        devName = string.Join(" + ", parts);
+                }
+
+                uint winMmButtons = winMmOk ? joy.dwButtons : 0u;
+                bool fire1 = EvaluateActionButton(joyId, devName, winMmButtons, bindings.PrimaryFireDeviceId, bindings.PrimaryFireDeviceName, bindings.PrimaryFireJoystickIndex, bindings.PrimaryFireButton);
+                bool boost = EvaluateActionButton(joyId, devName, winMmButtons, bindings.BoostDeviceId, bindings.BoostDeviceName, bindings.BoostJoystickIndex, bindings.BoostButton);
+                bool drift = EvaluateActionButton(joyId, devName, winMmButtons, bindings.DriftDeviceId, bindings.DriftDeviceName, bindings.DriftJoystickIndex, bindings.DriftButton);
+                bool fire2 = EvaluateActionButton(joyId, devName, winMmButtons, bindings.AuxFireDeviceId, bindings.AuxFireDeviceName, bindings.AuxFireJoystickIndex, bindings.AuxFireButton);
 
                 var pressedList = new List<string>();
-                // Show live pressed buttons from ALL DirectInput devices (VKB STECS, MOZA AB9, button boxes, etc.)
+                // Show live pressed buttons from ALL DirectInput devices (Simagic Wheel/Shifter, VKB STECS, MOZA AB9, etc.)
                 _diHub.AppendAllPressedButtons(pressedList, maxToAdd: 6);
-                if (pressedList.Count == 0)
+                if (pressedList.Count == 0 && winMmOk)
                 {
                     for (int b = 1; b <= 32; b++)
                     {
-                        if (IsJoyButtonDown(joy.dwButtons, b))
+                        if (IsJoyButtonDown(winMmButtons, b))
                             pressedList.Add($"Btn #{b}");
                     }
                 }
@@ -463,8 +696,11 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                     BoostHeld = boost,
                     DriftHeld = drift,
                     PressedButtonsText = pressedList.Count > 0 ? string.Join(", ", pressedList) : "None",
-                    ActiveDeviceName = devName,
-                    HasActiveDevice = true
+                    ActiveDeviceName = string.IsNullOrWhiteSpace(devName) ? "USB Controller" : devName,
+                    HasActiveDevice = true,
+                    ShifterActiveSlot = shifterActiveSlot,
+                    ShifterDeviceName = shifterDevName,
+                    PedalsDeviceName = diPedalsName
                 };
             }
         }
@@ -977,6 +1213,42 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         if (vKey == 0x12)
             return IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5);
         return IsKeyDown(vKey);
+    }
+
+    /// <summary>
+    /// Normalizes a DirectInput 0..65535 pedal axis cleanly to 0..1 using the observed rest baseline:
+    /// - Rest near 0 (normal Simagic/USB pedal): 0 -> 0.0, 65535 -> 1.0
+    /// - Rest near 65535 (inverted SimPro/USB pedal): 65535 -> 0.0, 0 -> 1.0
+    /// - Rest near 32767 (unused or combined axis): returns 0 until deflected clearly from rest (prevents phantom 50% gas/brake!)
+    /// </summary>
+    public static float NormalizePedalWithAutoRestPolarity(int rawAxis, int restBaseline, bool userInvert)
+    {
+        float raw = System.Math.Clamp(rawAxis, 0, 65535);
+        float val01;
+
+        if (restBaseline >= 58000)
+        {
+            val01 = (65535f - raw) / 65535f;
+        }
+        else if (restBaseline <= 7500)
+        {
+            val01 = raw / 65535f;
+        }
+        else
+        {
+            // Centered/combined rest (~32767): measure travel away from rest baseline
+            float delta = MathF.Abs(raw - restBaseline);
+            float maxSpan = System.Math.Max(12000f, System.Math.Max(restBaseline, 65535f - restBaseline));
+            val01 = delta < 2200f ? 0f : System.Math.Clamp((delta - 2200f) / (maxSpan - 2200f), 0f, 1f);
+        }
+
+        if (userInvert)
+            val01 = 1f - val01;
+
+        // 2% pedal foot-rest deadzone
+        if (val01 <= 0.02f)
+            return 0f;
+        return System.Math.Clamp((val01 - 0.02f) / 0.98f, 0f, 1f);
     }
 
     private static float NormalizeSigned(uint raw) => (raw / 32767.5f) - 1.0f;

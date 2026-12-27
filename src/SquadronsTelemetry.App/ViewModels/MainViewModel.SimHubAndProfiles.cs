@@ -67,10 +67,61 @@ public sealed partial class MainViewModel
     private string _simHubSyncMessage = "Click '1-Click Sync & Install to SimHub' to verify signatures, install your External Sim definition, and install MotionForge.siprofile.";
     public string SimHubSyncMessage { get => _simHubSyncMessage; set { _simHubSyncMessage = value; OnPropertyChanged(); } }
 
+    private int _simHubHealthCheckInFlight;
+
     private void RefreshSimHubHealthCheck()
     {
         _lastHealthCheckUtc = DateTime.UtcNow;
         var report = SimHubInstallerService.InspectSimHubInstallation(Config.SimHub, _lastSimHubSyncUtc);
+        ApplySimHubHealthReport(report);
+    }
+
+    private void TriggerBackgroundSimHubHealthCheck()
+    {
+        if (Interlocked.CompareExchange(ref _simHubHealthCheckInFlight, 1, 0) != 0)
+            return;
+
+        _lastHealthCheckUtc = DateTime.UtcNow;
+        var simHubSnapshot = new SquadronsTelemetry.Core.Models.SimHubOutputSettings
+        {
+            Host = Config.SimHub.Host,
+            Port = Config.SimHub.Port,
+            TargetHz = Config.SimHub.TargetHz,
+            OutputEnabled = Config.SimHub.OutputEnabled,
+            GameSignature = Config.SimHub.GameSignature,
+            TelemetrySignature = Config.SimHub.TelemetrySignature,
+            LayoutMajorVersion = Config.SimHub.LayoutMajorVersion,
+            LayoutMinorVersion = Config.SimHub.LayoutMinorVersion,
+            SimHubInstallPath = Config.SimHub.SimHubInstallPath,
+            DefinitionFilePath = Config.SimHub.DefinitionFilePath
+        };
+        var lastSync = _lastSimHubSyncUtc;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var report = SimHubInstallerService.InspectSimHubInstallation(simHubSnapshot, lastSync);
+                var app = System.Windows.Application.Current;
+                if (app != null && !app.Dispatcher.HasShutdownStarted)
+                {
+                    app.Dispatcher.BeginInvoke(
+                        System.Windows.Threading.DispatcherPriority.Background,
+                        new Action(() => ApplySimHubHealthReport(report)));
+                }
+            }
+            catch (Exception ex)
+            {
+                SquadronsTelemetry.Core.Diagnostics.AppDiagnosticsLogger.Warn("SIMHUB", $"Background SimHub health check failed: {ex.Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _simHubHealthCheckInFlight, 0);
+            }
+        });
+    }
+
+    private void ApplySimHubHealthReport(SimHubHealthReport report)
+    {
         _simHubHealth = report;
         PopulateHealthChecks(report);
 

@@ -306,7 +306,8 @@ public sealed class ButtKickerTactileSynthesizer
         float missileEnv = !isRacing ? _missileImpulse.Step(dt) : 0f;
 
         // 1f. Incoming Hit Impact (rising edge on CombinedHitEnv > 0.02 with cooldown; tracks full peak during attack)
-        bool hitNow = input.CombinedHitEnv > 0.02f;
+        //     In racing mode, suppress duplicate hit impulse while dedicated CrashImpact is already firing.
+        bool hitNow = input.CombinedHitEnv > 0.02f && !(isRacing && raw.CrashImpact > 0.05f);
         if (hitNow && !_prevHitActive)
         {
             float hitMag = ClampFinite(input.CombinedHitEnv, 0.30f, 1.0f, 0.5f);

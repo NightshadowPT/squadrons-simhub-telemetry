@@ -189,6 +189,9 @@ public sealed record FlightControlInput
     public string PressedButtonsText { get; init; } = "None";
     public string ActiveDeviceName { get; init; } = "None";
     public bool HasActiveDevice { get; init; }
+    public int ShifterActiveSlot { get; init; }
+    public string ShifterDeviceName { get; init; } = string.Empty;
+    public string PedalsDeviceName { get; init; } = string.Empty;
 }
 
 /// <summary>

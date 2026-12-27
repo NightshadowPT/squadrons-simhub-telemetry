@@ -97,7 +97,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private volatile FocusTargetSnapshot _focusTargets = new(Array.Empty<string>(), Array.Empty<string>(), string.Empty);
     private volatile MotionToggleSnapshot _motionToggleSnapshot = new(MotionTuningSettings.DefaultMotionToggleKeyVk, 0, -1, string.Empty, string.Empty, true);
 
-    private enum ActionBindSlot { None = 0, PrimaryFire = 1, Boost = 2, Drift = 3, AuxFire = 4, ThrottleAxis = 5, MotionToggle = 6 }
+    private int _gameDetectInFlight;
+
+    private enum ActionBindSlot { None = 0, PrimaryFire = 1, Boost = 2, Drift = 3, AuxFire = 4, ThrottleAxis = 5, MotionToggle = 6, BrakeAxis = 7 }
     private ActionBindSlot _listeningBindSlot = ActionBindSlot.None;
     private DateTime _bindListenExpiresUtc = DateTime.MinValue;
     private WindowsInputReader.ButtonCaptureBaseline? _bindBaseline;
@@ -151,9 +153,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
         else if (!Config.PerGameTuningProfiles.ContainsKey(_selectedGameProfile.Id))
         {
-            // First launch on a new profile: ensure Stick FFB matches genre (off for Simagic racing, on for MOZA AB9 flight)
-            Config.StickFfb.Enabled = !_selectedGameProfile.Genre.IsGroundVehicle();
+            // First launch on a new profile: FFB defaults ON (Simagic Wheel & Pedals for racing, MOZA AB9 for flight)
+            Config.StickFfb.Enabled = true;
+            Config.StickFfb.PreferredDeviceName = _selectedGameProfile.Genre.IsGroundVehicle()
+                ? StickFfbSettings.AutoDetectWheelLabel
+                : StickFfbSettings.AutoDetectDeviceLabel;
+            Config.StickFfb.EnablePedalHaptics = _selectedGameProfile.Genre.IsGroundVehicle();
         }
+        // Load saved per-game controller role assignments (MOZA AB9+VKB STECS for flight; Simagic Wheel+Pedals+Shifter for driving)
+        Config.SwitchGameControllersProfile(string.Empty, _selectedGameProfile.Id, saveOutgoing: false);
         _prevEffectiveGenre = _selectedGameProfile.Genre;
         _tuningAutosaveStatus = $"Per-Game Tuning Auto-Save: Active ({_selectedGameProfile.DisplayName})";
 
@@ -168,8 +176,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
         // HIGH-5 + MED-NEW-2 fix: synchronously check Win32 foreground focus for keyboard/mouse action fallback
         // so desktop typing & dual-monitor clicks never suffer 100 ms cache bleed into live rig/AB9 cues.
-        _inputReader = new WindowsInputReader(EvaluateGameFocusedSynchronously);
+        _inputReader = new WindowsInputReader(
+            EvaluateGameFocusedSynchronously,
+            () => Config.Controllers,
+            () => ActiveEffectiveGenre);
         _stickFfbService = new DirectInputFfbService();
+        _stickFfbService.SetRacingMode(_selectedGameProfile.Genre.IsGroundVehicle());
         _memorySource = new SquadronsMemorySource(() => Config.MemoryProfile, () => Config.Tuning, () => _selectedGameProfile);
         _flightModelSource = new FlightModelTelemetrySource(_inputReader, () => Config.Hotas, () => _selectedGameProfile);
         _simSource = new SimulatorTelemetrySource();
@@ -205,7 +217,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
         // Hybrid Impact Detection capture services (WASAPI Audio Loopback + 25 Hz Screen Edge & Shield Bar)
         // HIGH-6 + NEW-MED-3 fix: always evaluate Win32 foreground focus synchronously on the 25 Hz capture worker
-        // (zero 100 ms Alt+Tab lag, zero unfocused SelectedTabIndex == 2 desktop capture pollution!).
+        // (zero 100 ms Alt+Tab lag, zero unfocused desktop capture pollution!).
         _audioImpactMonitor = new WasapiAudioImpactMonitor(_engine.ImpactDetector.Audio);
         _screenImpactCapture = new ScreenImpactCaptureService(
             _engine.ImpactDetector.Screen,
@@ -218,7 +230,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             },
             getShieldRegion: GetActiveGameShieldRegion);
 
-        // Navigation & Core Commands
+        // Navigation & Core Commands (5-Tab Workspace)
         ToggleOutputCommand = new RelayCommand(ToggleOutput);
         EmergencyParkCommand = new RelayCommand(ToggleEmergencyPark);
         EngageEmergencyParkCommand = new RelayCommand(TriggerGlobalEmergencyStop);
@@ -233,8 +245,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         PreviewVoiceDeactivatedCommand = new RelayCommand(() => PreviewVoiceCue(false));
         OpenLiveHudTabCommand = new RelayCommand(() => SelectedTabIndex = 0);
         OpenGameSetupTabCommand = new RelayCommand(() => SelectedTabIndex = 1);
-        OpenTuningTabCommand = new RelayCommand(() => SelectedTabIndex = 2);
-        OpenSimHubTabCommand = new RelayCommand(() => SelectedTabIndex = 3);
+        OpenControllersTabCommand = new RelayCommand(() => SelectedTabIndex = 2);
+        OpenTuningTabCommand = new RelayCommand(() => SelectedTabIndex = 3);
+        OpenSimHubTabCommand = new RelayCommand(() => SelectedTabIndex = 4);
 
         // Tuning, Inline Tests, Profile Export/Import & Diagnostics Commands
         RestoreSafeDefaultsCommand = new RelayCommand(RestoreSafeDefaults);
@@ -252,7 +265,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         TestHitImpactCommand = new RelayCommand(TestHitImpact);
         CancelTestBurstCommand = new RelayCommand(CancelInlineTestBurst);
 
-        // Application Configuration Commands (SimHub & MAME)
+        // Application Configuration & Diagnostic Log Commands (SimHub & MAME)
         SyncSimHubCommand = new RelayCommand(async () => await SyncSimHubAsync(), () => !IsBusy);
         RecheckSimHubCommand = new RelayCommand(RefreshSimHubHealthCheck);
         ReloadSimDefCommand = new RelayCommand(ReloadSimDef);
@@ -260,6 +273,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         BrowseSimHubFolderCommand = new RelayCommand(BrowseSimHubFolder);
         BrowseMameFolderCommand = new RelayCommand(BrowseMameFolder);
         RecheckMameCommand = new RelayCommand(RefreshMameHealthCheck);
+        OpenLogsFolderCommand = new RelayCommand(OpenLogsFolder);
+        OpenLogFileCommand = new RelayCommand(OpenLogFile);
 
         // Memory, Hooks & Input Commands
         ForceReResolveCommand = new RelayCommand(() => _memorySource.ForceReResolve());
@@ -278,6 +293,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         ClearBindBtnCommand = new RelayCommand(ClearBindSlot);
         StartBindThrottleCommand = new RelayCommand(StartBindThrottleAxis);
         ClearBindThrottleCommand = new RelayCommand(ClearBindThrottleAxis);
+        StartBindBrakeCommand = new RelayCommand(StartBindBrakeAxis);
+        ClearBindBrakeCommand = new RelayCommand(ClearBindBrakeAxis);
         CancelBindListenCommand = new RelayCommand(() => CancelBindListen("Binding canceled."));
         ResetCurrentShipHotasCommand = new RelayCommand(ResetCurrentShipHotas);
         ResetFlightAttitudeCommand = new RelayCommand(() => _flightModelSource.ResetFlightState());
@@ -289,16 +306,18 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _mameHealth = MamePluginInstallerService.InspectMameInstallation(Config.Hooks.MameInstallPath);
         PopulateMameHealthChecks(_mameHealth);
 
-        // 500 ms debounced auto-save whenever HOTAS, Motion/ButtKicker Tuning, Stick FFB, or Hybrid Impact settings change
+        // 500 ms debounced auto-save whenever HOTAS, Controllers, Motion/ButtKicker Tuning, FFB, or Hybrid Impact settings change
         Config.Hotas.PropertyChanged += OnHotasPropertyChanged;
+        Config.Controllers.PropertyChanged += OnControllersPropertyChanged;
         Config.Tuning.PropertyChanged += OnTuningPropertyChanged;
         Config.StickFfb.PropertyChanged += OnStickFfbPropertyChanged;
         Config.Impact.PropertyChanged += OnImpactPropertyChanged;
 
         RefreshInputDevices();
-        RefreshFfbDevices();
+        SyncFfbRoutingForActiveGenre(_selectedGameProfile.Genre.IsGroundVehicle(), syncFfbDeviceFromRole: false);
         _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
         _engine.Start();
+        SquadronsTelemetry.Core.Diagnostics.AppDiagnosticsLogger.Info("APP", $"MainViewModel initialized ({GetDiagnosticsSummary()})");
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -320,7 +339,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.24.0-alpha.1";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.1";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -342,7 +361,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                     CancelBindListen();
                 _selectedTabIndex = value;
                 OnPropertyChanged();
-                if (value == 3)
+                if (value == 2)
+                {
+                    RefreshInputDevices();
+                }
+                else if (value == 4)
                 {
                     RefreshSimHubHealthCheck();
                     RefreshMameHealthCheck();
@@ -830,6 +853,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand PreviewVoiceDeactivatedCommand { get; }
     public RelayCommand OpenLiveHudTabCommand { get; }
     public RelayCommand OpenGameSetupTabCommand { get; }
+    public RelayCommand OpenControllersTabCommand { get; }
     public RelayCommand OpenTuningTabCommand { get; }
     public RelayCommand OpenSimHubTabCommand { get; }
     public RelayCommand RestoreSafeDefaultsCommand { get; }
@@ -853,6 +877,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand BrowseSimHubFolderCommand { get; }
     public RelayCommand BrowseMameFolderCommand { get; }
     public RelayCommand RecheckMameCommand { get; }
+    public RelayCommand OpenLogsFolderCommand { get; }
+    public RelayCommand OpenLogFileCommand { get; }
     public RelayCommand ForceReResolveCommand { get; }
     public RelayCommand AutoDetectShipCommand { get; }
     public RelayCommand ScanMemoryCommand { get; }
@@ -869,6 +895,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand ClearBindBtnCommand { get; }
     public RelayCommand StartBindThrottleCommand { get; }
     public RelayCommand ClearBindThrottleCommand { get; }
+    public RelayCommand StartBindBrakeCommand { get; }
+    public RelayCommand ClearBindBrakeCommand { get; }
     public RelayCommand CancelBindListenCommand { get; }
     public RelayCommand ResetCurrentShipHotasCommand { get; }
     public RelayCommand ResetFlightAttitudeCommand { get; }
@@ -1041,7 +1069,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             _liveRawFrame = raw;
         _liveFrame = processed;
         _udpStats = stats;
-        _liveInput = _flightModelSource.LastInput;
+        _liveInput = _selectedConnectionOption.Mode == TelemetrySourceMode.MameHybridRacing
+            ? _mameHybridSource.LastInput
+            : _flightModelSource.LastInput;
         _liveFfbCommand = _engine.LatestFfbCommand;
         _liveImpactState = _engine.LatestImpactState;
 
@@ -1064,34 +1094,43 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         if (_prevEffectiveGenre != currentEffectiveGenre)
         {
             _prevEffectiveGenre = currentEffectiveGenre;
+            SyncFfbRoutingForActiveGenre(currentEffectiveGenre.IsGroundVehicle(), syncFfbDeviceFromRole: false);
             NotifyContextAwarePanelsAndLabels();
         }
 
-        // Periodically detect running games (every 2 seconds) and auto-switch profile when a supported game launches
-        if (Config.AutoSwitchRunningGame && (DateTime.UtcNow - _lastGameDetectUtc).TotalSeconds >= 2.0)
+        // Periodically detect running games (every 2 seconds) on a background thread so Process.GetProcesses() NEVER stalls the UI thread!
+        if (Config.AutoSwitchRunningGame &&
+            (DateTime.UtcNow - _lastGameDetectUtc).TotalSeconds >= 2.0 &&
+            Interlocked.CompareExchange(ref _gameDetectInFlight, 1, 0) == 0)
         {
             _lastGameDetectUtc = DateTime.UtcNow;
-            string? runningGameId = GameWindowMonitor.DetectRunningGameId();
-            if (runningGameId == null)
+            _ = Task.Run(() =>
             {
-                _lastAutoDetectedGameId = null;
-            }
-            else if (!string.Equals(runningGameId, _lastAutoDetectedGameId, StringComparison.OrdinalIgnoreCase))
-            {
-                _lastAutoDetectedGameId = runningGameId;
-                bool alreadyInMatchingMameProfile = AppConfig.IsMameGameId(runningGameId) && AppConfig.IsMameGameId(_selectedGameProfile.Id);
-                if (!alreadyInMatchingMameProfile &&
-                    !string.Equals(_selectedGameProfile.Id, runningGameId, StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    SelectedGameProfile = GameProfileCatalog.GetById(runningGameId);
-                    SaveBanner = $"Auto-detected running game: {_selectedGameProfile.DisplayName} (motion safely stopped)";
+                    string? runningGameId = GameWindowMonitor.DetectRunningGameId();
+                    var app = System.Windows.Application.Current;
+                    if (app != null && !app.Dispatcher.HasShutdownStarted)
+                    {
+                        app.Dispatcher.BeginInvoke(
+                            System.Windows.Threading.DispatcherPriority.Background,
+                            new Action(() => ApplyAutoDetectedRunningGame(runningGameId)));
+                    }
                 }
-            }
+                catch (Exception ex)
+                {
+                    SquadronsTelemetry.Core.Diagnostics.AppDiagnosticsLogger.Warn("GAME", $"Background game detection failed: {ex.Message}");
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _gameDetectInFlight, 0);
+                }
+            });
         }
 
-        // Periodically refresh SimHub config health (every 4 seconds) so restarting SimHub auto-clears the warning!
+        // Periodically refresh SimHub config health (every 4 seconds) on a background thread so disk/process checks NEVER freeze clicks!
         if ((DateTime.UtcNow - _lastHealthCheckUtc).TotalSeconds >= 4.0)
-            RefreshSimHubHealthCheck();
+            TriggerBackgroundSimHubHealthCheck();
 
         OnPropertyChanged(nameof(PitchDeg));
         OnPropertyChanged(nameof(RollDeg));
@@ -1140,10 +1179,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(RawDriftHeld));
         OnPropertyChanged(nameof(RawAuxFireHeld));
         OnPropertyChanged(nameof(RawPressedButtonsText));
+        OnPropertyChanged(nameof(LiveShifterSlotText));
         OnPropertyChanged(nameof(IsFlightRumbleActive));
         OnPropertyChanged(nameof(FlightRumbleStatusText));
         OnPropertyChanged(nameof(IsStickFfbConnected));
         OnPropertyChanged(nameof(StickFfbStatusText));
+        OnPropertyChanged(nameof(SecondaryPedalsFfbStatusText));
+        OnPropertyChanged(nameof(IsSecondaryPedalsFfbConnected));
         OnPropertyChanged(nameof(StickFfbCueSummary));
         OnPropertyChanged(nameof(StickFfbIntensityPct));
         OnPropertyChanged(nameof(ImpactAudioPct));
@@ -1394,11 +1436,36 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         return _selectedGameProfile.DisplayName;
     }
 
+    private void ApplyAutoDetectedRunningGame(string? runningGameId)
+    {
+        if (!Config.AutoSwitchRunningGame)
+            return;
+
+        if (runningGameId == null)
+        {
+            _lastAutoDetectedGameId = null;
+            return;
+        }
+
+        if (!string.Equals(runningGameId, _lastAutoDetectedGameId, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastAutoDetectedGameId = runningGameId;
+            bool alreadyInMatchingMameProfile = AppConfig.IsMameGameId(runningGameId) && AppConfig.IsMameGameId(_selectedGameProfile.Id);
+            if (!alreadyInMatchingMameProfile &&
+                !string.Equals(_selectedGameProfile.Id, runningGameId, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedGameProfile = GameProfileCatalog.GetById(runningGameId);
+                SaveBanner = $"Auto-detected running game: {_selectedGameProfile.DisplayName} (motion safely stopped)";
+            }
+        }
+    }
+
     private void SaveConfig()
     {
         string tuningKey = GetActiveTuningProfileKey();
         string tuningName = GetActiveTuningProfileDisplayName();
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+        Config.SaveActiveControllersProfile(_selectedGameProfile.Id);
         Config.SaveActiveGameTuningProfile(tuningKey, tuningName);
         Config.Save(_configPath);
         PerShipAutosaveStatus = $"Saved for {_selectedGameProfile.DisplayName} at {DateTime.Now:HH:mm:ss}";
@@ -1421,6 +1488,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         string tuningKey = GetActiveTuningProfileKey();
         string tuningName = GetActiveTuningProfileDisplayName();
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+        Config.SaveActiveControllersProfile(_selectedGameProfile.Id);
         Config.SaveActiveGameTuningProfile(tuningKey, tuningName);
         Config.Save(_configPath);
         PerShipAutosaveStatus = $"Auto-saved for {_selectedGameProfile.DisplayName} at {DateTime.Now:HH:mm:ss}";
@@ -1452,6 +1520,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         _engine.ManualMotionToggled -= OnEngineManualMotionToggled;
         Config.Hotas.PropertyChanged -= OnHotasPropertyChanged;
+        Config.Controllers.PropertyChanged -= OnControllersPropertyChanged;
         Config.Tuning.PropertyChanged -= OnTuningPropertyChanged;
         Config.StickFfb.PropertyChanged -= OnStickFfbPropertyChanged;
         Config.Impact.PropertyChanged -= OnImpactPropertyChanged;
@@ -1461,9 +1530,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _audioImpactMonitor.Dispose();
         _screenImpactCapture.Dispose();
         Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+        Config.SaveActiveControllersProfile(_selectedGameProfile.Id);
         Config.SaveActiveGameTuningProfile(GetActiveTuningProfileKey(), GetActiveTuningProfileDisplayName());
         Config.Save(_configPath);
         _engine.Dispose();
         _inputReader.Dispose();
+        SquadronsTelemetry.Core.Diagnostics.AppDiagnosticsLogger.Info("APP", "MainViewModel disposed cleanly.");
     }
 }
