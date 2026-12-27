@@ -1,17 +1,15 @@
-# Motion Forge (v2.17.0-alpha.1) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
+# Motion Forge (v2.25.0-alpha.2) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
 
-A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **MOZA AB9 / DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, and game hooks into 6DOF motion, stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline** and a **3-mode Telemetry Output Gate**.
+A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **Simagic Wheel & Pedals / MOZA AB9 DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, shifters, and game hooks into 6DOF motion, wheel/stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline** and a **Telemetry Output Gate**.
 
-### What's New in v2.17.0-alpha.1
-- **Single Under-Seat ButtKicker Mode + Bundled `MotionForge.siprofile`**: Symmetric Mono routing with smooth 40% transient-priority soft-ducking & soft-knee headroom limiting, plus a ready-to-import SimHub ShakeIt Bass Shakers profile auto-installed with backup by 1-Click Sync (or 1-click **"Open / Import ShakeIt Profile"** in Tab 4).
-- **True 3-Mode Telemetry Output Gate & 10 Hz Focus Monitor**: Choose `Always When Started`, `Only When Game Focused`, or `Game Focused + Playing` (with configurable `5–60 s` idle standby), plus **`Pause Sync`**, live foreground readout, and 1-click **"Use Current Window"** override.
-- **Top-Level 3-Pill Readiness Bar**: Live clickable traffic-light pills (`SimHub` · `Controls` · `Output Gate / Focus`) jump directly to the relevant tab.
-- **Per-Game Auto-Saved Tuning Profiles + JSON Export/Import & Inline Effect Tests**: 500 ms debounced auto-save per game for Motion, Stick FFB & Hit Detection, inline `Test` buttons (`Engine Sweep`, `Gun Burst`, `Missile`, `Afterburner`, `Drift / Skid`, `Hit Impact`), and **10-second Diagnostic Trace** export (`.json` + `.csv`).
-- **Hook Support Tier Badges & Hardened Hooks**: Clear `VERIFIED BUILT-IN`, `MOD HOOK (SETUP REQUIRED)`, and `EXPERIMENTAL` badges, live MAME TCP & External UDP diagnostics, thread-safe UE4SS hooks, OutRun 68000 RAM reads, and automatic `plugin.ini` enablement.
+### What's New in v2.25.0-alpha.2
+- **Simagic Wheel & Pedals Force Feedback + New `3. CONTROLLERS` Tab**: Dedicated per-game controller assignment tab (MOZA AB9 + VKB STECS defaults for flight sims; Simagic Wheel + Pedals + Shifter defaults for driving games), strict racing vs. flight FFB hardware isolation, lock-free Exclusive FFB wheel steering readback, and MAME `:ADC.0` steering fusion.
+- **Refined OutRun MAME Lua (`v3.4.0`) & Smooth Gear-Shift ButtKicker**: Eliminated HUD dropouts, integer-speed acceleration spikes, duplicate crash triggers, and rough 3-oscillator gear-shift buzz (with full `0.00x` slider control and updated `MotionForge.siprofile`).
+- **UI Freeze Fixes & Rotating Diagnostic Log**: Lowered UI refresh priority to `Background`, offloaded periodic polling to background threads, moved WASAPI capture off the STA thread, and added a UI-hang watchdog logging to `%LocalAppData%\MotionForge\logs\motionforge.log` (accessible in Tab 5).
 
 > **Direct Download (Ready-to-Run Windows x64 `MotionForge.exe` + All Game Hooks + ShakeIt Profile + Full Source):**
-> **[Download MotionForge.zip](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
-> *(View [Latest GitHub Release](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/latest))*
+> **[Download MotionForge.zip (v2.25.0-alpha.2)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.2/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
+> *(View [All GitHub Releases](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases))*
 
 ---
 
