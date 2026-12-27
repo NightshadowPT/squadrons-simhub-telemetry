@@ -118,6 +118,13 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private readonly Func<bool>? _isGameFocused;
     private float _keyboardThrottle = 0.5f;
+    private float _keyboardOverlayThrottle;
+    private double _lctrlSoloStartSec = -1.0;
+    private uint _lastBrakeJoyId = uint.MaxValue;
+    private int _lastBrakeAxisSlot = -1;
+    private bool _brakeAxisInitialized;
+    private bool _brakeAxisHasMoved;
+    private float _brakeAxisRestSample;
 
     public WindowsInputReader(Func<bool>? isGameFocused = null)
     {
@@ -209,8 +216,8 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
             if (joyGetPosEx(joyId, ref joy) == JOYERR_NOERROR)
             {
                 string devName = $"HOTAS #{joyId}";
-                if (joyGetDevCapsW(joyId, out var caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR &&
-                    !string.IsNullOrWhiteSpace(caps.szPname))
+                bool hasCaps = joyGetDevCapsW(joyId, out var caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR;
+                if (hasCaps && !string.IsNullOrWhiteSpace(caps.szPname))
                 {
                     devName = caps.szPname;
                 }
@@ -227,7 +234,10 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
 
                 float pitch = ApplyDeadzone(GetAxis(axes, bindings.PitchAxis), bindings.Deadzone) * (bindings.InvertPitchAxis ? -1f : 1f);
                 float roll = ApplyDeadzone(GetAxis(axes, bindings.RollAxis), bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f);
-                float yaw = ApplyDeadzone(GetAxis(axes, bindings.YawAxis), bindings.Deadzone) * (bindings.InvertYawAxis ? -1f : 1f);
+                bool hasYawAxis = WinMmAxisCapabilities.HasAxis(caps.wCaps, hasCaps, bindings.YawAxis);
+                float yaw = hasYawAxis
+                    ? ApplyDeadzone(GetAxis(axes, bindings.YawAxis), bindings.Deadzone) * (bindings.InvertYawAxis ? -1f : 1f)
+                    : 0f;
 
                 float throttle;
                 if (bindings.ThrottleDirectInputAxisIndex >= 0 &&
@@ -238,18 +248,30 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                 }
                 else
                 {
-                    float rawThrottle = GetAxis(axes, bindings.ThrottleAxis);
-                    if (bindings.InvertThrottleAxis) rawThrottle = -rawThrottle;
-                    throttle = System.Math.Clamp((rawThrottle + 1f) * 0.5f, 0f, 1f);
+                    bool hasThrottleAxis = WinMmAxisCapabilities.HasAxis(caps.wCaps, hasCaps, bindings.ThrottleAxis);
+                    throttle = WinMmAxisCapabilities.ResolveUnipolarAxis01(
+                        GetAxis(axes, bindings.ThrottleAxis),
+                        hasThrottleAxis,
+                        bindings.InvertThrottleAxis);
                 }
 
-                float brake = 0f;
-                if (bindings.BrakeAxis >= 0 && bindings.BrakeAxis < axes.Length)
+                if (_lastBrakeJoyId != joyId || _lastBrakeAxisSlot != bindings.BrakeAxis)
                 {
-                    float rawBrake = GetAxis(axes, bindings.BrakeAxis);
-                    if (bindings.InvertBrakeAxis) rawBrake = -rawBrake;
-                    brake = System.Math.Clamp((rawBrake + 1f) * 0.5f, 0f, 1f);
+                    _lastBrakeJoyId = joyId;
+                    _lastBrakeAxisSlot = bindings.BrakeAxis;
+                    _brakeAxisInitialized = false;
+                    _brakeAxisHasMoved = false;
+                    _brakeAxisRestSample = 0f;
                 }
+
+                bool hasBrakeAxis = WinMmAxisCapabilities.HasAxis(caps.wCaps, hasCaps, bindings.BrakeAxis);
+                float brake = WinMmAxisCapabilities.ResolveBrakeAxis01(
+                    GetAxis(axes, bindings.BrakeAxis),
+                    hasBrakeAxis,
+                    bindings.InvertBrakeAxis,
+                    ref _brakeAxisHasMoved,
+                    ref _brakeAxisRestSample,
+                    ref _brakeAxisInitialized);
 
                 bool fire1 = EvaluateActionButton(joyId, devName, joy.dwButtons, bindings.PrimaryFireDeviceId, bindings.PrimaryFireDeviceName, bindings.PrimaryFireJoystickIndex, bindings.PrimaryFireButton);
                 bool boost = EvaluateActionButton(joyId, devName, joy.dwButtons, bindings.BoostDeviceId, bindings.BoostDeviceName, bindings.BoostJoystickIndex, bindings.BoostButton);
@@ -268,10 +290,99 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                     }
                 }
 
-                // Check custom bound keyboard keys (always active when an action is explicitly bound to a keyboard key,
-                // or whenever "Allow Keyboard Action Keys & Fallback" is enabled alongside a HOTAS!)
-                // Hoist synchronous Win32 focus check once per frame (avoids 4x redundant OpenProcess/GetForegroundWindow calls)
+                // Coexistence Overlay A: XInput Gamepad alongside a plugged-in HOTAS (e.g. driving MAME with Xbox pad while MOZA AB9 is connected)
+                if (bindings.UseXInputGamepad)
+                {
+                    try
+                    {
+                        for (uint i = 0; i < 4; i++)
+                        {
+                            if (XInputGetState(i, out var gpState) == 0)
+                            {
+                                var gp = gpState.Gamepad;
+                                float gpPitch = ApplyDeadzone(gp.sThumbRY / 32767f, bindings.Deadzone) * (bindings.InvertPitchAxis ? 1f : -1f);
+                                float gpYaw = ApplyDeadzone(gp.sThumbRX / 32767f, bindings.Deadzone) * (bindings.InvertYawAxis ? -1f : 1f);
+                                float gpRoll = ApplyDeadzone(gp.sThumbLX / 32767f, bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f);
+                                float gpRt = gp.bRightTrigger / 255f;
+                                float gpLt = gp.bLeftTrigger / 255f;
+
+                                bool gpActive = MathF.Abs(gpRoll) > 0.05f || MathF.Abs(gpPitch) > 0.05f ||
+                                                MathF.Abs(gpYaw) > 0.05f || gpRt > 0.05f || gpLt > 0.05f || gp.wButtons != 0;
+                                if (gpActive)
+                                {
+                                    if (MathF.Abs(roll) < 0.05f && MathF.Abs(gpRoll) > 0.05f) roll = gpRoll;
+                                    if (MathF.Abs(pitch) < 0.05f && MathF.Abs(gpPitch) > 0.05f) pitch = gpPitch;
+                                    if (MathF.Abs(yaw) < 0.05f && MathF.Abs(gpYaw) > 0.05f) yaw = gpYaw;
+                                    if (gpRt > throttle) throttle = gpRt;
+                                    if (gpLt > brake) brake = gpLt;
+                                    if ((gp.wButtons & 0x0040) != 0 || (gp.wButtons & 0x1000) != 0) boost = true;
+                                    if ((gp.wButtons & 0x2000) != 0) drift = true;
+                                    if ((gp.wButtons & 0x4000) != 0) fire1 = true;
+                                    if ((gp.wButtons & 0x0100) != 0 || (gp.wButtons & 0x0200) != 0) fire2 = true;
+                                    devName = $"{devName} + XInput #{i}";
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // XInput unavailable
+                    }
+                }
+
+                // Coexistence Overlay B: Shortcut-guarded Keyboard driving & action keys alongside a plugged-in HOTAS
+                // Hoist synchronous Win32 focus check once per frame (avoids redundant OpenProcess/GetForegroundWindow calls)
                 bool hotasKbAllowed = IsKeyboardInputAllowed();
+                if (bindings.UseKeyboardFallback)
+                {
+                    double nowSec = _clock.Elapsed.TotalSeconds;
+                    bool altDown = IsKeyDown(0x12) || IsKeyDown(0xA4) || IsKeyDown(0xA5);
+                    bool ctrlDown = IsKeyDown(0x11) || IsKeyDown(0xA2) || IsKeyDown(0xA3);
+                    bool winDown = IsKeyDown(0x5B) || IsKeyDown(0x5C);
+                    bool shiftDown = IsKeyDown(0x10) || IsKeyDown(0xA0) || IsKeyDown(0xA1);
+                    bool tabDown = IsKeyDown(0x09);
+
+                    bool guardBlocked = _shortcutGuard.UpdateFrame(altDown, ctrlDown, winDown, shiftDown, tabDown, nowSec);
+                    bool kbAxisAllowed = hotasKbAllowed && !guardBlocked;
+
+                    // Allow MAME's default solo Left-Ctrl gas pedal when held alone (> 80 ms) while game is focused
+                    bool lctrlSolo = hotasKbAllowed && IsKeyDown(0xA2) && !altDown && !winDown && !shiftDown && !tabDown;
+                    bool mameCtrlGas = false;
+                    if (lctrlSolo)
+                    {
+                        if (_lctrlSoloStartSec < 0.0) _lctrlSoloStartSec = nowSec;
+                        mameCtrlGas = (nowSec - _lctrlSoloStartSec) >= 0.08;
+                    }
+                    else
+                    {
+                        _lctrlSoloStartSec = -1.0;
+                    }
+
+                    bool kbGasDown = (kbAxisAllowed && (IsKeyDown(0x57) || IsKeyDown(0x26))) || mameCtrlGas;
+                    if (kbGasDown)
+                        _keyboardOverlayThrottle = System.Math.Min(1f, _keyboardOverlayThrottle + 0.045f);
+                    else
+                        _keyboardOverlayThrottle = System.Math.Max(0f, _keyboardOverlayThrottle - 0.04f);
+
+                    if (_keyboardOverlayThrottle > throttle)
+                        throttle = _keyboardOverlayThrottle;
+
+                    if (kbAxisAllowed)
+                    {
+                        float kbSteer = (IsKeyDown(0x44) || IsKeyDown(0x27) ? 1f : 0f) - (IsKeyDown(0x41) || IsKeyDown(0x25) ? 1f : 0f);
+                        if (MathF.Abs(roll) < 0.05f && MathF.Abs(kbSteer) > 0.01f)
+                            roll = kbSteer;
+
+                        float kbPitch = (IsKeyDown(0x28) ? 1f : 0f) - (IsKeyDown(0x26) ? 1f : 0f);
+                        if (MathF.Abs(pitch) < 0.05f && MathF.Abs(kbPitch) > 0.01f)
+                            pitch = kbPitch;
+
+                        if (IsKeyDown(0x53) || IsKeyDown(0x28))
+                            brake = System.Math.Max(brake, 1f);
+                    }
+                }
+
                 if (IsActionKeyActive(bindings.PrimaryFireButton, bindings.PrimaryFireKeyVk, bindings.UseKeyboardFallback, hotasKbAllowed))
                 {
                     fire1 = true;

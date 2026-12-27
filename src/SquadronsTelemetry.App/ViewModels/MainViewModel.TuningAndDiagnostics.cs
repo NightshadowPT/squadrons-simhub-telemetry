@@ -526,9 +526,9 @@ public sealed partial class MainViewModel
             return _liveRawFrame.SourceMode switch
             {
                 TelemetrySourceMode.MameTcpHook => _mameSource.IsHookConnected
-                    ? $"MAME TCP :{Config.Hooks.MameTcpPort}  •  ROM: {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName} · {FormatGenreShortName(_mameSource.ActiveRomGenre)})  •  {_mameSource.PacketRateHz:F1} Hz  •  {_mameSource.PacketsReceived:N0} pkts  •  Inputs: {_mameSource.DetectedInputsSummary}" +
+                    ? $"MAME TCP :{(_mameSource.ConnectedPort > 0 ? _mameSource.ConnectedPort : Config.Hooks.MameTcpPort)}  •  ROM: {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName} · {FormatGenreShortName(_mameSource.ActiveRomGenre)})  •  {_mameSource.PacketRateHz:F1} Hz  •  {_mameSource.PacketsReceived:N0} pkts  •  Inputs: {_mameSource.DetectedInputsSummary}" +
                       (_mameSource.ParseErrorCount > 0 ? $"  •  Err: {_mameSource.ParseErrorCount}" : string.Empty)
-                    : $"MAME TCP 127.0.0.1:{Config.Hooks.MameTcpPort}  •  Waiting for MAME plugin  •  {_mameSource.PacketsReceived:N0} pkts",
+                    : $"MAME TCP scanning :{Config.Hooks.MameTcpPort + 1}–{Config.Hooks.MameTcpPort + 4} & :{Config.Hooks.MameTcpPort}  •  Waiting for MAME plugin  •  {_mameSource.PacketsReceived:N0} pkts",
                 TelemetrySourceMode.ExternalHookUdp => _externalUdpSource.IsHookConnected
                     ? $"External UDP :{Config.Hooks.ExternalUdpPort}  •  {_externalUdpSource.LastGameName} ({_externalUdpSource.LastVehicleName})  •  {_externalUdpSource.PacketRateHz:F1} Hz  •  {_externalUdpSource.PacketsReceived:N0} pkts" +
                       (_externalUdpSource.ParseErrorCount > 0 ? $"  •  Err: {_externalUdpSource.ParseErrorCount}" : string.Empty)

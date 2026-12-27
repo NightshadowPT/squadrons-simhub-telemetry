@@ -34,6 +34,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private MamePacket _latest = new();
     private DateTime _lastPacketUtc = DateTime.MinValue;
     private bool _clientConnected;
+    private int _connectedPort;
     private string _activeRom = string.Empty;
     private string _activeRomFamily = string.Empty;
     private string _activeAdapterName = string.Empty;
@@ -92,6 +93,19 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     }
 
     public bool IsHookConnected => IsMameConnected;
+
+    /// <summary>
+    /// Active TCP port currently receiving MAME telemetry (e.g. 20791–20794 for v3.2+ non-blocking listener,
+    /// or 20790 for legacy client plugins), or 0 when disconnected.
+    /// </summary>
+    public int ConnectedPort
+    {
+        get
+        {
+            lock (_sync)
+                return _connectedPort;
+        }
+    }
 
     public string ActiveRomName
     {
@@ -291,6 +305,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         lock (_sync)
         {
             _clientConnected = false;
+            _connectedPort = 0;
             _lastPacketUtc = DateTime.MinValue;
             _activeRom = string.Empty;
             _activeRomFamily = string.Empty;
@@ -1246,7 +1261,9 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 {
                     client.NoDelay = true;
                     client.ReceiveTimeout = 2000;
-                    ReadClientStreamLoop(client, ct);
+                    lock (_sync)
+                        _connectedPort = _basePort;
+                    ReadClientStreamLoop(client, isClientInitiated: false, ct);
                 }
                 finally
                 {
@@ -1318,7 +1335,10 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                         stream.Write(HandshakeBytes, 0, HandshakeBytes.Length);
                         stream.Flush();
 
-                        ReadClientStreamLoop(client, ct);
+                        lock (_sync)
+                            _connectedPort = targetPort;
+
+                        ReadClientStreamLoop(client, isClientInitiated: true, ct);
                     }
                     finally
                     {
@@ -1340,7 +1360,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         }
     }
 
-    private void ReadClientStreamLoop(TcpClient client, CancellationToken ct)
+    private void ReadClientStreamLoop(TcpClient client, bool isClientInitiated, CancellationToken ct)
     {
         using CancellationTokenRegistration cancelReg = ct.Register(() =>
         {
@@ -1348,6 +1368,9 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         });
         using NetworkStream stream = client.GetStream();
         using var reader = new StreamReader(stream, Encoding.UTF8);
+
+        bool receivedAnyLine = false;
+        int initialTimeouts = 0;
 
         while (!ct.IsCancellationRequested && client.Connected)
         {
@@ -1363,6 +1386,29 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
                 bool closed = client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0;
                 if (closed)
                     break;
+
+                // If MAME was sitting on a boot/warning screen during initial connect, re-send "MF\n" once
+                // so the handshake can never be missed, and drop+rescan cleanly after 3 silent timeouts.
+                if (isClientInitiated && !receivedAnyLine)
+                {
+                    initialTimeouts++;
+                    if (initialTimeouts == 1)
+                    {
+                        try
+                        {
+                            stream.Write(HandshakeBytes, 0, HandshakeBytes.Length);
+                            stream.Flush();
+                        }
+                        catch
+                        {
+                            break;
+                        }
+                    }
+                    else if (initialTimeouts >= 3)
+                    {
+                        break;
+                    }
+                }
                 continue;
             }
             catch (IOException)
@@ -1377,6 +1423,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             if (line == null)
                 break;
 
+            receivedAnyLine = true;
             IngestJsonLine(line);
         }
     }
@@ -1386,6 +1433,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         lock (_sync)
         {
             _clientConnected = false;
+            _connectedPort = 0;
             _activeRom = string.Empty;
             _activeRomFamily = string.Empty;
             _activeAdapterName = string.Empty;

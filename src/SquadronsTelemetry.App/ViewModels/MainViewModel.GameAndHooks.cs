@@ -181,6 +181,14 @@ public sealed partial class MainViewModel
             OnPropertyChanged();
             OnPropertyChanged(nameof(ControlsPillState));
             OnPropertyChanged(nameof(ControlsPillText));
+            OnPropertyChanged(nameof(UseManualMotionHotkey));
+            OnPropertyChanged(nameof(IsManualHotkeyMode));
+            OnPropertyChanged(nameof(IsManualMotionActive));
+            OnPropertyChanged(nameof(MotionToggleBindButtonText));
+            OnPropertyChanged(nameof(ManualMotionStatusBadgeText));
+            OnPropertyChanged(nameof(ManualMotionStatusLevel));
+            OnPropertyChanged(nameof(PauseSyncActive));
+            OnPropertyChanged(nameof(PauseSyncButtonText));
             NotifyContextAwarePanelsAndLabels();
             SaveBanner = $"Connection method: {value.DisplayName}";
         }
@@ -313,9 +321,16 @@ public sealed partial class MainViewModel
         }
     }
 
-    public string MameHookStatusText => _mameSource.IsHookConnected
-        ? $"CONNECTED — ROM: {MameActiveRomName} ({MameActiveAdapterName} · {MameActiveGenreText}) — {MamePacketRateText} on TCP :{Config.Hooks.MameTcpPort}"
-        : $"Waiting for MAME on TCP 127.0.0.1:{Config.Hooks.MameTcpPort} — launch with: mame.exe -plugin simhub_bridge <rom>";
+    public string MameHookStatusText
+    {
+        get
+        {
+            int livePort = _mameSource.ConnectedPort > 0 ? _mameSource.ConnectedPort : Config.Hooks.MameTcpPort;
+            return _mameSource.IsHookConnected
+                ? $"CONNECTED — ROM: {MameActiveRomName} ({MameActiveAdapterName} · {MameActiveGenreText}) — {MamePacketRateText} on TCP :{livePort}"
+                : $"Waiting for MAME (scanning TCP :{Config.Hooks.MameTcpPort + 1}–{Config.Hooks.MameTcpPort + 4} & legacy :{Config.Hooks.MameTcpPort}) — launch with: mame.exe -plugin simhub_bridge <rom>";
+        }
+    }
 
     public bool IsExternalHookConnected => _externalUdpSource.IsHookConnected;
     public string ExternalHookLastGameName => string.IsNullOrWhiteSpace(_externalUdpSource.LastGameName) ? "None" : _externalUdpSource.LastGameName;
@@ -407,6 +422,14 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ButtKickerLayoutHintText));
         OnPropertyChanged(nameof(OutputGateLiveReadout));
         OnPropertyChanged(nameof(ImpactShieldRegionSummary));
+        OnPropertyChanged(nameof(UseManualMotionHotkey));
+        OnPropertyChanged(nameof(IsManualHotkeyMode));
+        OnPropertyChanged(nameof(IsManualMotionActive));
+        OnPropertyChanged(nameof(MotionToggleBindButtonText));
+        OnPropertyChanged(nameof(ManualMotionStatusBadgeText));
+        OnPropertyChanged(nameof(ManualMotionStatusLevel));
+        OnPropertyChanged(nameof(PauseSyncActive));
+        OnPropertyChanged(nameof(PauseSyncButtonText));
         NotifyContextAwarePanelsAndLabels();
     }
 

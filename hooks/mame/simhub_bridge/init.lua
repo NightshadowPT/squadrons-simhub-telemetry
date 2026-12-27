@@ -1,5 +1,5 @@
 -- ============================================================================
--- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.2.0)
+-- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.2.1)
 -- Works on stock MAME (0.240 - 0.290+, Windows & Linux) with zero patches or DLLs.
 -- Streams 60 Hz v3 multi-genre JSON telemetry over a 100% NON-BLOCKING local TCP
 -- listening socket (127.0.0.1:20791-20794) so MAME NEVER hangs or stutters even when
@@ -19,7 +19,7 @@
 
 local exports = {
     name = "simhub_bridge",
-    version = "3.2.0",
+    version = "3.2.1",
     description = "Streams MAME multi-genre arcade telemetry to Motion Forge",
     license = "MIT",
     author = "Motion Forge",
@@ -482,6 +482,7 @@ function simhub_bridge.startplugin()
     local sock = nil
     local client_connected = false
     local active_listen_port = 0
+    local announced_listen = false
     local next_bind_frame = 0
     local frame_count = 0
 
@@ -673,7 +674,10 @@ function simhub_bridge.startplugin()
         end
 
         local norm = clamp((raw - minv) / (maxv - minv), 0.0, 1.0)
-        local is_rev = (reversed ~= nil) and (reversed == true) or meta.is_rev
+        local is_rev = meta.is_rev
+        if reversed ~= nil then
+            is_rev = (reversed == true)
+        end
         if is_rev then
             norm = 1.0 - norm
         end
@@ -731,10 +735,20 @@ function simhub_bridge.startplugin()
         sock = nil
         client_connected = false
         active_listen_port = 0
+        announced_listen = false
     end
 
-    -- Opens a 100% NON-BLOCKING local TCP listening socket (OPEN_FLAG_READ | WRITE | CREATE = "rwc").
-    -- In MAME's winsocket.cpp, "rwc" calls bind()+listen() (<0.05 ms, never blocks!) instead of blocking connect().
+    local function try_popmessage(msg)
+        pcall(function()
+            if manager and manager.machine and manager.machine.popmessage then
+                manager.machine:popmessage(msg)
+            end
+        end)
+    end
+
+    -- Opens a 100% NON-BLOCKING local TCP listening socket (OPEN_FLAG_READ | WRITE | CREATE = 7 = "rwc").
+    -- Matches MAME 0.251's built-in gdbstub/init.lua idiom (emu.file("", 7)), with fallback to emu.file("rwc").
+    -- In MAME's winsocket.cpp, OPEN_FLAG_CREATE calls bind()+listen() (<0.05 ms, never blocks!).
     local function ensure_listener()
         if sock then return true end
         if frame_count < next_bind_frame then return false end
@@ -743,7 +757,10 @@ function simhub_bridge.startplugin()
         for attempt = 1, count do
             local idx = ((listen_slot_idx + attempt - 1) % count) + 1
             local port = LISTEN_PORTS[idx]
-            local ok, f = pcall(emu.file, "rwc")
+            local ok, f = pcall(emu.file, "", 7)
+            if not ok or not f then
+                ok, f = pcall(emu.file, "rwc")
+            end
             if ok and f then
                 local ok_open, err = pcall(raw_sock_open, f, "socket." .. LISTEN_HOST .. ":" .. tostring(port))
                 if ok_open and not err then
@@ -751,6 +768,7 @@ function simhub_bridge.startplugin()
                     client_connected = false
                     active_listen_port = port
                     listen_slot_idx = idx
+                    announced_listen = false
                     return true
                 else
                     pcall(raw_sock_close, f)
@@ -765,8 +783,8 @@ function simhub_bridge.startplugin()
 
     -- Non-blocking client accept + handshake poll via select(0) inside MAME's win_osd_socket::read().
     -- When Motion Forge connects it immediately sends "MF\n":
-    --   Frame N   : sock:read(64) accepts the client (m_listening -> false) in <0.05 ms and returns ""
-    --   Frame N+1 : sock:read(64) reads "MF\n" (#chunk > 0) in <0.01 ms -> marks client_connected = true!
+    --   Read #1 : sock:read(64) accepts the client (m_listening -> false) in <0.05 ms and returns ""
+    --   Read #2 : immediate second non-blocking sock:read(64) reads "MF\n" (#chunk > 0) on the SAME tick!
     local function poll_client_ready()
         if client_connected and sock then return true end
         if not ensure_listener() then return false end
@@ -778,13 +796,23 @@ function simhub_bridge.startplugin()
             return false
         end
 
+        if type(chunk) == "string" and #chunk == 0 then
+            -- If Read #1 just accepted the client socket, Read #2 immediately consumes "MF\n" without waiting an extra frame.
+            local ok_r2, chunk2 = pcall(raw_sock_read, sock, 64)
+            if not ok_r2 then
+                close_sock()
+                next_bind_frame = frame_count + 30
+                return false
+            end
+            chunk = chunk2
+        end
+
         if type(chunk) == "string" and #chunk > 0 then
             client_connected = true
-            pcall(function()
-                manager.machine:popmessage(
-                    "Motion Forge v3 connected (:" .. tostring(active_listen_port) .. " | " .. rom_name .. " | " .. active_adapter.id .. ")"
-                )
-            end)
+            local label_rom = (rom_name ~= "") and rom_name or "mame"
+            try_popmessage(
+                "Motion Forge v3 connected (:" .. tostring(active_listen_port) .. " | " .. label_rom .. " | " .. active_adapter.id .. ")"
+            )
             return true
         end
 
@@ -884,7 +912,18 @@ function simhub_bridge.startplugin()
         end
         inputs_summary = sanitize_json_str(adapter_state.inputs or "none")
 
-        ensure_listener()
+        if ensure_listener() and not client_connected and not announced_listen then
+            announced_listen = true
+            try_popmessage(
+                "Motion Forge v3 ready (:" .. tostring(active_listen_port) .. " | " .. rom_name .. " | " .. active_adapter.id .. ")"
+            )
+        end
+    end
+
+    local function on_periodic()
+        if not client_connected then
+            poll_client_ready()
+        end
     end
 
     local function on_frame()
@@ -915,9 +954,12 @@ function simhub_bridge.startplugin()
         close_sock()
     end
 
+    -- Open non-blocking listener immediately at plugin load (matches MAME 0.251 gdbstub/init.lua)
+    ensure_listener()
+
     -- Dual-API lifecycle registration:
     --   - MAME 0.254+ : emu.add_machine_reset_notifier / stop / frame
-    --   - MAME <= 0.253 (incl. 0.251): emu.register_start / register_stop / register_frame
+    --   - MAME <= 0.253 (incl. 0.251): emu.register_start / register_stop / register_frame / register_periodic
     if type(emu.add_machine_reset_notifier) == "function" then
         table.insert(simhub_bridge.subscriptions, emu.add_machine_reset_notifier(on_start))
     elseif type(emu.register_start) == "function" then
@@ -936,6 +978,10 @@ function simhub_bridge.startplugin()
         emu.register_frame(on_frame)
     elseif type(emu.register_frame_done) == "function" then
         emu.register_frame_done(on_frame)
+    end
+
+    if type(emu.register_periodic) == "function" then
+        emu.register_periodic(on_periodic)
     end
 end
 

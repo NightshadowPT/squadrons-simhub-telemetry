@@ -1069,12 +1069,12 @@ public sealed class OutRunMotionProfileSettings : System.ComponentModel.INotifyP
     private float _maxSpeedKmh = 293f;
     private float _globalGain = 0.38f;
 
-    // Physical axis scaling at normalized +/-1.0 (before GlobalGain)
-    private float _maxRollDeg = 14.0f;
-    private float _maxPitchDeg = 10.0f;
-    private float _maxSwayG = 1.15f;
-    private float _maxSurgeG = 1.10f;
-    private float _maxHeaveG = 0.85f;
+    // Physical axis scaling at normalized +/-1.0 (before GlobalGain = 0.38 and TelemetryEngine MasterGain = 0.70)
+    private float _maxRollDeg = 24.0f;
+    private float _maxPitchDeg = 18.0f;
+    private float _maxSwayG = 2.00f;
+    private float _maxSurgeG = 1.90f;
+    private float _maxHeaveG = 1.40f;
     private float _surgePitchWeight = 0.72f;
     private float _slopePitchWeight = 0.45f;
     private float _accelNormDivisor = 0.85f;

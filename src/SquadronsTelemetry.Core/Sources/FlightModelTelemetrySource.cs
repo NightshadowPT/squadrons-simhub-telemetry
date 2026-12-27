@@ -428,7 +428,8 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
         float maxSpeedMps = nitro ? spec.MaxBoostSpeedMps : spec.MaxNormalSpeedMps;
         float drag = 0.0016f * _carSpeedMps * _carSpeedMps + 0.65f;
         float driveAccel = gas * (nitro ? spec.BoostAccelMs2 : spec.ForwardAccelMs2);
-        float brakeDecel = brake * 26.0f + (handbrakeOrHighGear && _carSpeedMps > 20f ? 6.0f : 0f);
+        bool handbrakeEngaged = handbrakeOrHighGear && spec.MaxGears != 2;
+        float brakeDecel = brake * 26.0f + (handbrakeEngaged && _carSpeedMps > 20f ? 6.0f : 0f);
 
         float netAccel = driveAccel - brakeDecel - (_carSpeedMps > 0.2f ? drag : 0f);
         float prevSpeed = _carSpeedMps;

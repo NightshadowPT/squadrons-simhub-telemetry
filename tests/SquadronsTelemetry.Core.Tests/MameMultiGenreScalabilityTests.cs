@@ -890,12 +890,12 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.True(File.Exists(manifestPath));
         Assert.True(Directory.Exists(gamesDir));
 
-        // Verify plugin.json version == "3.2.0"
+        // Verify plugin.json version == "3.2.1"
         using (var doc = JsonDocument.Parse(File.ReadAllText(manifestPath)))
         {
             var plugin = doc.RootElement.GetProperty("plugin");
             Assert.Equal("simhub_bridge", plugin.GetProperty("name").GetString());
-            Assert.Equal("3.2.0", plugin.GetProperty("version").GetString());
+            Assert.Equal("3.2.1", plugin.GetProperty("version").GetString());
         }
 
         // Verify exact 9 modular adapters exist and have verified MAME driver tags/outputs
@@ -919,7 +919,8 @@ public sealed class MameMultiGenreScalabilityTests
 
         // Audit init.lua + all 9 games/*.lua for zero unverified CPU RAM reads, non-blocking listening socket, & MAME 0.251 compatibility
         string initContent = File.ReadAllText(initPath);
-        Assert.Contains("3.2.0", initContent);
+        Assert.Contains("3.2.1", initContent);
+        Assert.Contains("emu.file, \"\", 7", initContent);
         Assert.Contains("emu.file, \"rwc\"", initContent);
         Assert.Contains("LISTEN_PORTS", initContent);
         Assert.DoesNotContain("emu.file, \"w\"", initContent); // Strictly forbid blocking Windows client connect() on MAME main thread!
@@ -927,6 +928,7 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.Contains("register_start", initContent);
         Assert.Contains("register_stop", initContent);
         Assert.Contains("register_frame", initContent);
+        Assert.Contains("register_periodic", initContent);
         Assert.Contains("set_folder", initContent);
         foreach (string bad in forbiddenRamTokens)
             Assert.DoesNotContain(bad, initContent, StringComparison.OrdinalIgnoreCase);
@@ -944,6 +946,200 @@ public sealed class MameMultiGenreScalabilityTests
 
             Assert.Contains("return adapter", content);
         }
+    }
+
+    // ── MAME Zero-Motion Regression Tests (v2.21.0-alpha.3) ───────────────────
+
+    [Fact]
+    public void WinMmAxisCapabilities_TwoAxisStickAndCenteredRotary_PreventPhantomBrakeLock()
+    {
+        // Case 1: 2-axis flight stick (e.g. MOZA AB9) with wCaps = 0 (only X & Y exist)
+        Assert.True(WinMmAxisCapabilities.HasAxis(0u, hasCaps: true, axisSlot: 0));
+        Assert.True(WinMmAxisCapabilities.HasAxis(0u, hasCaps: true, axisSlot: 1));
+        Assert.False(WinMmAxisCapabilities.HasAxis(0u, hasCaps: true, axisSlot: 2)); // Z absent
+        Assert.False(WinMmAxisCapabilities.HasAxis(0u, hasCaps: true, axisSlot: 4)); // U (Brake) absent
+
+        bool moved = false;
+        float rest = 0f;
+        bool init = false;
+        // WinMM reports 32767 (0.0) or 65535 (+1.0) on non-existent U axis -> must resolve to 0.0 (zero phantom brake!)
+        Assert.Equal(0f, WinMmAxisCapabilities.ResolveBrakeAxis01(0.0f, axisPresent: false, invert: false, ref moved, ref rest, ref init));
+        Assert.Equal(0f, WinMmAxisCapabilities.ResolveBrakeAxis01(1.0f, axisPresent: false, invert: false, ref moved, ref rest, ref init));
+        Assert.Equal(0f, WinMmAxisCapabilities.ResolveUnipolarAxis01(0.0f, axisPresent: false, invert: true));
+
+        // Case 2: 6-axis HOTAS with a centered untouched U rotary sitting dead-center (0.0)
+        Assert.True(WinMmAxisCapabilities.HasAxis(WinMmAxisCapabilities.JoyCapsHasU, hasCaps: true, axisSlot: 4));
+        bool rotaryMoved = false;
+        float rotaryRest = 0f;
+        bool rotaryInit = false;
+        Assert.Equal(0f, WinMmAxisCapabilities.ResolveBrakeAxis01(0.0f, axisPresent: true, invert: false, ref rotaryMoved, ref rotaryRest, ref rotaryInit));
+        Assert.False(rotaryMoved);
+        // Once the user intentionally moves that axis (> 0.08 delta), it tracks smoothly across [0, 1]
+        float pressed = WinMmAxisCapabilities.ResolveBrakeAxis01(0.60f, axisPresent: true, invert: false, ref rotaryMoved, ref rotaryRest, ref rotaryInit);
+        Assert.True(rotaryMoved);
+        Assert.InRange(pressed, 0.79f, 0.81f);
+
+        // Case 3: Real unpressed racing brake pedal resting at -1.0 endpoint tracks immediately
+        bool pedalMoved = false;
+        float pedalRest = 0f;
+        bool pedalInit = false;
+        Assert.Equal(0f, WinMmAxisCapabilities.ResolveBrakeAxis01(-1.0f, axisPresent: true, invert: false, ref pedalMoved, ref pedalRest, ref pedalInit));
+        Assert.True(pedalMoved);
+        float halfPedal = WinMmAxisCapabilities.ResolveBrakeAxis01(0.0f, axisPresent: true, invert: false, ref pedalMoved, ref pedalRest, ref pedalInit);
+        Assert.InRange(halfPedal, 0.49f, 0.51f);
+    }
+
+    [Fact]
+    public void ControllerPhysics_MameOutRunHighGearAndGas_BuildsSpeedAndProducesStrongMotion()
+    {
+        var mameProfile = GameProfileCatalog.GetById(AppConfig.MameGameId);
+        var bindings = new HotasBindingSettings { ShipPresetName = "Ferrari Testarossa (OutRun)" };
+        var fakeInput = new StaticFlightInputProvider(new FlightControlInput
+        {
+            Roll = 0.85f,       // Hard right turn
+            Throttle = 1.0f,    // Full gas
+            Brake = 0.0f,       // Zero phantom brake
+            DriftHeld = true,   // High Gear in OutRun (MaxGears == 2) — must NOT trigger handbrake braking!
+            ActiveDeviceName = "MOZA AB9 + Keyboard",
+            HasActiveDevice = true
+        });
+
+        var src = new FlightModelTelemetrySource(fakeInput, () => bindings, () => mameProfile);
+        src.Start();
+
+        TelemetryFrame last = new();
+        float peakSwayMs2 = 0f;
+        for (int i = 0; i < 300; i++)
+        {
+            last = src.Sample(1f / 60f);
+            if (i >= 270)
+                peakSwayMs2 = MathF.Max(peakSwayMs2, MathF.Abs(last.LocalSwayMs2));
+        }
+
+        Assert.True(last.SpeedKmh > 220f, $"Expected OutRun to accelerate past 220 km/h in High Gear, got {last.SpeedKmh:F1} km/h");
+        Assert.True(MathF.Abs(last.RollDegrees) > 6.0f, $"Expected clear cornering roll (>6 deg), got {last.RollDegrees:F2} deg");
+        Assert.True(peakSwayMs2 > 8.0f, $"Expected clear cornering sway (>8 m/s^2), got peak {peakSwayMs2:F2} m/s^2");
+        Assert.Equal("2", last.Gear);
+    }
+
+    [Fact]
+    public async Task MameTcpBridge_OutRunThroughTelemetryEngine_ProducesLivelyBoundedMotionAndReportsLivePort()
+    {
+        int basePort = 39830;
+        int mameListenPort = basePort + 1;
+        using var mameListener = new TcpListener(IPAddress.Loopback, mameListenPort);
+        mameListener.Start();
+
+        var cfg = new AppConfig
+        {
+            ActiveGameId = AppConfig.MameGameId,
+            ActiveSource = TelemetrySourceMode.MameTcpHook
+        };
+        cfg.Hooks.MameTcpPort = basePort;
+        cfg.SimHub.OutputEnabled = true;
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+        cfg.Tuning.MasterGain = 0.70f;
+        cfg.Tuning.SoftStartSeconds = 0.10f;
+
+        using var bridge = new MameTcpBridgeSource(() => cfg.Hooks);
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+        engine.RegisterSource(bridge);
+        bridge.Start();
+
+        try
+        {
+            using var acceptCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using TcpClient mameSide = await mameListener.AcceptTcpClientAsync(acceptCts.Token);
+            using NetworkStream stream = mameSide.GetStream();
+
+            // Verify handshake bytes ("MF\n") arrive immediately
+            byte[] buf = new byte[16];
+            using var readCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            int n = await stream.ReadAsync(buf, readCts.Token);
+            Assert.Contains("MF", Encoding.ASCII.GetString(buf, 0, n));
+
+            // Stream high-speed right-hand OutRun curve frames
+            string json = "{\"adapter\":\"outrun\",\"genre\":\"racing\",\"rom\":\"outrun\",\"inputs\":\"steer+gas+brake+gear(tog)\"," +
+                          "\"in_game\":true,\"paused\":false,\"speed\":0.92,\"curvature\":0.85,\"slope\":0.25," +
+                          "\"offroad_flag\":0,\"crash_flag\":0,\"gear_high\":1,\"speed_norm\":0.92," +
+                          "\"steer\":0.85,\"throttle\":1.0,\"brake\":0.0,\"gear\":\"2\"}\n";
+            byte[] payload = Encoding.UTF8.GetBytes(json);
+
+            TelemetryFrame engineOut = new();
+            for (int i = 0; i < 60; i++)
+            {
+                await stream.WriteAsync(payload, readCts.Token);
+                await stream.FlushAsync(readCts.Token);
+                if (i == 0)
+                    Assert.True(await WaitUntilAsync(() => bridge.IsMameConnected, 2000));
+                engineOut = engine.ProcessFrame(bridge.Sample(1f / 60f), 1f / 60f);
+                await Task.Delay(5);
+            }
+
+            Assert.Equal(mameListenPort, bridge.ConnectedPort);
+            Assert.True(MathF.Abs(engineOut.RollDegrees) > 3.5f,
+                $"Expected clearly felt OutRun corner roll (>3.5 deg at default 0.70 MasterGain), got {engineOut.RollDegrees:F2} deg");
+            Assert.True(MathF.Abs(engineOut.LocalSwayMs2) > 3.0f,
+                $"Expected clearly felt OutRun lateral sway (>3.0 m/s^2 at default 0.70 MasterGain), got {engineOut.LocalSwayMs2:F2} m/s^2");
+            Assert.InRange(MathF.Abs(engineOut.RollDegrees), 3.5f, cfg.Tuning.MaxRollAngleDeg + 0.1f);
+        }
+        finally
+        {
+            bridge.Stop();
+            mameListener.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task MameTcpBridge_DelayedMameHandshake_ResendsHandshakeAndRecoversCleanly()
+    {
+        int basePort = 39840;
+        int mameListenPort = basePort + 1;
+        using var mameListener = new TcpListener(IPAddress.Loopback, mameListenPort);
+        mameListener.Start();
+
+        var hooks = new HookSettings { MameTcpPort = basePort };
+        using var bridge = new MameTcpBridgeSource(() => hooks);
+        bridge.Start();
+
+        try
+        {
+            using var acceptCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using TcpClient mameSide = await mameListener.AcceptTcpClientAsync(acceptCts.Token);
+            using NetworkStream stream = mameSide.GetStream();
+
+            // Consume first handshake and intentionally stay silent past the 2s ReceiveTimeout (simulating MAME boot screen)
+            byte[] buf1 = new byte[16];
+            int n1 = await stream.ReadAsync(buf1, acceptCts.Token);
+            Assert.Contains("MF", Encoding.ASCII.GetString(buf1, 0, n1));
+
+            // Wait for the automatic handshake re-send after the first 2s timeout
+            byte[] buf2 = new byte[16];
+            using var resendCts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            int n2 = await stream.ReadAsync(buf2, resendCts.Token);
+            Assert.Contains("MF", Encoding.ASCII.GetString(buf2, 0, n2));
+
+            // Now stream a valid OutRun frame and verify live connection recovers cleanly
+            byte[] line = Encoding.UTF8.GetBytes("{\"adapter\":\"outrun\",\"genre\":\"racing\",\"rom\":\"outrun\",\"in_game\":true,\"speed\":0.75,\"curvature\":0.50,\"gear_high\":1}\n");
+            await stream.WriteAsync(line, resendCts.Token);
+            await stream.FlushAsync(resendCts.Token);
+
+            Assert.True(await WaitUntilAsync(() => bridge.IsMameConnected && bridge.ConnectedPort == mameListenPort, 2000));
+            Assert.Equal("outrun", bridge.ActiveRomName);
+        }
+        finally
+        {
+            bridge.Stop();
+            mameListener.Stop();
+        }
+    }
+
+    private sealed class StaticFlightInputProvider : IFlightInputProvider
+    {
+        private readonly FlightControlInput _input;
+        public StaticFlightInputProvider(FlightControlInput input) => _input = input;
+        public FlightControlInput ReadInput(HotasBindingSettings bindings) => _input;
+        public IReadOnlyList<string> EnumerateDevices() => [_input.ActiveDeviceName];
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
