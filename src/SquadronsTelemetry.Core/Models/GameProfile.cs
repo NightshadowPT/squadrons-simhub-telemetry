@@ -260,7 +260,7 @@ public static class GameProfileCatalog
 
         new(
             Id: "mame_arcade_racing",
-            DisplayName: "MAME Arcade Classics (Racing, Flight & Motion Cabs)",
+            DisplayName: "MAME Arcade — Racing & Bikes",
             Genre: GameGenre.ArcadeRacing,
             ProcessNames: ["mame", "mame64", "cannonball"],
             RecommendedSource: TelemetrySourceMode.MameTcpHook,
@@ -271,7 +271,7 @@ public static class GameProfileCatalog
             DefaultMaxPitchDeg: 14f,
             DefaultMaxRollDeg: 16f,
             DefaultMaxGClamp: 2.2f,
-            HookNotes: "Click '1-Click Install MAME Plugin' below and launch MAME with '-plugin simhub_bridge <rom>'. Auto-detects OutRun, Chase HQ, Power Drift, Super Hang-On, Daytona USA, Sega Rally, After Burner II, Galaxy Force II, Space Harrier, G-LOC, Star Wars & more with per-genre motion & haptics!",
+            HookNotes: "Tailored for Simagic Wheel & Pedals + Stock MAME Lua plugin (Tab 4: Configure Applications → 1-Click Configure MAME). Supports OutRun, Turbo OutRun, Chase HQ, Power Drift, Super Hang-On, Daytona USA, Sega Rally & universal arcade racers.",
             Vehicles:
             [
                 new("Ferrari Testarossa (OutRun)",          "mame_outrun",   GameGenre.ArcadeRacing,     81.4f,  88f,  16f, 22f,  12f,  16f, 55f, 7.0f,  8500f, 2),
@@ -281,20 +281,46 @@ public static class GameProfileCatalog
                 new("Super Hang-On GP Bike",                "mame_shangon",  GameGenre.ArcadeMotorcycle, 78.0f,  90f,  20f, 30f,  14f,  32f, 52f, 6.8f, 13000f, 2),
                 new("Hornet Stock Car (Daytona USA)",       "mame_daytona",  GameGenre.ArcadeRacing,     88.9f,  92f,  19f, 24f,  12f,  18f, 68f, 7.5f,  9500f, 4),
                 new("Celica GT-Four (Sega Rally)",          "mame_srallyc",  GameGenre.ArcadeRacing,     68.0f,  74f,  17f, 21f,  14f,  19f, 75f, 8.0f,  8500f, 4),
+                new("Generic MAME Arcade Racer",            "mame_generic",  GameGenre.ArcadeRacing,     75.0f,  85f,  16f, 22f,  12f,  16f, 60f, 7.2f,  8500f, 4)
+            ],
+            ConnectionOptions:
+            [
+                new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Hook (Stock MAME — Racing & Bikes)", "Recommended (Configure in Tab 4) — live 60 Hz MAME Lua telemetry for OutRun, Chase HQ, Power Drift, Super Hang-On, Daytona USA & Sega Rally.", true, HookSupportTier.ModHookRequiresSetup),
+                new(TelemetrySourceMode.ControllerPhysics, "Simagic / Wheel & Pedals Physics (Cannonball / Other)", "Verified Built-In — tailored for Simagic Wheel & Pedals (low 2% deadzone, zero roll-folding, AB9 Stick FFB off while racing).", false, HookSupportTier.VerifiedBuiltIn)
+            ])
+        {
+            WindowTitleKeywords = ["MAME", "Out Run", "OutRun", "Chase H.Q.", "Chase HQ", "Daytona", "Sega Rally", "Power Drift", "Hang-On", "Cannonball"]
+        },
+
+        new(
+            Id: "mame_arcade_flight",
+            DisplayName: "MAME Arcade — Flight & Space",
+            Genre: GameGenre.CombatJet,
+            ProcessNames: ["mame", "mame64"],
+            RecommendedSource: TelemetrySourceMode.MameTcpHook,
+            DefaultBaseOffsetHex: "0x00000000",
+            DefaultPointerOffsetsHex: "",
+            SwapXZAxes: false,
+            UseSpaceRollFolding: true,
+            DefaultMaxPitchDeg: 28f,
+            DefaultMaxRollDeg: 30f,
+            DefaultMaxGClamp: 2.6f,
+            HookNotes: "Tailored for MOZA AB9 Force Feedback Stick & VKB STECS Throttle + Stock MAME Lua plugin (Tab 4: Configure Applications → 1-Click Configure MAME). Supports After Burner I/II, Galaxy Force II, Space Harrier, G-LOC & Star Wars 1983.",
+            Vehicles:
+            [
                 new("F-14XX Tomcat (After Burner II)",      "mame_aburner",  GameGenre.CombatJet,       250.0f, 500f,  42f, 85f, 108f, 220f, 48f, 7.2f, 12000f, 2),
                 new("TRY-Z Starfighter (Galaxy Force II)",  "mame_gforce",   GameGenre.SpaceFlight,      55.0f, 110f,  34f, 68f, 115f, 210f, 90f, 7.8f, 10000f, 2),
                 new("Space Harrier Jet-Pack",               "mame_sharrier", GameGenre.SpaceFlight,      48.0f,  85f,  28f, 54f,  95f, 165f, 75f, 7.0f, 10000f, 1),
                 new("F-14D Air Battle (G-LOC)",             "mame_gloc",     GameGenre.CombatJet,       260.0f, 520f,  44f, 88f, 112f, 225f, 50f, 7.4f, 12000f, 2),
-                new("Red Five X-Wing (Star Wars 1983)",     "mame_starwars", GameGenre.SpaceFlight,      46.0f,  82f,  26f, 52f,  96f, 170f, 78f, 6.8f, 10000f, 1),
-                new("Generic MAME Arcade Cab",              "mame_generic",  GameGenre.ArcadeRacing,     75.0f,  85f,  16f, 22f,  12f,  16f, 60f, 7.2f,  8500f, 4)
+                new("Red Five X-Wing (Star Wars 1983)",     "mame_starwars", GameGenre.SpaceFlight,      46.0f,  82f,  26f, 52f,  96f, 170f, 78f, 6.8f, 10000f, 1)
             ],
             ConnectionOptions:
             [
-                new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Hook (Stock MAME — TCP 20790)", "Recommended (Mod Hook — 1-click plugin install) for OutRun, Chase HQ, Super Hang-On, Daytona, Sega Rally, After Burner II, Galaxy Force II, Space Harrier, G-LOC, Star Wars & universal MAME classics.", true, HookSupportTier.ModHookRequiresSetup),
-                new(TelemetrySourceMode.ControllerPhysics, "Wheel / HOTAS / Gamepad Physics (Cannonball / Other)", "Verified Built-In — use for Cannonball or other arcade emulators without MAME Lua. Adapts physics to the selected car, motorcycle, combat jet, or space preset.", false, HookSupportTier.VerifiedBuiltIn)
+                new(TelemetrySourceMode.MameTcpHook, "MAME Lua Plugin Hook (Stock MAME — Flight & Space)", "Recommended (Configure in Tab 4) — live 60 Hz MAME Lua telemetry for After Burner II, Galaxy Force II, Space Harrier, G-LOC & Star Wars 1983.", true, HookSupportTier.ModHookRequiresSetup),
+                new(TelemetrySourceMode.ControllerPhysics, "MOZA AB9 / VKB STECS / HOTAS Flight Physics", "Verified Built-In — tailored for MOZA AB9 Force Feedback Stick + VKB STECS Throttle with Direct Stick Cueing & flight FFB.", false, HookSupportTier.VerifiedBuiltIn)
             ])
         {
-            WindowTitleKeywords = ["MAME", "Out Run", "OutRun", "Chase H.Q.", "Chase HQ", "Daytona", "Sega Rally", "Power Drift", "Hang-On", "After Burner", "Galaxy Force", "Space Harrier", "G-LOC", "Star Wars", "Night Striker", "Cannonball"]
+            WindowTitleKeywords = ["MAME", "After Burner", "Galaxy Force", "Space Harrier", "G-LOC", "Star Wars", "Night Striker"]
         }
     };
 

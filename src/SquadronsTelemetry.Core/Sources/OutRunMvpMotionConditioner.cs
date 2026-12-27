@@ -15,7 +15,9 @@ public readonly record struct OutRunMvpRawSample(
     bool CrashFlag,
     bool GearHigh,
     bool InGame = true,
-    bool Paused = false);
+    bool Paused = false,
+    float Throttle = 0f,
+    float Brake = 0f);
 
 /// <summary>
 /// Conditioned, safety-clamped motion and tactile output ready for the existing SimHub TelemetryFrame pipeline.
@@ -61,6 +63,8 @@ public sealed class OutRunMvpMotionConditioner
 
     private bool _hasPrevSample;
     private float _prevSpeed;
+    private float _lastAccelNorm;
+    private float _timeSinceSpeedDelta;
     private bool _prevGearHigh;
     private bool _prevCrashFlag;
 
@@ -115,6 +119,8 @@ public sealed class OutRunMvpMotionConditioner
     {
         _hasPrevSample = false;
         _prevSpeed = 0f;
+        _lastAccelNorm = 0f;
+        _timeSinceSpeedDelta = 0f;
         _prevGearHigh = false;
         _prevCrashFlag = false;
 
@@ -157,6 +163,8 @@ public sealed class OutRunMvpMotionConditioner
         float speed = System.Math.Clamp(float.IsFinite(sample.Speed) ? sample.Speed : 0f, 0f, 1f);
         float curvature = System.Math.Clamp(float.IsFinite(sample.Curvature) ? sample.Curvature : 0f, -1f, 1f);
         float slope = System.Math.Clamp(float.IsFinite(sample.Slope) ? sample.Slope : 0f, -1f, 1f);
+        float throttle = System.Math.Clamp(float.IsFinite(sample.Throttle) ? sample.Throttle : 0f, 0f, 1f);
+        float brake = System.Math.Clamp(float.IsFinite(sample.Brake) ? sample.Brake : 0f, 0f, 1f);
         float zeroThresh = System.Math.Clamp(cfg.ZeroSpeedThreshold, 0.0001f, 0.1f);
 
         bool gateActive = streamFresh && sample.InGame && !sample.Paused && speed > zeroThresh;
@@ -178,11 +186,38 @@ public sealed class OutRunMvpMotionConditioner
             rollTarget = lateral;
             swayTarget = lateral;
 
-            // 2. Longitudinal acceleration/braking delta: (speed - prev_speed) / dt
-            float accelDiv = System.Math.Max(0.15f, float.IsFinite(cfg.AccelNormDivisor) ? cfg.AccelNormDivisor : 0.85f);
-            float accelNorm = _hasPrevSample
-                ? System.Math.Clamp(((speed - _prevSpeed) / dt) / accelDiv, -1f, 1f)
-                : 0f;
+            // 2. Longitudinal acceleration/braking delta: (speed - prev_speed) / effectiveDt
+            // Handles 100 Hz TelemetryEngine sampling a 60 Hz MAME stream without zeroing accelNorm on repeated ticks!
+            float accelDiv = System.Math.Max(0.15f, float.IsFinite(cfg.AccelNormDivisor) ? cfg.AccelNormDivisor : 0.50f);
+            float accelNorm;
+            if (!_hasPrevSample)
+            {
+                accelNorm = 0f;
+                _lastAccelNorm = 0f;
+                _timeSinceSpeedDelta = 0f;
+            }
+            else if (MathF.Abs(speed - _prevSpeed) > 1e-6f)
+            {
+                float effectiveDt = System.Math.Max(dt, _timeSinceSpeedDelta + dt);
+                accelNorm = System.Math.Clamp(((speed - _prevSpeed) / effectiveDt) / accelDiv, -1f, 1f);
+                _lastAccelNorm = accelNorm;
+                _timeSinceSpeedDelta = 0f;
+            }
+            else
+            {
+                _timeSinceSpeedDelta += dt;
+                if (_timeSinceSpeedDelta <= 0.035f)
+                {
+                    // Hold last valid 60 Hz speed derivative between adjacent 100 Hz ticks
+                    accelNorm = _lastAccelNorm;
+                }
+                else
+                {
+                    _lastAccelNorm *= MathF.Exp(-14f * dt);
+                    if (MathF.Abs(_lastAccelNorm) < 0.005f) _lastAccelNorm = 0f;
+                    accelNorm = _lastAccelNorm;
+                }
+            }
 
             // 3. Gear shift kick / thump on ANY gear toggle (0 -> 1 or 1 -> 0)
             if (_hasPrevSample && sample.GearHigh != _prevGearHigh)
@@ -210,7 +245,9 @@ public sealed class OutRunMvpMotionConditioner
                 }
             }
 
-            surgeTarget = System.Math.Clamp(accelNorm + shiftSurgePulse, -1f, 1f);
+            // Optional direct pedal surge cue so full gas / heavy braking remain tactile even near top speed
+            float pedalSurgeCue = (throttle * 0.28f) - (brake * 0.58f);
+            surgeTarget = System.Math.Clamp(accelNorm + pedalSurgeCue + shiftSurgePulse, -1f, 1f);
 
             // 4. Pitch (Surge + Elevation):
             //    SimHub convention: +Pitch = nose down (braking / downhill), -Pitch = nose up (accel / uphill)
@@ -285,6 +322,8 @@ public sealed class OutRunMvpMotionConditioner
         {
             _hasPrevSample = false;
             _prevSpeed = 0f;
+            _lastAccelNorm = 0f;
+            _timeSinceSpeedDelta = 0f;
             _prevCrashFlag = sample.CrashFlag;
         }
 

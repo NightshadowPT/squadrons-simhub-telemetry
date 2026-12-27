@@ -890,18 +890,18 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.True(File.Exists(manifestPath));
         Assert.True(Directory.Exists(gamesDir));
 
-        // Verify plugin.json version == "3.2.1"
+        // Verify plugin.json version == "3.2.2"
         using (var doc = JsonDocument.Parse(File.ReadAllText(manifestPath)))
         {
             var plugin = doc.RootElement.GetProperty("plugin");
             Assert.Equal("simhub_bridge", plugin.GetProperty("name").GetString());
-            Assert.Equal("3.2.1", plugin.GetProperty("version").GetString());
+            Assert.Equal("3.2.2", plugin.GetProperty("version").GetString());
         }
 
         // Verify exact 9 modular adapters exist and have verified MAME driver tags/outputs
         var expectedAdapters = new Dictionary<string, string[]>
         {
-            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp", "offroad_flag", "crash_flag", "curvature", "slope", "gear_high"],
+            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", "read_port_analog", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp", "offroad_flag", "crash_flag", "curvature", "slope", "gear_high"],
             ["chasehq.lua"]       = [":DSWA", ":STEER", ":STICKX", ":STICKY", "genout5", "genout6", "genout7", "nightstr"],
             ["afterburner.lua"]   = [":mainpcb:ADC0", ":ADC.5", "left_motor_position_nor", "right_motor_position_nor", "crash_lamp", "P1_Gun_Recoil"],
             ["galaxyforce.lua"]   = [":ADC.0", ":ADC.1", ":ADC.2", ":GENERAL", "gforce2"],
@@ -919,7 +919,9 @@ public sealed class MameMultiGenreScalabilityTests
 
         // Audit init.lua + all 9 games/*.lua for zero unverified CPU RAM reads, non-blocking listening socket, & MAME 0.251 compatibility
         string initContent = File.ReadAllText(initPath);
-        Assert.Contains("3.2.1", initContent);
+        Assert.Contains("3.2.2", initContent);
+        Assert.Contains("read_port_analog", initContent);
+        Assert.Contains("analog_reverse", initContent);
         Assert.Contains("emu.file, \"\", 7", initContent);
         Assert.Contains("emu.file, \"rwc\"", initContent);
         Assert.Contains("LISTEN_PORTS", initContent);
@@ -1167,6 +1169,164 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.DoesNotContain("PreviewVoiceActivatedCommand", gameSetupXaml);
         Assert.DoesNotContain("PreviewVoiceDeactivatedCommand", gameSetupXaml);
         Assert.Contains("OutputGateMode", gameSetupXaml);
+
+        // 5. Verify v2.23 top bar cleanup (Game Hook Setup & Test Rig Mode removed from MainWindow top bar)
+        Assert.DoesNotContain("Game Hook Setup", mainWindowXaml);
+        Assert.DoesNotContain("OpenHookSetupCommand", mainWindowXaml);
+        Assert.DoesNotContain("ToggleTestRigModeCommand", mainWindowXaml);
+        Assert.DoesNotContain("TestRigButtonText", mainWindowXaml);
+
+        // 6. Verify Test Rig Mode is integrated directly inside Tab 3 (TuningOutputsView)
+        string tuningXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "Views", "TuningOutputsView.xaml"));
+        Assert.Contains("ToggleTestRigModeCommand", tuningXaml);
+        Assert.Contains("TestRigButtonText", tuningXaml);
+        Assert.Contains("SimulatorManeuvers", tuningXaml);
+        Assert.Contains("ActiveManeuver", tuningXaml);
+
+        // 7. Verify switching games always stops motion cleanly via _engine.BeginStopToFlat()
+        string vmGameSwitch = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "ViewModels", "MainViewModel.GameAndHooks.cs"));
+        Assert.Contains("_engine.BeginStopToFlat()", vmGameSwitch);
+    }
+
+    [Fact]
+    public void MameSplitProfiles_RacingSimagicAndFlightAb9Stecs_ApplyDefaultsAndPreserveSavedSelections()
+    {
+        var racing = GameProfileCatalog.GetById(AppConfig.MameGameId);
+        var flight = GameProfileCatalog.GetById(AppConfig.MameFlightGameId);
+
+        Assert.Equal("mame_arcade_racing", racing.Id);
+        Assert.Equal("mame_arcade_flight", flight.Id);
+        Assert.Equal(GameGenre.ArcadeRacing, racing.Genre);
+        Assert.Equal(GameGenre.CombatJet, flight.Genre);
+        Assert.True(AppConfig.IsMameGameId(racing.Id));
+        Assert.True(AppConfig.IsMameGameId(flight.Id));
+        Assert.False(AppConfig.IsMameGameId("rebel_galaxy_outlaw"));
+
+        // Racing profile targets Simagic Wheel & Pedals; Flight profile targets MOZA AB9 & VKB STECS
+        Assert.Contains("Simagic", racing.HookNotes, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("AB9", flight.HookNotes, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("VKB", flight.HookNotes, StringComparison.OrdinalIgnoreCase);
+
+        // First-time switch to Racing applies Simagic wheel/pedal defaults (2% deadzone, non-inverted pedals)
+        var cfg = new AppConfig();
+        bool racingRestored = cfg.SwitchShipHotasProfile(
+            racing.Id, "OutRun", saveOutgoing: false,
+            genreDefaults: racing.Genre, preferredJoystickIndex: 1);
+        Assert.False(racingRestored);
+        Assert.Equal(0.02f, cfg.Hotas.Deadzone, precision: 3);
+        Assert.False(cfg.Hotas.InvertThrottleAxis);
+        Assert.False(cfg.Hotas.InvertBrakeAxis);
+        Assert.False(cfg.Hotas.InvertRollAxis);
+        Assert.Equal(1, cfg.Hotas.JoystickIndex);
+
+        // Save Racing customizations, switch to Flight (AB9 + VKB STECS defaults), then switch back: saved selection MUST be preserved!
+        cfg.Hotas.Deadzone = 0.07f;
+        cfg.Hotas.JoystickIndex = 3;
+        cfg.SaveActiveShipHotasProfile(racing.Id);
+
+        bool flightRestored = cfg.SwitchShipHotasProfile(
+            flight.Id, "After Burner", saveOutgoing: false,
+            genreDefaults: flight.Genre, preferredJoystickIndex: 2);
+        Assert.False(flightRestored);
+        Assert.Equal(0.05f, cfg.Hotas.Deadzone, precision: 3);
+        Assert.True(cfg.Hotas.InvertThrottleAxis);
+        Assert.Equal(2, cfg.Hotas.JoystickIndex);
+
+        bool racingRestoredSecond = cfg.SwitchShipHotasProfile(
+            racing.Id, "OutRun", saveOutgoing: false,
+            genreDefaults: racing.Genre, preferredJoystickIndex: 0);
+        Assert.True(racingRestoredSecond);
+        Assert.Equal(0.07f, cfg.Hotas.Deadzone, precision: 3);
+        Assert.Equal(3, cfg.Hotas.JoystickIndex);
+    }
+
+    [Fact]
+    public void OutRunConditioner_60HzStreamSampledAt100Hz_ProducesClearlyFeltGasBrakeCornerAndShiftMotion()
+    {
+        var cfg = new OutRunMotionProfileSettings();
+        Assert.InRange(cfg.GlobalGain, 0.35f, 0.40f); // User comfort constraint preserved
+
+        var cond = new OutRunMvpMotionConditioner();
+        float speed = 0f;
+        float peakAccelSurgeMs2 = 0f;
+        float peakAccelPitchDeg = 0f;
+        float peakCornerRollDeg = 0f;
+        float peakCornerSwayMs2 = 0f;
+        float peakBrakeSurgeMs2 = 0f;
+        float peakBrakePitchDeg = 0f;
+
+        // Phase 1: Full throttle acceleration at 60 Hz updates sampled at 100 Hz (40% duplicate ticks!)
+        for (int tick = 0; tick < 150; tick++)
+        {
+            // Advance simulated OutRun 60 Hz frame only on ticks where a new 60 Hz frame arrives (~3 out of 5 ticks)
+            if ((tick * 60) / 100 != ((tick - 1) * 60) / 100 || tick == 0)
+                speed = MathF.Min(1.0f, speed + 0.52f * (1f / 60f));
+
+            var sample = new OutRunMvpRawSample(
+                Speed: speed,
+                Curvature: 0f,
+                Slope: 0f,
+                OffRoadFlag: false,
+                CrashFlag: false,
+                GearHigh: false,
+                InGame: true,
+                Paused: false,
+                Throttle: 1.0f,
+                Brake: 0.0f);
+            var outp = cond.Step(sample, 0.01f, streamFresh: true, settings: cfg);
+            peakAccelSurgeMs2 = MathF.Max(peakAccelSurgeMs2, outp.LocalSurgeMs2);
+            peakAccelPitchDeg = MathF.Min(peakAccelPitchDeg, outp.PitchDegrees);
+        }
+
+        // Phase 2: High-speed right-hand curve
+        for (int tick = 0; tick < 100; tick++)
+        {
+            var sample = new OutRunMvpRawSample(
+                Speed: 0.90f,
+                Curvature: 0.85f,
+                Slope: 0.15f,
+                OffRoadFlag: false,
+                CrashFlag: false,
+                GearHigh: true,
+                InGame: true,
+                Paused: false,
+                Throttle: 1.0f,
+                Brake: 0.0f);
+            var outp = cond.Step(sample, 0.01f, streamFresh: true, settings: cfg);
+            peakCornerRollDeg = MathF.Max(peakCornerRollDeg, MathF.Abs(outp.RollDegrees));
+            peakCornerSwayMs2 = MathF.Max(peakCornerSwayMs2, MathF.Abs(outp.LocalSwayMs2));
+        }
+
+        // Phase 3: Hard braking dive at 60 Hz updates sampled at 100 Hz
+        speed = 0.90f;
+        for (int tick = 0; tick < 80; tick++)
+        {
+            if ((tick * 60) / 100 != ((tick - 1) * 60) / 100)
+                speed = MathF.Max(0.10f, speed - 0.80f * (1f / 60f));
+
+            var sample = new OutRunMvpRawSample(
+                Speed: speed,
+                Curvature: 0f,
+                Slope: 0f,
+                OffRoadFlag: false,
+                CrashFlag: false,
+                GearHigh: true,
+                InGame: true,
+                Paused: false,
+                Throttle: 0.0f,
+                Brake: 1.0f);
+            var outp = cond.Step(sample, 0.01f, streamFresh: true, settings: cfg);
+            peakBrakeSurgeMs2 = MathF.Min(peakBrakeSurgeMs2, outp.LocalSurgeMs2);
+            peakBrakePitchDeg = MathF.Max(peakBrakePitchDeg, outp.PitchDegrees);
+        }
+
+        // SimHub convention: -Pitch = nose-up squat on gas, +Pitch = nose-down dive on brake
+        Assert.True(peakAccelSurgeMs2 > 3.5f, $"Expected strong gas acceleration surge (>3.5 m/s^2), got {peakAccelSurgeMs2:F2}");
+        Assert.True(peakAccelPitchDeg < -2.5f, $"Expected clear nose-up gas squat pitch (<-2.5 deg), got {peakAccelPitchDeg:F2}");
+        Assert.True(peakCornerRollDeg > 7.5f, $"Expected clearly felt corner roll (>7.5 deg), got {peakCornerRollDeg:F2}");
+        Assert.True(peakCornerSwayMs2 > 6.5f, $"Expected clearly felt corner sway (>6.5 m/s^2), got {peakCornerSwayMs2:F2}");
+        Assert.True(peakBrakeSurgeMs2 < -4.5f, $"Expected strong braking dive surge (<-4.5 m/s^2), got {peakBrakeSurgeMs2:F2}");
+        Assert.True(peakBrakePitchDeg > 3.0f, $"Expected clear nose-down braking pitch (>3.0 deg), got {peakBrakePitchDeg:F2}");
     }
 
     private static bool TryReadJpegDimensions(byte[] data, out int width, out int height)

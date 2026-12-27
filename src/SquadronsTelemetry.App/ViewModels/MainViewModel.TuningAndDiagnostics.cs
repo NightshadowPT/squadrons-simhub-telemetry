@@ -463,9 +463,10 @@ public sealed partial class MainViewModel
 
     private void RefreshFfbDevices()
     {
-        string current = string.IsNullOrWhiteSpace(Config.StickFfb.PreferredDeviceName)
-            ? StickFfbSettings.AutoDetectDeviceLabel
-            : Config.StickFfb.PreferredDeviceName;
+        if (string.IsNullOrWhiteSpace(Config.StickFfb.PreferredDeviceName))
+            Config.StickFfb.PreferredDeviceName = StickFfbSettings.AutoDetectDeviceLabel;
+
+        string current = Config.StickFfb.PreferredDeviceName;
 
         DetectedFfbDevices.Clear();
         foreach (string dev in _stickFfbService.EnumerateFfbDevices())

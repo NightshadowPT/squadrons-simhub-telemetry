@@ -668,7 +668,9 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             CrashFlag: pkt.CrashFlag,
             GearHigh: pkt.GearHigh,
             InGame: pkt.InGame,
-            Paused: pkt.Paused);
+            Paused: pkt.Paused,
+            Throttle: pkt.Throttle,
+            Brake: pkt.Brake);
 
         OutRunMvpConditionedOutput conditioned = _outrunConditioner.Step(rawSample, dt, streamFresh, cfg);
         lock (_sync)

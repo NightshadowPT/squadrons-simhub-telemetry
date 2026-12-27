@@ -1070,14 +1070,14 @@ public sealed class OutRunMotionProfileSettings : System.ComponentModel.INotifyP
     private float _globalGain = 0.38f;
 
     // Physical axis scaling at normalized +/-1.0 (before GlobalGain = 0.38 and TelemetryEngine MasterGain = 0.70)
-    private float _maxRollDeg = 24.0f;
-    private float _maxPitchDeg = 18.0f;
-    private float _maxSwayG = 2.00f;
-    private float _maxSurgeG = 1.90f;
-    private float _maxHeaveG = 1.40f;
-    private float _surgePitchWeight = 0.72f;
+    private float _maxRollDeg = 32.0f;
+    private float _maxPitchDeg = 26.0f;
+    private float _maxSwayG = 2.80f;
+    private float _maxSurgeG = 2.60f;
+    private float _maxHeaveG = 2.00f;
+    private float _surgePitchWeight = 0.78f;
     private float _slopePitchWeight = 0.45f;
-    private float _accelNormDivisor = 0.85f;
+    private float _accelNormDivisor = 0.50f;
 
     // Exponential low-pass smoothing alphas (referenced to 60 Hz, dt-compensated)
     private float _rollSmoothingAlpha = 0.18f;
@@ -1391,6 +1391,11 @@ public sealed class AppConfig
     /// </summary>
     public Dictionary<string, string> PerGameLastShipPreset { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Remembers the last selected Test Rig Simulator maneuver per game (falls back to genre default when not set).
+    /// </summary>
+    public Dictionary<string, SimulatorManeuver> PerGameLastManeuver { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public SimHubOutputSettings SimHub { get; set; } = new();
     public MotionTuningSettings Tuning { get; set; } = new();
     public PointerChainProfile MemoryProfile { get; set; } = new();
@@ -1407,6 +1412,57 @@ public sealed class AppConfig
     };
 
     public const string MameGameId = "mame_arcade_racing";
+    public const string MameFlightGameId = "mame_arcade_flight";
+
+    public static bool IsMameGameId(string? gameId) =>
+        !string.IsNullOrWhiteSpace(gameId) &&
+        (gameId.Equals(MameGameId, StringComparison.OrdinalIgnoreCase) ||
+         gameId.Equals(MameFlightGameId, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Applies tailored controller &amp; FFB defaults for a first-time game profile (only when no saved
+    /// per-game selection exists yet): Racing profiles cater to Simagic Wheel &amp; Pedals; Flight/Space
+    /// profiles cater to MOZA AB9 Stick &amp; VKB STECS Throttle.
+    /// </summary>
+    public static void ApplyGenreControllerDefaults(
+        HotasBindingSettings hotas,
+        StickFfbSettings? stickFfb,
+        GameGenre genre,
+        bool? defaultInvertPitch = null,
+        bool? defaultInvertRoll = null)
+    {
+        if (genre.IsGroundVehicle())
+        {
+            // Simagic Wheel & Pedals defaults: tight 2% deadzone, non-inverted pedals/wheel, Stick FFB off while racing
+            hotas.RollAxis = 0;      // Steering Wheel X
+            hotas.ThrottleAxis = 2;  // Gas Pedal Z
+            hotas.BrakeAxis = 4;     // Brake Pedal U
+            hotas.Deadzone = 0.02f;
+            hotas.InvertPitchAxis = defaultInvertPitch ?? false;
+            hotas.InvertRollAxis = defaultInvertRoll ?? false;
+            hotas.InvertThrottleAxis = false;
+            hotas.InvertBrakeAxis = false;
+            if (stickFfb != null)
+                stickFfb.Enabled = false;
+        }
+        else
+        {
+            // MOZA AB9 & VKB STECS defaults: flight stick axes, inverted throttle lever, Direct Stick Cueing, AB9 FFB enabled
+            hotas.PitchAxis = 1;
+            hotas.RollAxis = 0;
+            hotas.YawAxis = 3;
+            hotas.ThrottleAxis = 2;
+            hotas.BrakeAxis = 4;
+            hotas.Deadzone = 0.05f;
+            hotas.UseDirectStickCueing = true;
+            hotas.InvertPitchAxis = defaultInvertPitch ?? false;
+            hotas.InvertRollAxis = defaultInvertRoll ?? false;
+            hotas.InvertThrottleAxis = true;
+            hotas.InvertBrakeAxis = false;
+            if (stickFfb != null)
+                stickFfb.Enabled = true;
+        }
+    }
 
     public static string BuildShipProfileKey(string gameId, string shipPresetName) =>
         $"{(gameId ?? string.Empty).Trim()}::{(shipPresetName ?? string.Empty).Trim()}";
@@ -1690,7 +1746,9 @@ public sealed class AppConfig
         string targetShipPresetName,
         bool saveOutgoing = true,
         bool? defaultInvertPitch = null,
-        bool? defaultInvertRoll = null)
+        bool? defaultInvertRoll = null,
+        GameGenre? genreDefaults = null,
+        int? preferredJoystickIndex = null)
     {
         if (string.IsNullOrWhiteSpace(gameId) || string.IsNullOrWhiteSpace(targetShipPresetName))
             return false;
@@ -1708,12 +1766,21 @@ public sealed class AppConfig
             return true;
         }
 
-        // Brand-new ship: keep hardware axes/buttons/device, apply game-specific default pitch/roll invert if specified
+        // Brand-new profile (no prior saved selection): apply genre-tailored defaults (Simagic vs MOZA AB9/VKB STECS)
         Hotas.ShipPresetName = targetShipPresetName;
-        if (defaultInvertPitch.HasValue)
-            Hotas.InvertPitchAxis = defaultInvertPitch.Value;
-        if (defaultInvertRoll.HasValue)
-            Hotas.InvertRollAxis = defaultInvertRoll.Value;
+        if (genreDefaults.HasValue)
+        {
+            ApplyGenreControllerDefaults(Hotas, stickFfb: null, genreDefaults.Value, defaultInvertPitch, defaultInvertRoll);
+            if (preferredJoystickIndex.HasValue && preferredJoystickIndex.Value >= 0)
+                Hotas.JoystickIndex = preferredJoystickIndex.Value;
+        }
+        else
+        {
+            if (defaultInvertPitch.HasValue)
+                Hotas.InvertPitchAxis = defaultInvertPitch.Value;
+            if (defaultInvertRoll.HasValue)
+                Hotas.InvertRollAxis = defaultInvertRoll.Value;
+        }
         SaveActiveShipHotasProfile(gameId);
         return false;
     }

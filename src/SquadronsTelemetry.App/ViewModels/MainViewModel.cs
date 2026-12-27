@@ -139,17 +139,21 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.SimHub.DefinitionFilePath = SimHubInstallerService.ResolveCurrentBundledSimDefPath(Config.SimHub.DefinitionFilePath);
         LoadSignaturesFromSimDef();
 
-        // Resolve saved game profile, restore its last ship & per-ship joystick profile
+        // Resolve saved game profile (defaults cleanly to Profiles[0] if unknown)
         _selectedGameProfile = GameProfileCatalog.GetById(Config.ActiveGameId);
         Config.ActiveGameId = _selectedGameProfile.Id;
         _activeTuningProfileKey = _selectedGameProfile.Id;
-        if (_selectedGameProfile.Id == AppConfig.MameGameId && Config.PerGameTuningProfiles.ContainsKey(AppConfig.MameGameId))
+        if (AppConfig.IsMameGameId(_selectedGameProfile.Id) && Config.PerGameTuningProfiles.ContainsKey(_selectedGameProfile.Id))
         {
-            // Restore saved base MAME tuning so a prior session's per-ROM tuning cannot overwrite base defaults
-            Config.SwitchGameTuningProfile(string.Empty, AppConfig.MameGameId, saveOutgoing: false);
+            // Restore saved base MAME profile tuning so a prior session's per-ROM tuning cannot overwrite base defaults
+            Config.SwitchGameTuningProfile(string.Empty, _selectedGameProfile.Id, saveOutgoing: false);
+        }
+        else if (!Config.PerGameTuningProfiles.ContainsKey(_selectedGameProfile.Id))
+        {
+            // First launch on a new profile: ensure Stick FFB matches genre (off for Simagic racing, on for MOZA AB9 flight)
+            Config.StickFfb.Enabled = !_selectedGameProfile.Genre.IsGroundVehicle();
         }
         _prevEffectiveGenre = _selectedGameProfile.Genre;
-        RefreshVehiclePresetsForProfile(_selectedGameProfile, preserveExistingIfValid: true);
         _tuningAutosaveStatus = $"Per-Game Tuning Auto-Save: Active ({_selectedGameProfile.DisplayName})";
 
         TelemetrySourceMode initialGameMode = ResolveModeForGame(_selectedGameProfile);
@@ -171,9 +175,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _mameSource = new MameTcpBridgeSource(() => Config.Hooks);
         _externalUdpSource = new ExternalHookUdpSource(() => Config.Hooks, () => _selectedGameProfile);
 
-        // Match default test maneuver to the loaded game genre
-        if (_selectedGameProfile.Genre.IsGroundVehicle())
-            _simSource.ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
+        // Restore saved controller profile or initialize genre-tailored defaults (Simagic vs MOZA AB9/VKB STECS)
+        RefreshVehiclePresetsForProfile(_selectedGameProfile, preserveExistingIfValid: true);
+        EnsureRequiredDefaultsPopulated(_selectedGameProfile);
+
+        // Restore last Test Rig maneuver for this game, or default cleanly to its genre
+        _simSource.ActiveManeuver = ResolveManeuverForGame(_selectedGameProfile);
 
         // HIGH-3 fix: attach modifier-agnostic hardware F12 E-STOP + per-game Manual Motion Toggle hotkey monitors
         _engine = new TelemetryEngine(
@@ -310,7 +317,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.22.0-alpha.1";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.23.0-alpha.1";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -1065,10 +1072,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             else if (!string.Equals(runningGameId, _lastAutoDetectedGameId, StringComparison.OrdinalIgnoreCase))
             {
                 _lastAutoDetectedGameId = runningGameId;
-                if (!string.Equals(_selectedGameProfile.Id, runningGameId, StringComparison.OrdinalIgnoreCase))
+                bool alreadyInMatchingMameProfile = AppConfig.IsMameGameId(runningGameId) && AppConfig.IsMameGameId(_selectedGameProfile.Id);
+                if (!alreadyInMatchingMameProfile &&
+                    !string.Equals(_selectedGameProfile.Id, runningGameId, StringComparison.OrdinalIgnoreCase))
                 {
                     SelectedGameProfile = GameProfileCatalog.GetById(runningGameId);
-                    SaveBanner = $"Auto-detected running game: {_selectedGameProfile.DisplayName}";
+                    SaveBanner = $"Auto-detected running game: {_selectedGameProfile.DisplayName} (motion safely stopped)";
                 }
             }
         }

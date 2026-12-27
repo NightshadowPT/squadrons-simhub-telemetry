@@ -1,5 +1,5 @@
 -- ============================================================================
--- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.2.1)
+-- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.2.2)
 -- Works on stock MAME (0.240 - 0.290+, Windows & Linux) with zero patches or DLLs.
 -- Streams 60 Hz v3 multi-genre JSON telemetry over a 100% NON-BLOCKING local TCP
 -- listening socket (127.0.0.1:20791-20794) so MAME NEVER hangs or stutters even when
@@ -19,7 +19,7 @@
 
 local exports = {
     name = "simhub_bridge",
-    version = "3.2.1",
+    version = "3.2.2",
     description = "Streams MAME multi-genre arcade telemetry to Motion Forge",
     license = "MIT",
     author = "Motion Forge",
@@ -604,16 +604,24 @@ function simhub_bridge.startplugin()
                 port = field.port
                 has_port_read = true
             end
+        end)
+        pcall(function()
             if type(field.mask) == "number" and field.mask > 0 then
                 mask = math.floor(field.mask)
             end
+        end)
+        pcall(function()
             if type(field.minvalue) == "number" then
                 minv = field.minvalue
             end
             if type(field.maxvalue) == "number" then
                 maxv = field.maxvalue
             end
-            is_rev = (field.reverse == true or field.is_reversed == true)
+        end)
+        pcall(function()
+            is_rev = (field.analog_reverse == true or field.reverse == true or field.is_reversed == true)
+        end)
+        pcall(function()
             local defv = field.defvalue
             if type(defv) == "number" and ((math.floor(defv) & mask) ~= 0) then
                 active_low = true
@@ -641,6 +649,34 @@ function simhub_bridge.startplugin()
         }
         field_meta_cache[field] = meta
         return meta
+    end
+
+    -- Direct port-level analog reader (bypasses port.fields / field.port completely; uses the exact same
+    -- ctx.port(tag):read() path verified across MAME 0.240 - 0.290+).
+    function ctx.read_port_analog(tag, centered, default_min, default_max, reversed, mask)
+        local raw_val = ctx.read_port_raw(tag)
+        if raw_val == nil then return nil end
+
+        local m = (type(mask) == "number" and mask > 0) and math.floor(mask) or 0xFF
+        local shift = 0
+        local tmp = m
+        while (tmp & 1) == 0 and shift < 32 do
+            tmp = tmp >> 1
+            shift = shift + 1
+        end
+        local raw = (raw_val & m) >> shift
+        local minv = (type(default_min) == "number") and default_min or 0
+        local maxv = (type(default_max) == "number" and default_max > minv) and default_max or (m >> shift)
+        if maxv <= minv then maxv = minv + 255 end
+
+        local norm = clamp((raw - minv) / (maxv - minv), 0.0, 1.0)
+        if reversed == true then
+            norm = 1.0 - norm
+        end
+        if centered then
+            return (norm * 2.0) - 1.0
+        end
+        return norm
     end
 
     -- Hardened zero-allocation analog ioport reader across MAME 0.240 - 0.290+:

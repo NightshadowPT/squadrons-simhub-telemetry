@@ -20,6 +20,10 @@ function adapter.discover(ctx)
     local is_turbo = ctx.starts_with(ctx.rom, "toutrun")
     local st = {
         is_turbo = is_turbo,
+        has_steer = ctx.port(":ADC.0") ~= nil,
+        has_gas = ctx.port(":ADC.1") ~= nil,
+        has_brake = ctx.port(":ADC.2") ~= nil,
+        has_bank_pos = ctx.port(":ADC.3") ~= nil,
         f_steer = ctx.field_first(":ADC.0"),
         f_gas = ctx.field_first(":ADC.1"),
         f_brake = ctx.field_first(":ADC.2"),
@@ -34,11 +38,11 @@ function adapter.discover(ctx)
     }
 
     local bound = {}
-    if st.f_steer then table.insert(bound, "steer") end
-    if st.f_gas then table.insert(bound, "gas") end
-    if st.f_brake then table.insert(bound, "brake") end
+    if st.has_steer or st.f_steer then table.insert(bound, "steer") end
+    if st.has_gas or st.f_gas then table.insert(bound, "gas") end
+    if st.has_brake or st.f_brake then table.insert(bound, "brake") end
     if st.has_service then table.insert(bound, "gear(tog)") end
-    if st.f_bank_pos then table.insert(bound, "bank_pos") end
+    if st.has_bank_pos or st.f_bank_pos then table.insert(bound, "bank_pos") end
     if is_turbo and st.has_service then table.insert(bound, "turbo") end
     st.inputs = (#bound > 0) and table.concat(bound, "+") or "none"
 
@@ -46,11 +50,15 @@ function adapter.discover(ctx)
 end
 
 function adapter.sample(ctx, st)
-    local steer_raw = ctx.read_analog(st.f_steer, true, 0x20, 0xE0, false)
-    st.smooth_steer = st.smooth_steer + (steer_raw - st.smooth_steer) * 0.35
+    -- Direct port-level ADC reads (exact same ctx.port(tag):read() path as :SERVICE, zero dependency on port.fields)
+    local steer_raw = (ctx.read_port_analog and ctx.read_port_analog(":ADC.0", true, 0x20, 0xE0, false, 0xFF))
+        or ctx.read_analog(st.f_steer, true, 0x20, 0xE0, false)
+    st.smooth_steer = st.smooth_steer + (steer_raw - st.smooth_steer) * 0.40
 
-    local gas = ctx.read_analog(st.f_gas, false, 0, 255, false)
-    local brake = ctx.read_analog(st.f_brake, false, 0, 255, false)
+    local gas = (ctx.read_port_analog and ctx.read_port_analog(":ADC.1", false, 0, 255, false, 0xFF))
+        or ctx.read_analog(st.f_gas, false, 0, 255, false)
+    local brake = (ctx.read_port_analog and ctx.read_port_analog(":ADC.2", false, 0, 255, false, 0xFF))
+        or ctx.read_analog(st.f_brake, false, 0, 255, false)
 
     -- Brake lamp fallback (e.g. digital brake mapping or ROM brake state)
     local brake_lamp = ctx.output("Brake_lamp")
@@ -75,8 +83,9 @@ function adapter.sample(ctx, st)
         bank_curve = mag * sign * 0.70
     end
 
-    if st.f_bank_pos then
-        local bank_pos = ctx.read_analog(st.f_bank_pos, true, 0x20, 0xE0, false)
+    if st.has_bank_pos or st.f_bank_pos then
+        local bank_pos = (ctx.read_port_analog and ctx.read_port_analog(":ADC.3", true, 0x20, 0xE0, false, 0xFF))
+            or ctx.read_analog(st.f_bank_pos, true, 0x20, 0xE0, false)
         st.smooth_bank_pos = st.smooth_bank_pos + (bank_pos - st.smooth_bank_pos) * 0.30
     else
         st.smooth_bank_pos = 0.0
@@ -99,8 +108,8 @@ function adapter.sample(ctx, st)
     -- Speed kinematics tuned for OutRun Low (~180 km/h) / High (~293 km/h) & Turbo OutRun boost
     local dt = ctx.dt
     local max_for_gear = (gear_num == 1) and 0.62 or (turbo and 1.12 or 1.0)
-    local accel = gas * ((gear_num == 1) and 0.42 or 0.28) + (turbo and 0.22 or 0.0)
-    local decel = brake * 0.78 + 0.09 * st.speed_norm
+    local accel = gas * ((gear_num == 1) and 0.52 or 0.36) + (turbo and 0.25 or 0.0)
+    local decel = brake * 0.85 + 0.09 * st.speed_norm
     st.speed_norm = st.speed_norm + (accel - decel) * dt
     if st.speed_norm > max_for_gear then
         st.speed_norm = st.speed_norm - (st.speed_norm - max_for_gear) * 2.5 * dt

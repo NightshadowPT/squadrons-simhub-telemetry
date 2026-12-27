@@ -198,6 +198,53 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         return list;
     }
 
+    /// <summary>
+    /// Finds the best matching WinMM joystick index for the given genre when no saved selection exists yet:
+    /// prefers Simagic / steering wheels / pedals for Racing games and MOZA AB9 / VKB STECS / flight sticks for Flight games.
+    /// </summary>
+    public int FindPreferredWinMmJoystickIndex(bool isRacing)
+    {
+        string[] keywords = isRacing
+            ? ["simagic", "alpha", "wheel", "pedal", "p1000", "p2000", "fanatec", "moza r", "g29", "g920", "g923", "t300", "thrustmaster"]
+            : ["ab9", "moza", "vkb", "stecs", "gladiator", "gunfighter", "virpil", "winwing", "warthog", "hotas", "stick", "flight"];
+
+        try
+        {
+            uint max = System.Math.Min(joyGetNumDevs(), 16u);
+            var info = new JOYINFOEX
+            {
+                dwSize = (uint)Marshal.SizeOf<JOYINFOEX>(),
+                dwFlags = JOY_RETURNALL
+            };
+
+            int firstConnected = -1;
+            for (uint i = 0; i < max; i++)
+            {
+                if (joyGetPosEx(i, ref info) != JOYERR_NOERROR)
+                    continue;
+
+                if (firstConnected < 0)
+                    firstConnected = (int)i;
+
+                if (joyGetDevCapsW(i, out var caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR &&
+                    !string.IsNullOrWhiteSpace(caps.szPname))
+                {
+                    foreach (string kw in keywords)
+                    {
+                        if (caps.szPname.Contains(kw, StringComparison.OrdinalIgnoreCase))
+                            return (int)i;
+                    }
+                }
+            }
+
+            return firstConnected >= 0 ? firstConnected : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     public FlightControlInput ReadInput(HotasBindingSettings bindings)
     {
         // Always poll DirectInput8 multi-device hub (covers VKB STECS 128 buttons, MOZA AB9, button boxes, etc.)

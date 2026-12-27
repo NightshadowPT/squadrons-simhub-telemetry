@@ -28,26 +28,91 @@
                         </StackPanel>
                     </DockPanel>
 
-                    <!-- Compact Inline Effect Test Bench (triggers Motion + Stick FFB + ButtKicker live) -->
-                    <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="8,5">
-                        <DockPanel>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
-                                        Visibility="{Binding IsInlineTestActive, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="{Binding ActiveTestBurstText, StringFormat='RUNNING: {0}'}"
-                                           FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#4ADE80"
-                                           VerticalAlignment="Center" Margin="8,0,6,0"/>
-                                <Button Content="Stop" Command="{Binding CancelTestBurstCommand}" Padding="8,2" FontSize="10"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="INLINE EFFECT TESTS:" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <Button Content="Test: Engine Sweep" Command="{Binding TestEngineSweepCommand}" Padding="8,3" FontSize="10" Margin="0,0,5,0"/>
-                                <Button Content="Test: Gun Burst" Command="{Binding TestGunBurstCommand}" Padding="8,3" FontSize="10" Margin="0,0,5,0"/>
-                                <Button Content="Test: Missile" Command="{Binding TestMissileLaunchCommand}" Padding="8,3" FontSize="10" Margin="0,0,5,0"/>
-                                <Button Content="Test: Afterburner" Command="{Binding TestAfterburnerBurstCommand}" Padding="8,3" FontSize="10" Margin="0,0,5,0"/>
-                                <Button Content="Test: Drift / Skid" Command="{Binding TestDriftSkidBurstCommand}" Padding="8,3" FontSize="10" Margin="0,0,5,0"/>
-                                <Button Content="Test: Hit Impact" Command="{Binding TestHitImpactCommand}" Padding="8,3" FontSize="10"/>
-                            </StackPanel>
-                        </DockPanel>
+                    <!-- Unified Test Bench: Test Rig Mode + Inline Effect Tests (Motion + Stick FFB + ButtKicker) -->
+                    <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="8,6">
+                        <StackPanel>
+                            <DockPanel>
+                                <!-- Integrated Test Rig Mode Toggle Button -->
+                                <Button DockPanel.Dock="Left"
+                                        Content="{Binding TestRigButtonText}"
+                                        Command="{Binding ToggleTestRigModeCommand}"
+                                        MinWidth="128" Padding="10,4" FontSize="10" FontWeight="Bold"
+                                        Margin="0,0,10,0" VerticalAlignment="Center"
+                                        ToolTip="Toggle synthetic Test Rig maneuvers starting from a strictly flat platform (crossfades smoothly between maneuvers).">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                            <Setter Property="Background" Value="#1B2A3E"/>
+                                            <Setter Property="BorderBrush" Value="#2F4663"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsTestRigMode}" Value="True">
+                                                    <Setter Property="Background" Value="#B45309"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                    <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                            Visibility="{Binding IsInlineTestActive, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{Binding ActiveTestBurstText, StringFormat='RUNNING: {0}'}"
+                                               FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#4ADE80"
+                                               VerticalAlignment="Center" Margin="8,0,6,0"/>
+                                    <Button Content="Stop" Command="{Binding CancelTestBurstCommand}" Padding="8,2" FontSize="10"/>
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="EFFECT TESTS:" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <Button Content="Engine Sweep" Command="{Binding TestEngineSweepCommand}" Padding="8,3" FontSize="10" Margin="0,0,5,0"/>
+                                    <Button Content="Gun Burst" Command="{Binding TestGunBurstCommand}" Padding="8,3" FontSize="10" Margin="0,0,5,0"/>
+                                    <Button Content="Missile" Command="{Binding TestMissileLaunchCommand}" Padding="8,3" FontSize="10" Margin="0,0,5,0"/>
+                                    <Button Content="Afterburner" Command="{Binding TestAfterburnerBurstCommand}" Padding="8,3" FontSize="10" Margin="0,0,5,0"/>
+                                    <Button Content="Drift / Skid" Command="{Binding TestDriftSkidBurstCommand}" Padding="8,3" FontSize="10" Margin="0,0,5,0"/>
+                                    <Button Content="Hit Impact" Command="{Binding TestHitImpactCommand}" Padding="8,3" FontSize="10"/>
+                                </StackPanel>
+                            </DockPanel>
+
+                            <!-- Integrated Test Rig Mode Maneuver Drawer (visible when Test Rig Mode is ON) -->
+                            <Border Background="#111A28" BorderBrush="{StaticResource AccentAmberBrush}" BorderThickness="1" CornerRadius="5" Padding="9,7" Margin="0,7,0,0"
+                                    Visibility="{Binding IsTestRigMode, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <TextBlock Text="TEST RIG MANEUVER:" Foreground="{StaticResource AccentAmberBrush}" FontWeight="Bold" FontSize="10" VerticalAlignment="Center"/>
+                                        <ComboBox Width="205" Margin="10,0,0,0" ItemsSource="{Binding SimulatorManeuvers}" SelectedItem="{Binding ActiveManeuver}"/>
+                                        <TextBlock Text="Starts strictly flat and crossfades smoothly between maneuvers."
+                                                   Style="{StaticResource MutedLabel}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                    </DockPanel>
+
+                                    <UniformGrid Columns="3" Visibility="{Binding IsManualSimMode, Converter={StaticResource BoolToVis}}" Margin="0,8,0,0">
+                                        <StackPanel Margin="0,0,10,4">
+                                            <TextBlock Text="{Binding ManualPitch, StringFormat='Pitch: {0:+0;-0;0}°'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="-60" Maximum="60" Value="{Binding ManualPitch}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,4">
+                                            <TextBlock Text="{Binding ManualRoll, StringFormat='Roll: {0:+0;-0;0}°'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="-80" Maximum="80" Value="{Binding ManualRoll}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,0,4">
+                                            <TextBlock Text="{Binding ManualSurgeG, StringFormat='Surge: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualSurgeG}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,0">
+                                            <TextBlock Text="{Binding ManualSwayG, StringFormat='Sway: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualSwayG}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,0">
+                                            <TextBlock Text="{Binding ManualHeaveG, StringFormat='Heave: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
+                                            <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualHeaveG}"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <CheckBox Content="Boost" IsChecked="{Binding ManualBoost}" Margin="0,0,14,0"/>
+                                            <CheckBox Content="Weapons" IsChecked="{Binding ManualWeapons}"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                     </Border>
                 </StackPanel>
             </Border>

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using SquadronsTelemetry.Core;
 using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Core.Sources;
 using SquadronsTelemetry.Windows.Memory;
@@ -26,10 +27,34 @@ public sealed partial class MainViewModel
             if (value == null || _selectedGameProfile.Id == value.Id)
                 return;
 
+            // Safety: ALWAYS stop motion cleanly (smooth park-to-flat -> Safe Standby) whenever the active game changes!
+            bool stoppedMotionOnSwitch = false;
+            if (_engine.OutputState == TelemetryOutputState.Transmitting)
+            {
+                _engine.BeginStopToFlat();
+                stoppedMotionOnSwitch = true;
+                OnPropertyChanged(nameof(OutputEnabled));
+                OnPropertyChanged(nameof(IsOutputTransmitting));
+                OnPropertyChanged(nameof(IsOutputStopping));
+                OnPropertyChanged(nameof(OutputButtonText));
+                OnPropertyChanged(nameof(SafetyStatusText));
+                OnPropertyChanged(nameof(OutputGatePillState));
+                OnPropertyChanged(nameof(OutputGatePillText));
+                OnPropertyChanged(nameof(OutputGateLiveReadout));
+                OnPropertyChanged(nameof(OutputGateStateLevel));
+            }
+            if (_isTestRigMode)
+            {
+                _isTestRigMode = false;
+                OnPropertyChanged(nameof(IsTestRigMode));
+                OnPropertyChanged(nameof(TestRigButtonText));
+                OnPropertyChanged(nameof(IsManualSimMode));
+            }
+
             string outgoingGameId = _selectedGameProfile.Id;
             string outgoingTuningKey = GetActiveTuningProfileKey();
 
-            // Save outgoing game's active ship joystick profile before switching games
+            // Save outgoing game's active controller profile before switching games
             Config.SaveActiveShipHotasProfile(outgoingGameId);
 
             // Switch per-game (or outgoing per-ROM MAME) Motion, Stick FFB, and Impact tuning cleanly
@@ -40,11 +65,13 @@ public sealed partial class MainViewModel
                 restoredTuning = Config.SwitchGameTuningProfile(outgoingTuningKey, value.Id, saveOutgoing: true);
                 if (!restoredTuning)
                 {
-                    // Apply genre-appropriate safety limits for first-time visit to this game
+                    // Apply genre-appropriate safety & hardware defaults for first-time visit to this game
+                    // (Racing -> Simagic Wheel/Pedals with AB9 Stick FFB off; Flight -> MOZA AB9 + VKB STECS with AB9 FFB on)
                     Config.Tuning.UseSpaceRollFolding = value.UseSpaceRollFolding;
                     Config.Tuning.MaxPitchAngleDeg = value.DefaultMaxPitchDeg;
                     Config.Tuning.MaxRollAngleDeg = value.DefaultMaxRollDeg;
                     Config.Tuning.MaxGForceClamp = value.DefaultMaxGClamp;
+                    Config.StickFfb.Enabled = !value.Genre.IsGroundVehicle();
                 }
             }
             finally
@@ -65,8 +92,9 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(ManualMotionStatusBadgeText));
             OnPropertyChanged(nameof(ManualMotionStatusLevel));
 
-            // Update vehicle presets & restore last-flown ship + per-ship joystick profile for this game
+            // Restore last saved controller profile or initialize tailored Simagic / MOZA AB9+VKB STECS defaults
             RefreshVehiclePresetsForProfile(value, preserveExistingIfValid: false);
+            EnsureRequiredDefaultsPopulated(value);
 
             // Populate memory profile defaults for this game
             Config.MemoryProfile.Name = value.DisplayName;
@@ -78,24 +106,15 @@ public sealed partial class MainViewModel
             Config.MemoryProfile.DirectMatrixAddressHex = string.Empty;
             _memorySource.ForceReResolve();
 
-            // 1:1 tie: automatically activate this game's primary/saved hook!
+            // 1:1 tie: restore last connection option for this game or default to RecommendedSource
             TelemetrySourceMode gameMode = ResolveModeForGame(value);
             _selectedConnectionOption = value.GetOptionOrDefault(gameMode);
 
             if (!_isTestRigMode)
                 _engine.SetActiveSource(_selectedConnectionOption.Mode);
 
-            // Keep Test Rig maneuver aligned to the new game's genre (smooth cosine crossfade)
-            if (value.Genre.IsGroundVehicle() &&
-                ActiveManeuver is not (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble or SimulatorManeuver.ManualSliders))
-            {
-                ActiveManeuver = SimulatorManeuver.ArcadeCircuit;
-            }
-            else if (!value.Genre.IsGroundVehicle() &&
-                     ActiveManeuver is (SimulatorManeuver.ArcadeCircuit or SimulatorManeuver.HighSpeedSkid or SimulatorManeuver.OffRoadRumble))
-            {
-                ActiveManeuver = SimulatorManeuver.DogfightOrbit;
-            }
+            // Restore last Test Rig maneuver for this game, or default cleanly to its genre
+            ActiveManeuver = ResolveManeuverForGame(value);
 
             _flightModelSource.ResetFlightState();
             _engine.ImpactDetector.Screen.ResetShieldTracker();
@@ -107,7 +126,7 @@ public sealed partial class MainViewModel
                 ? $"Loaded saved tuning profile for {value.DisplayName}"
                 : $"Per-Game Tuning Auto-Save: Active ({value.DisplayName})";
 
-            // If switching to MAME while a ROM is already connected over TCP, immediately load that ROM's per-ROM profile
+            // If switching to a MAME profile while a ROM is already connected over TCP, immediately load that ROM's per-ROM profile
             SyncActiveMameRomTuningIfChanged();
 
             OnPropertyChanged();
@@ -122,7 +141,9 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(ControlsPillText));
             NotifyContextAwarePanelsAndLabels();
             OnPropertyChanged(nameof(Config));
-            SaveBanner = $"Active Game: {value.DisplayName} → {_selectedConnectionOption.DisplayName}";
+            SaveBanner = stoppedMotionOnSwitch
+                ? $"Switched to {value.DisplayName} — Motion safely stopped to flat"
+                : $"Active Game: {value.DisplayName} → {_selectedConnectionOption.DisplayName}";
         }
     }
 
@@ -149,8 +170,8 @@ public sealed partial class MainViewModel
                 OnPropertyChanged(nameof(IsManualSimMode));
             }
 
-            // When leaving MameTcpHook while on a per-ROM profile, cleanly save it and restore the base MAME profile
-            if (_selectedGameProfile.Id == AppConfig.MameGameId &&
+            // When leaving MameTcpHook while on a per-ROM profile, cleanly save it and restore the active MAME profile
+            if (AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
                 previousMode == TelemetrySourceMode.MameTcpHook &&
                 value.Mode != TelemetrySourceMode.MameTcpHook &&
                 AppConfig.TryParseMameRomProfileKey(_activeTuningProfileKey, out _))
@@ -158,13 +179,13 @@ public sealed partial class MainViewModel
                 _suppressTuningAutosave = true;
                 try
                 {
-                    Config.SwitchGameTuningProfile(_activeTuningProfileKey, AppConfig.MameGameId, saveOutgoing: true);
+                    Config.SwitchGameTuningProfile(_activeTuningProfileKey, _selectedGameProfile.Id, saveOutgoing: true);
                 }
                 finally
                 {
                     _suppressTuningAutosave = false;
                 }
-                _activeTuningProfileKey = AppConfig.MameGameId;
+                _activeTuningProfileKey = _selectedGameProfile.Id;
                 _activeMameRomFamily = string.Empty;
                 FlushAutosaveNow();
                 OnPropertyChanged(nameof(Config));
@@ -172,7 +193,7 @@ public sealed partial class MainViewModel
 
             _engine.SetActiveSource(value.Mode);
 
-            if (_selectedGameProfile.Id == AppConfig.MameGameId &&
+            if (AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
                 value.Mode == TelemetrySourceMode.MameTcpHook)
             {
                 SyncActiveMameRomTuningIfChanged();
@@ -235,8 +256,8 @@ public sealed partial class MainViewModel
     public bool IsManualSimMode => IsTestRigMode && ActiveManeuver == SimulatorManeuver.ManualSliders;
 
     public string ActiveConnectionSummary => IsTestRigMode
-        ? $"TEST RIG MODE ({ActiveManeuver}) — click 'TEST RIG: ON' to return to {_selectedGameProfile.DisplayName}"
-        : (_selectedGameProfile.Id == AppConfig.MameGameId &&
+        ? $"TEST RIG MODE ({ActiveManeuver}) — click 'TEST RIG: ON' in Tab 3 to return to {_selectedGameProfile.DisplayName}"
+        : (AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
            _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook &&
            _mameSource.IsHookConnected
             ? $"{ActiveEffectiveGenre.ToDisplayName()}  •  MAME: {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName})"
@@ -244,7 +265,7 @@ public sealed partial class MainViewModel
 
     // ── Dynamic Genre Resolution (Live Multi-Genre MAME + Selected Game Profile) ──
     public GameGenre ActiveEffectiveGenre =>
-        _selectedGameProfile.Id == AppConfig.MameGameId &&
+        AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
         _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook &&
         _mameSource.IsHookConnected
             ? _mameSource.ActiveRomGenre
@@ -256,7 +277,7 @@ public sealed partial class MainViewModel
 
     // ── Context-Aware Tab 2 Panel Visibility (ONLY show active game's hook!) ─
     public bool ShowMameHookPanel =>
-        _selectedGameProfile.Id == AppConfig.MameGameId &&
+        AppConfig.IsMameGameId(_selectedGameProfile.Id) &&
         _selectedConnectionOption.Mode == TelemetrySourceMode.MameTcpHook;
 
     public bool ShowAceCombatHookPanel =>
@@ -361,7 +382,7 @@ public sealed partial class MainViewModel
 
     private void SyncActiveMameRomTuningIfChanged()
     {
-        if (_selectedGameProfile.Id != AppConfig.MameGameId ||
+        if (!AppConfig.IsMameGameId(_selectedGameProfile.Id) ||
             _selectedConnectionOption.Mode != TelemetrySourceMode.MameTcpHook ||
             !_mameSource.IsHookConnected)
         {
@@ -661,6 +682,11 @@ public sealed partial class MainViewModel
             if (_simSource.ActiveManeuver != value)
             {
                 _simSource.ActiveManeuver = value;
+                if (_selectedGameProfile != null)
+                {
+                    Config.PerGameLastManeuver[_selectedGameProfile.Id] = value;
+                    ScheduleDebouncedAutosave();
+                }
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsManualSimMode));
                 OnPropertyChanged(nameof(ActiveConnectionSummary));
@@ -710,7 +736,7 @@ public sealed partial class MainViewModel
         set { _selectedCandidate = value; OnPropertyChanged(); LockCandidateCommand.RaiseCanExecuteChanged(); }
     }
 
-    private string _mameInstallMessage = "Point to your MAME folder (containing mame.exe) and click '1-Click Install MAME Plugin'.";
+    private string _mameInstallMessage = "Point to your MAME folder (containing mame.exe) and click '1-Click Configure MAME'.";
     public string MameInstallMessage { get => _mameInstallMessage; set { _mameInstallMessage = value; OnPropertyChanged(); } }
 
     private TelemetrySourceMode ResolveModeForGame(GameProfile profile)
@@ -721,6 +747,42 @@ public sealed partial class MainViewModel
             return saved;
         }
         return profile.RecommendedSource;
+    }
+
+    private SimulatorManeuver ResolveManeuverForGame(GameProfile profile)
+    {
+        if (Config.PerGameLastManeuver.TryGetValue(profile.Id, out var saved) &&
+            Enum.IsDefined(saved))
+        {
+            return saved;
+        }
+        return profile.Genre.IsGroundVehicle()
+            ? SimulatorManeuver.ArcadeCircuit
+            : SimulatorManeuver.DogfightOrbit;
+    }
+
+    /// <summary>
+    /// Guarantees every required selection (Output Gate, Impact Mode, Stick FFB device, WinMM axis slots)
+    /// always has a valid default whenever no prior saved selection exists, while keeping saved selections intact.
+    /// </summary>
+    private void EnsureRequiredDefaultsPopulated(GameProfile profile)
+    {
+        if (!Enum.IsDefined(Config.Tuning.OutputGateMode))
+            Config.Tuning.OutputGateMode = TelemetryOutputGateMode.OnlyWhenGameFocused;
+        if (!Enum.IsDefined(Config.Impact.Mode))
+            Config.Impact.Mode = ImpactDetectionMode.HybridConfirmed;
+        if (string.IsNullOrWhiteSpace(Config.StickFfb.PreferredDeviceName))
+            Config.StickFfb.PreferredDeviceName = StickFfbSettings.AutoDetectDeviceLabel;
+
+        // Clamp WinMM axis slots to valid 0..5 ComboBox indices so no axis selector is ever blank
+        Config.Hotas.PitchAxis = System.Math.Clamp(Config.Hotas.PitchAxis, 0, 5);
+        Config.Hotas.RollAxis = System.Math.Clamp(Config.Hotas.RollAxis, 0, 5);
+        Config.Hotas.YawAxis = System.Math.Clamp(Config.Hotas.YawAxis, 0, 5);
+        Config.Hotas.ThrottleAxis = System.Math.Clamp(Config.Hotas.ThrottleAxis, 0, 5);
+        Config.Hotas.BrakeAxis = System.Math.Clamp(Config.Hotas.BrakeAxis, 0, 5);
+
+        if (!Config.PerGameConnectionModes.ContainsKey(profile.Id))
+            Config.PerGameConnectionModes[profile.Id] = profile.RecommendedSource;
     }
 
     private void RefreshVehiclePresetsForProfile(GameProfile profile, bool preserveExistingIfValid)
@@ -747,6 +809,7 @@ public sealed partial class MainViewModel
 
         if (!string.IsNullOrWhiteSpace(chosenShip))
         {
+            int preferredJoyIdx = _inputReader.FindPreferredWinMmJoystickIndex(profile.Genre.IsGroundVehicle());
             _suppressHotasAutosave = true;
             bool restored;
             try
@@ -756,7 +819,9 @@ public sealed partial class MainViewModel
                     chosenShip,
                     saveOutgoing: false,
                     defaultInvertPitch: profile.DefaultInvertPitch,
-                    defaultInvertRoll: profile.DefaultInvertRoll);
+                    defaultInvertRoll: profile.DefaultInvertRoll,
+                    genreDefaults: profile.Genre,
+                    preferredJoystickIndex: preferredJoyIdx);
             }
             finally
             {
