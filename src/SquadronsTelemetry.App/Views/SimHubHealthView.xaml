@@ -316,9 +316,48 @@
             </Grid>
 
             <!-- ══════════════════════════════════════════════════════════════════ -->
-            <!-- DIAGNOSTIC LOGS & CRASH / FREEZE WATCHDOG                         -->
+            <!-- WINDOWS STARTUP & SYSTEM TRAY BEHAVIOR                            -->
             <!-- ══════════════════════════════════════════════════════════════════ -->
             <Border Style="{StaticResource HudCard}" Margin="0,6,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="20"/>
+                        <ColumnDefinition Width="460"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="WINDOWS STARTUP &amp; LAUNCH BEHAVIOR" Style="{StaticResource SectionHeader}" Margin="0,0,0,6"/>
+                        <CheckBox Content="Load Motion Forge automatically when Windows boots"
+                                  IsChecked="{Binding StartWithWindows}"
+                                  FontWeight="SemiBold"
+                                  Margin="0,0,0,6"/>
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource MutedLabel}" FontSize="11"
+                                   Text="Registers Motion Forge in your Windows user Startup list (no admin prompt required). When set to Start Minimized to System Tray, Motion Forge shows its splash screen, then runs quietly near the Windows clock — click or double-click the anvil tray icon to open, or right-click to start/stop motion or exit."/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock Text="Window State on Launch" Style="{StaticResource MutedLabel}" Margin="0,0,0,4"/>
+                        <ComboBox ItemsSource="{Binding StartupWindowModeOptions}"
+                                  DisplayMemberPath="DisplayName"
+                                  SelectedValuePath="Value"
+                                  SelectedValue="{Binding StartupWindowMode}"
+                                  Margin="0,0,0,8"/>
+                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="9,6">
+                            <TextBlock Text="{Binding WindowsStartupStatusText}"
+                                       TextWrapping="Wrap"
+                                       FontFamily="{StaticResource MonoFont}"
+                                       FontSize="10"
+                                       Foreground="{StaticResource AccentCyanBrush}"/>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- ══════════════════════════════════════════════════════════════════ -->
+            <!-- DIAGNOSTIC LOGS & CRASH / FREEZE WATCHDOG                         -->
+            <!-- ══════════════════════════════════════════════════════════════════ -->
+            <Border Style="{StaticResource HudCard}" Margin="0,0,0,8">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>

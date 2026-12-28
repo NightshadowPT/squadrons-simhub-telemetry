@@ -734,6 +734,75 @@ public sealed class ControllersFfbAndStabilityTests
         Assert.Equal(1.40f, cfg.Tuning.RoadRumbleStrength, 3);
     }
 
+    [Fact]
+    public void WindowsStartupSettings_DefaultsAndJsonRoundTrip()
+    {
+        var fresh = new AppConfig();
+        Assert.False(fresh.StartWithWindows);
+        Assert.Equal(AppStartupWindowMode.Normal, fresh.StartupWindowMode);
+
+        string tempPath = Path.Combine(Path.GetTempPath(), $"mf_startup_{Guid.NewGuid():N}.json");
+        try
+        {
+            fresh.StartWithWindows = true;
+            fresh.StartupWindowMode = AppStartupWindowMode.Minimized;
+            fresh.Save(tempPath);
+
+            var loaded = AppConfig.Load(tempPath);
+            Assert.True(loaded.StartWithWindows);
+            Assert.Equal(AppStartupWindowMode.Minimized, loaded.StartupWindowMode);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
+    }
+
+    [Fact]
+    public void BrandingAssets_MultiSizeAppIcon_WidescreenSplash_AndAnimatedSplashXaml_AreValid()
+    {
+        string dir = AppContext.BaseDirectory;
+        string? repoRoot = null;
+        for (int i = 0; i < 7 && dir != null; i++)
+        {
+            if (File.Exists(Path.Combine(dir, "SquadronsSimHubTelemetry.sln")))
+            {
+                repoRoot = dir;
+                break;
+            }
+            dir = Directory.GetParent(dir)?.FullName!;
+        }
+        Assert.NotNull(repoRoot);
+
+        // 1. Multi-resolution Windows AppIcon.ico (ICO magic 00 00 01 00 with >= 5 sizes)
+        byte[] ico = File.ReadAllBytes(Path.Combine(repoRoot!, "src", "SquadronsTelemetry.App", "Assets", "AppIcon.ico"));
+        Assert.True(ico.Length > 4096);
+        Assert.Equal(0, ico[0]);
+        Assert.Equal(0, ico[1]);
+        Assert.Equal(1, ico[2]);
+        Assert.Equal(0, ico[3]);
+        int iconCount = ico[4] | (ico[5] << 8);
+        Assert.True(iconCount >= 5, $"Expected multi-resolution AppIcon.ico (>=5 frames), got {iconCount}.");
+
+        // 2. Widescreen 1600x900 PNG SplashScreen.png (PNG signature + IHDR width/height)
+        byte[] png = File.ReadAllBytes(Path.Combine(repoRoot!, "src", "SquadronsTelemetry.App", "Assets", "SplashScreen.png"));
+        Assert.True(png.Length > 32768);
+        Assert.Equal(0x89, png[0]);
+        Assert.Equal((byte)'P', png[1]);
+        Assert.Equal((byte)'N', png[2]);
+        Assert.Equal((byte)'G', png[3]);
+        int pngW = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
+        int pngH = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
+        Assert.Equal(1600, pngW);
+        Assert.Equal(900, pngH);
+
+        // 3. SplashWindow.xaml preserves live animated LoadingBarFill, ShimmerTranslate, and dynamic SplashVersionText
+        string splashXaml = File.ReadAllText(Path.Combine(repoRoot!, "src", "SquadronsTelemetry.App", "SplashWindow.xaml"));
+        Assert.Contains("x:Name=\"LoadingBarFill\"", splashXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"ShimmerTranslate\"", splashXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"SplashVersionText\"", splashXaml, StringComparison.Ordinal);
+    }
+
     private sealed class StubInputProvider : IFlightInputProvider
     {
         public FlightControlInput Current { get; set; } = new();

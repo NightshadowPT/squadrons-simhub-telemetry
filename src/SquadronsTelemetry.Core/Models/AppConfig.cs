@@ -1485,6 +1485,8 @@ public sealed class AppConfig
     public int ConfigSchemaVersion { get; set; } = CurrentSchemaVersion;
     public string ActiveGameId { get; set; } = "sw_squadrons";
     public bool AutoSwitchRunningGame { get; set; } = true;
+    public bool StartWithWindows { get; set; } = false;
+    public AppStartupWindowMode StartupWindowMode { get; set; } = AppStartupWindowMode.Normal;
     public TelemetrySourceMode ActiveSource { get; set; } = TelemetrySourceMode.ControllerPhysics;
     public Dictionary<string, TelemetrySourceMode> PerGameConnectionModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -2344,4 +2346,13 @@ public sealed class CustomMameGameEntry
     public string RomFamily { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public GameGenre Genre { get; set; } = GameGenre.ArcadeRacing;
+}
+
+/// <summary>
+/// Controls whether Motion Forge opens its main window normally or starts minimized to the Windows System Tray.
+/// </summary>
+public enum AppStartupWindowMode
+{
+    Normal = 0,
+    Minimized = 1
 }

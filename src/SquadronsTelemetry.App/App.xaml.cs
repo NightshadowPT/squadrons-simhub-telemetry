@@ -59,17 +59,30 @@ public partial class App : Application
             WriteLog("Creating MainWindow...");
             var window = new MainWindow();
             MainWindow = window;
-            ShutdownMode = ShutdownMode.OnMainWindowClose;
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
-            // Smoothly finish the animated loading bar to 100% before revealing MainWindow
+            bool startMinimized =
+                e.Args.Any(a => a.Equals(SquadronsTelemetry.Windows.SystemIntegration.WindowsStartupService.MinimizedArgument, StringComparison.OrdinalIgnoreCase)) ||
+                window.ShouldStartMinimized;
+
+            // Smoothly finish the animated loading bar to 100% before revealing MainWindow or tucking into System Tray
             int remainingMs = (int)Math.Max(420, 1750 - sw.ElapsedMilliseconds);
             splash.AnimateProgressTo(1.0, Math.Max(260, remainingMs - 160));
             await Task.Delay(remainingMs);
 
-            window.Show();
-            window.Activate();
-            WriteLog("MainWindow shown successfully.");
-            AppDiagnosticsLogger.Info("STARTUP", "MainWindow shown successfully.");
+            if (startMinimized)
+            {
+                window.StartHiddenInTray();
+                WriteLog("MainWindow started minimized to System Tray.");
+                AppDiagnosticsLogger.Info("STARTUP", "MainWindow started minimized to System Tray.");
+            }
+            else
+            {
+                window.Show();
+                window.Activate();
+                WriteLog("MainWindow shown successfully.");
+                AppDiagnosticsLogger.Info("STARTUP", "MainWindow shown successfully.");
+            }
 
             await splash.FadeOutAndCloseAsync(320);
         }

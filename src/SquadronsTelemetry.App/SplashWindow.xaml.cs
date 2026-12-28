@@ -6,18 +6,20 @@ namespace SquadronsTelemetry.App;
 
 public partial class SplashWindow : Window
 {
-    private const double MaxBarWidth = 609.0;
+    private const double MaxBarWidth = 680.0;
 
     public SplashWindow()
     {
         InitializeComponent();
 
-        // Keep splash safely within smaller laptop screens while preserving exact 9:16 aspect ratio
-        double maxH = SystemParameters.WorkArea.Height * 0.86;
-        if (Height > maxH && maxH > 320)
+        // Keep splash safely within smaller laptop screens while preserving exact 16:9 aspect ratio
+        double maxW = SystemParameters.WorkArea.Width * 0.80;
+        double maxH = SystemParameters.WorkArea.Height * 0.80;
+        if ((Width > maxW && maxW > 480) || (Height > maxH && maxH > 270))
         {
-            Height = Math.Round(maxH);
-            Width = Math.Round(Height * (756.0 / 1344.0));
+            double scale = Math.Min(maxW / 1600.0, maxH / 900.0);
+            Width = Math.Round(1600.0 * scale);
+            Height = Math.Round(900.0 * scale);
         }
 
         var asm = typeof(SplashWindow).Assembly;
@@ -30,7 +32,7 @@ public partial class SplashWindow : Window
         else
         {
             var v = asm.GetName().Version;
-            SplashVersionText.Text = v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.16.0-alpha.1";
+            SplashVersionText.Text = v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.5";
         }
 
         Loaded += (_, _) => StartLoadingAnimations();
@@ -39,7 +41,7 @@ public partial class SplashWindow : Window
     private void StartLoadingAnimations()
     {
         // Continuous glowing shimmer sweep across the filled bar
-        var shimmerAnim = new DoubleAnimation(-140, MaxBarWidth + 40, TimeSpan.FromMilliseconds(950))
+        var shimmerAnim = new DoubleAnimation(-160, MaxBarWidth + 50, TimeSpan.FromMilliseconds(950))
         {
             RepeatBehavior = RepeatBehavior.Forever
         };

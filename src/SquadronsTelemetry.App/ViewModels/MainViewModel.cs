@@ -330,6 +330,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         Config.StickFfb.PropertyChanged += OnStickFfbPropertyChanged;
         Config.Impact.PropertyChanged += OnImpactPropertyChanged;
 
+        SyncWindowsStartupStateOnLaunch();
         RefreshInputDevices();
         SyncFfbRoutingForActiveGenre(_selectedGameProfile.Genre.IsGroundVehicle(), syncFfbDeviceFromRole: false);
         _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
@@ -356,7 +357,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.4";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.5";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)

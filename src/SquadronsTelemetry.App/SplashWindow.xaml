@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Motion Forge"
         Icon="pack://application:,,,/Assets/AppIcon.ico"
-        Width="420" Height="747"
+        Width="760" Height="428"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -14,56 +14,56 @@
     <Border CornerRadius="14"
             BorderBrush="#334155"
             BorderThickness="1"
-            Background="#080D16"
+            Background="#0C0F14"
             ClipToBounds="True">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="24" ShadowDepth="0" Opacity="0.75" Color="#000000"/>
+            <DropShadowEffect BlurRadius="26" ShadowDepth="0" Opacity="0.80" Color="#000000"/>
         </Border.Effect>
         <Viewbox Stretch="Uniform">
-            <Canvas Width="756" Height="1344">
+            <Canvas Width="1600" Height="900">
                 <Image Source="pack://application:,,,/Assets/SplashScreen.png"
-                       Width="756" Height="1344"
+                       Width="1600" Height="900"
                        RenderOptions.BitmapScalingMode="HighQuality"/>
 
-                <!-- Pixel-exact animated loading bar replacing the static baked-in bar in SplashScreen.png -->
-                <Border Canvas.Left="71" Canvas.Top="1256" Width="613" Height="20"
-                        CornerRadius="10"
-                        Background="#10202A"
-                        BorderBrush="#688FA6"
+                <!-- Pixel-exact animated forged-orange loading bar aligned to the new splash screen artwork -->
+                <Border Canvas.Left="458" Canvas.Top="798" Width="684" Height="26"
+                        CornerRadius="13"
+                        Background="#12161D"
+                        BorderBrush="#475569"
                         BorderThickness="2"
                         ClipToBounds="True">
                     <Grid>
                         <Border x:Name="LoadingBarFill"
                                 HorizontalAlignment="Left"
                                 Width="0"
-                                Height="16"
-                                CornerRadius="8"
+                                Height="22"
+                                CornerRadius="11"
                                 ClipToBounds="True">
                             <Border.Background>
                                 <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                                    <GradientStop Color="#4F798F" Offset="0.0"/>
-                                    <GradientStop Color="#7EC5D8" Offset="0.68"/>
-                                    <GradientStop Color="#BBFDFB" Offset="0.96"/>
-                                    <GradientStop Color="#FFFFFF" Offset="1.0"/>
+                                    <GradientStop Color="#C2410C" Offset="0.0"/>
+                                    <GradientStop Color="#F97316" Offset="0.62"/>
+                                    <GradientStop Color="#FDBA74" Offset="0.93"/>
+                                    <GradientStop Color="#FFF7ED" Offset="1.0"/>
                                 </LinearGradientBrush>
                             </Border.Background>
                             <Border.Effect>
-                                <DropShadowEffect Color="#67E8F9" BlurRadius="14" ShadowDepth="0" Opacity="0.85"/>
+                                <DropShadowEffect Color="#F97316" BlurRadius="18" ShadowDepth="0" Opacity="0.90"/>
                             </Border.Effect>
 
-                            <!-- Glowing light pulse sweeping smoothly along the filled progress bar -->
+                            <!-- Glowing forge shimmer sweeping smoothly along the filled progress bar -->
                             <Border HorizontalAlignment="Left"
-                                    Width="120"
-                                    Height="16"
-                                    CornerRadius="8"
-                                    Opacity="0.55">
+                                    Width="150"
+                                    Height="22"
+                                    CornerRadius="11"
+                                    Opacity="0.60">
                                 <Border.RenderTransform>
-                                    <TranslateTransform x:Name="ShimmerTranslate" X="-140"/>
+                                    <TranslateTransform x:Name="ShimmerTranslate" X="-160"/>
                                 </Border.RenderTransform>
                                 <Border.Background>
                                     <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
                                         <GradientStop Color="#00FFFFFF" Offset="0.0"/>
-                                        <GradientStop Color="#D8FFFFFF" Offset="0.5"/>
+                                        <GradientStop Color="#E0FFF7ED" Offset="0.5"/>
                                         <GradientStop Color="#00FFFFFF" Offset="1.0"/>
                                     </LinearGradientBrush>
                                 </Border.Background>
@@ -72,17 +72,14 @@
                     </Grid>
                 </Border>
 
-                <!-- Dynamic live version label cleanly replacing the static version text in the splash artwork -->
-                <Border Canvas.Left="644" Canvas.Top="1285" Width="88" Height="24" Background="#09131B">
-                    <TextBlock x:Name="SplashVersionText"
-                               Text="v2.11.0"
-                               FontFamily="Segoe UI Semibold"
-                               FontSize="16"
-                               Foreground="#8FA5B8"
-                               HorizontalAlignment="Right"
-                               VerticalAlignment="Center"
-                               Margin="0,0,10,0"/>
-                </Border>
+                <!-- Dynamic live application version aligned cleanly beneath the loading bar -->
+                <TextBlock x:Name="SplashVersionText"
+                           Canvas.Left="458" Canvas.Top="835" Width="684"
+                           Text="v2.25.0-alpha.5"
+                           FontFamily="Segoe UI Semibold"
+                           FontSize="20"
+                           Foreground="#94A3B8"
+                           TextAlignment="Right"/>
             </Canvas>
         </Viewbox>
     </Border>

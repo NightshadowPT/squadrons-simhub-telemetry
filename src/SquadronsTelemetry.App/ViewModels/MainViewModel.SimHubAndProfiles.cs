@@ -2,15 +2,120 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using Microsoft.Win32;
+using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Core.Protocol;
 using SquadronsTelemetry.Windows.SimHub;
+using SquadronsTelemetry.Windows.SystemIntegration;
 
 namespace SquadronsTelemetry.App.ViewModels;
+
+public sealed record StartupWindowModeOption(AppStartupWindowMode Value, string DisplayName);
 
 public sealed partial class MainViewModel
 {
     public ObservableCollection<SimHubHealthCheckItem> SimHubHealthChecks { get; } = new();
     public ObservableCollection<SimHubHealthCheckItem> MameHealthChecks { get; } = new();
+
+    // ── Windows Boot Startup & Launch Mode (Normal vs Minimized to System Tray) ──
+    public IReadOnlyList<StartupWindowModeOption> StartupWindowModeOptions { get; } =
+    [
+        new(AppStartupWindowMode.Normal, "Open Window Normally"),
+        new(AppStartupWindowMode.Minimized, "Start Minimized to System Tray")
+    ];
+
+    private string _windowsStartupStatusText = "Disabled — Manual launch only";
+    public string WindowsStartupStatusText
+    {
+        get => _windowsStartupStatusText;
+        private set { _windowsStartupStatusText = value; OnPropertyChanged(); }
+    }
+
+    public bool StartWithWindows
+    {
+        get => Config.StartWithWindows;
+        set
+        {
+            if (Config.StartWithWindows == value)
+                return;
+
+            bool startMin = Config.StartupWindowMode == AppStartupWindowMode.Minimized;
+            if (WindowsStartupService.TrySetEnabled(value, startMin, out string msg))
+            {
+                Config.StartWithWindows = value;
+                WindowsStartupStatusText = msg;
+                SaveBanner = $"Windows Startup: {msg}";
+                OnPropertyChanged();
+                ScheduleDebouncedAutosave();
+            }
+            else
+            {
+                WindowsStartupStatusText = msg;
+                SaveBanner = msg;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public AppStartupWindowMode StartupWindowMode
+    {
+        get => Config.StartupWindowMode;
+        set
+        {
+            if (Config.StartupWindowMode == value)
+                return;
+
+            Config.StartupWindowMode = value;
+            bool startMin = value == AppStartupWindowMode.Minimized;
+            if (Config.StartWithWindows)
+            {
+                if (WindowsStartupService.TrySetEnabled(true, startMin, out string msg))
+                    WindowsStartupStatusText = msg;
+                else
+                    WindowsStartupStatusText = msg;
+            }
+            else
+            {
+                WindowsStartupStatusText = startMin
+                    ? "Disabled on boot — Launches minimized to System Tray when opened manually"
+                    : "Disabled on boot — Opens normally when launched";
+            }
+
+            SaveBanner = startMin
+                ? "Launch mode set to Minimized to System Tray (splash screen plays, then tucks into tray)."
+                : "Launch mode set to Open Window Normally.";
+            OnPropertyChanged();
+            ScheduleDebouncedAutosave();
+        }
+    }
+
+    private void SyncWindowsStartupStateOnLaunch()
+    {
+        bool startMin = Config.StartupWindowMode == AppStartupWindowMode.Minimized;
+        if (Config.StartWithWindows)
+        {
+            // Keep Windows Run registry path pointed at this current MotionForge.exe folder & launch mode
+            if (WindowsStartupService.TrySetEnabled(true, startMin, out string msg))
+                _windowsStartupStatusText = msg;
+            else
+                _windowsStartupStatusText = msg;
+        }
+        else if (WindowsStartupService.IsRegistered(out bool regMin, out _))
+        {
+            // Registry already has a MotionForge entry (e.g. from prior session) — reflect it honestly
+            Config.StartWithWindows = true;
+            if (regMin)
+                Config.StartupWindowMode = AppStartupWindowMode.Minimized;
+            _windowsStartupStatusText = Config.StartupWindowMode == AppStartupWindowMode.Minimized
+                ? "Enabled — Motion Forge will start minimized to the System Tray on Windows boot."
+                : "Enabled — Motion Forge will open normally on Windows boot.";
+        }
+        else
+        {
+            _windowsStartupStatusText = startMin
+                ? "Disabled on boot — Launches minimized to System Tray when opened manually"
+                : "Disabled on boot — Opens normally when launched";
+        }
+    }
 
     public bool IsSimHubReady => _simHubHealth.IsFullyConfigured;
     public bool ShowSimHubAttentionBanner => !_simHubHealth.IsFullyConfigured;

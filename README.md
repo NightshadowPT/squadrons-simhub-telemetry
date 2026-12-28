@@ -1,15 +1,14 @@
-# Motion Forge (v2.25.0-alpha.4) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
+# Motion Forge (v2.25.0-alpha.5) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **Simagic Wheel & Pedals / MOZA AB9 DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, shifters, and game hooks into 6DOF motion, wheel/stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline** and a **Telemetry Output Gate**.
 
-### What's New in v2.25.0-alpha.4
-- **Per-Game MAME Profiles + Automatic Game Name Detection (MAME Lua `v3.5.0`)**: The MAME Lua bridge now emits each running game's official MAME `game_name`, `rom`, and `parent_rom`. Motion Forge includes 16 dedicated built-in MAME profiles (`MAME: OutRun`, `MAME: Turbo OutRun`, `MAME: Chase H.Q.`, `MAME: Super Hang-On`, `MAME: Power Drift`, `MAME: Daytona USA`, `MAME: Sega Rally`, `MAME: After Burner I/II`, `MAME: Galaxy Force II`, `MAME: Space Harrier`, etc.) and automatically creates & persists a dedicated profile for any other MAME game you launch — so every game has its own independent Motion, FFB, Controller, and ButtKicker settings.
-- **Game Auto-Detect Enabled by Default**: `Auto-Detect` now defaults to ON (including one-time upgrade for existing configs) and persists immediately when toggled.
-- **Stronger MAME Racing & Bikes Steering Motion**: Boosted left/right steering wheel deflection curve, roll authority (`22°` cars / `30°` bikes, `20°` racing default roll cap), lateral sway (`22.5 m/s²`), and yaw rate for responsive cornering feel on Simagic DD wheels while keeping stationary steering at strictly `0.0°`.
-- **Clean Zero-Overlap Racing ButtKicker & Fixed Green Active Effect Indicators**: Crisp `62 ms` damped shift thumps wired to `Gear Shift / ABS Pulse`, true `0.00x` silence across all sliders, overlap-free `MotionForge.siprofile`, fixed WPF `ActiveEffectLabel` green triggers, and live Section 3 mix badge.
+### What's New in v2.25.0-alpha.5
+- **New Forged-Anvil Branding Across Icon, SimHub Banner & Widescreen Splash Screen**: Updated the multi-resolution transparent Windows `AppIcon.ico`, high-resolution `1024×512` (2:1) SimHub banner (`simhub/icon.jpg`), and `16:9` widescreen splash screen with a live glowing forged-orange animated loading bar and dynamic version display.
+- **Load on Windows Boot + System Tray Launch Mode**: New user-configurable **Windows Startup & Launch Behavior** card in Tab 5 (`CONFIGURE APPS`) to toggle automatic launch on Windows boot (no admin prompt required) and choose **Open Window Normally** or **Start Minimized to System Tray** (always shows the splash screen on launch, then runs cleanly in the System Tray near the clock with click/double-click restore and right-click Open / Start-Stop Motion / Exit menu).
+- **Per-Game MAME Profiles + Automatic Game Name Detection (MAME Lua `v3.5.0`)**: 16 built-in per-game MAME profiles plus automatic profile creation for any unlisted MAME game, default Auto-Detect ON, stronger Simagic racing steering motion, and zero-overlap racing ButtKicker haptics.
 
 > **Direct Download (Ready-to-Run Windows x64 `MotionForge.exe` + All Game Hooks + ShakeIt Profile + Full Source):**
-> **[Download MotionForge.zip (v2.25.0-alpha.4)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.4/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
+> **[Download MotionForge.zip (v2.25.0-alpha.5)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.5/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
 > *(View [All GitHub Releases](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases))*
 
 ---

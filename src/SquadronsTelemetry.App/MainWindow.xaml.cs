@@ -6,7 +6,9 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using SquadronsTelemetry.App.ViewModels;
 using SquadronsTelemetry.Core.Diagnostics;
+using SquadronsTelemetry.Core.Models;
 using SquadronsTelemetry.Windows.Input;
+using SquadronsTelemetry.Windows.SystemIntegration;
 
 namespace SquadronsTelemetry.App;
 
@@ -15,17 +17,36 @@ public partial class MainWindow : Window
     private readonly MainViewModel _vm;
     private readonly DispatcherTimer _uiTimer;
     private readonly GlobalHotkeyRegistration _globalHotkey = new();
+    private readonly Win32SystemTrayIcon _trayIcon = new();
     private readonly CancellationTokenSource _watchdogCts = new();
     private readonly Thread _watchdogThread;
     private HwndSource? _hwndSource;
     private bool _inUiTick;
+    private bool _hwndInitialized;
+    private bool _resourcesDisposed;
     private long _lastUiHeartbeatTicks = Stopwatch.GetTimestamp();
+
+    public bool ShouldStartMinimized => _vm.Config.StartupWindowMode == AppStartupWindowMode.Minimized;
 
     public MainWindow()
     {
         InitializeComponent();
         _vm = new MainViewModel();
         DataContext = _vm;
+
+        _trayIcon.IsMotionRunningProvider = () => _vm.OutputEnabled;
+        _trayIcon.OpenRequested += () => Dispatcher.BeginInvoke(ShowFromTray);
+        _trayIcon.ToggleMotionRequested += () => Dispatcher.BeginInvoke(() =>
+        {
+            if (_vm.ToggleOutputCommand.CanExecute(null))
+                _vm.ToggleOutputCommand.Execute(null);
+        });
+        _trayIcon.ExitRequested += () => Dispatcher.BeginInvoke(() =>
+        {
+            try { Close(); } catch { }
+            ShutdownResources();
+            Application.Current?.Shutdown();
+        });
 
         // CRITICAL: Use Background priority (4), strictly below Input (5), so mouse clicks and keyboard events
         // are NEVER starved if a UI refresh takes longer than 33 ms!
@@ -44,18 +65,70 @@ public partial class MainWindow : Window
         _watchdogThread.Start();
 
         SourceInitialized += OnSourceInitialized;
+        StateChanged += OnWindowStateChanged;
         PreviewKeyDown += OnWindowPreviewKeyDown;
 
         Closed += (_, _) =>
         {
-            try { _watchdogCts.Cancel(); } catch { }
-            _uiTimer.Stop();
-            _hwndSource?.RemoveHook(WndProc);
-            _globalHotkey.Dispose();
-            _vm.Dispose();
-            try { _watchdogThread.Join(300); } catch { }
-            _watchdogCts.Dispose();
+            ShutdownResources();
+            Application.Current?.Shutdown();
         };
+    }
+
+    private void ShutdownResources()
+    {
+        if (_resourcesDisposed)
+            return;
+        _resourcesDisposed = true;
+
+        try { _watchdogCts.Cancel(); } catch { }
+        _uiTimer.Stop();
+        _hwndSource?.RemoveHook(WndProc);
+        _trayIcon.Dispose();
+        _globalHotkey.Dispose();
+        _vm.Dispose();
+        try { _watchdogThread.Join(300); } catch { }
+        _watchdogCts.Dispose();
+    }
+
+    /// <summary>
+    /// Initializes the underlying Win32 HWND, global hotkeys, and System Tray icon without showing the window,
+    /// allowing Motion Forge to launch silently into the System Tray right after the splash screen fades out.
+    /// </summary>
+    public void StartHiddenInTray()
+    {
+        ShowInTaskbar = false;
+        var helper = new WindowInteropHelper(this);
+        IntPtr hwnd = helper.EnsureHandle();
+        InitializeNativeWindowHooks(hwnd);
+        Hide();
+    }
+
+    /// <summary>
+    /// Restores Motion Forge from the System Tray and brings it to the foreground.
+    /// </summary>
+    public void ShowFromTray()
+    {
+        ShowInTaskbar = true;
+        if (!IsVisible)
+            Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Minimized &&
+            _vm.Config.StartupWindowMode == AppStartupWindowMode.Minimized &&
+            _trayIcon.IsAttached)
+        {
+            ShowInTaskbar = false;
+            Hide();
+        }
     }
 
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
@@ -75,17 +148,33 @@ public partial class MainWindow : Window
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        InitializeNativeWindowHooks(hwnd);
+    }
+
+    private void InitializeNativeWindowHooks(IntPtr hwnd)
+    {
+        if (_hwndInitialized || hwnd == IntPtr.Zero)
+            return;
+        _hwndInitialized = true;
+
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(WndProc);
         _vm.AttachWindowHandle(hwnd);
         _globalHotkey.TryRegister(hwnd);
         _vm.SetGlobalHotkeyLabel(_globalHotkey.ActiveHotkeyLabel);
         _vm.SetEmergencyStopHotkeyStatus(_globalHotkey.ActiveEmergencyStopHotkeyLabel, _globalHotkey.IsEmergencyStopRegistered, _globalHotkey.IsEmergencyStopFallback);
-        AppDiagnosticsLogger.Info("WINDOW", $"MainWindow initialized (HWND=0x{hwnd.ToInt64():X}, Hotkey={_globalHotkey.ActiveHotkeyLabel}, EStop={_globalHotkey.ActiveEmergencyStopHotkeyLabel}).");
+        _trayIcon.Attach(hwnd, $"Motion Forge ({_vm.AppVersionText}) — Click to open");
+        AppDiagnosticsLogger.Info("WINDOW", $"MainWindow initialized (HWND=0x{hwnd.ToInt64():X}, Hotkey={_globalHotkey.ActiveHotkeyLabel}, EStop={_globalHotkey.ActiveEmergencyStopHotkeyLabel}, Tray={_trayIcon.IsAttached}).");
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (_trayIcon.ProcessWindowMessage(msg, wParam, lParam))
+        {
+            handled = true;
+            return IntPtr.Zero;
+        }
+
         if (GlobalHotkeyRegistration.IsEmergencyStopHotkeyMessage(msg, wParam))
         {
             handled = true;
