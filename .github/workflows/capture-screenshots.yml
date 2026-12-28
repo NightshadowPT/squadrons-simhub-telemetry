@@ -1,0 +1,341 @@
+name: Capture App Screenshots
+
+on:
+  workflow_dispatch:
+
+jobs:
+  capture-screenshots:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build Motion Forge (Release)
+        run: dotnet build src/SquadronsTelemetry.App/SquadronsTelemetry.App.csproj -c Release
+
+      - name: Launch Motion Forge and capture splash + all tabs
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+
+          $outDir = Join-Path $PWD "screenshots"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          Add-Type @"
+          using System;
+          using System.Collections.Generic;
+          using System.Drawing;
+          using System.Drawing.Imaging;
+          using System.Runtime.InteropServices;
+          using System.Text;
+
+          public static class WinCapture
+          {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct RECT { public int Left, Top, Right, Bottom; }
+
+              [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+              public struct DEVMODE
+              {
+                  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+                  public string dmDeviceName;
+                  public ushort dmSpecVersion;
+                  public ushort dmDriverVersion;
+                  public ushort dmSize;
+                  public ushort dmDriverExtra;
+                  public uint dmFields;
+                  public int dmPositionX;
+                  public int dmPositionY;
+                  public uint dmDisplayOrientation;
+                  public uint dmDisplayFixedOutput;
+                  public short dmColor;
+                  public short dmDuplex;
+                  public short dmYResolution;
+                  public short dmTTOption;
+                  public short dmCollate;
+                  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+                  public string dmFormName;
+                  public ushort dmLogPixels;
+                  public uint dmBitsPerPel;
+                  public uint dmPelsWidth;
+                  public uint dmPelsHeight;
+                  public uint dmDisplayFlags;
+                  public uint dmDisplayFrequency;
+                  public uint dmICMMethod;
+                  public uint dmICMIntent;
+                  public uint dmMediaType;
+                  public uint dmDitherType;
+                  public uint dmReserved1;
+                  public uint dmReserved2;
+                  public uint dmPanningWidth;
+                  public uint dmPanningHeight;
+              }
+
+              public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+              [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+              [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+              [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+              [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+              [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+              [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+              [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettings(ref DEVMODE devMode, int flags);
+
+              public static string TrySetResolution(uint width, uint height)
+              {
+                  try
+                  {
+                      DEVMODE dm = new DEVMODE();
+                      dm.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
+                      if (!EnumDisplaySettings(null, -1, ref dm))
+                          return "EnumDisplaySettings failed";
+                      string before = dm.dmPelsWidth + "x" + dm.dmPelsHeight;
+                      dm.dmPelsWidth = width;
+                      dm.dmPelsHeight = height;
+                      dm.dmFields = 0x00080000 | 0x00100000; // DM_PELSWIDTH | DM_PELSHEIGHT
+                      int res = ChangeDisplaySettings(ref dm, 0);
+                      return "Before=" + before + " -> ChangeDisplaySettings(" + width + "x" + height + ")=" + res;
+                  }
+                  catch (Exception ex)
+                  {
+                      return "Resolution change exception: " + ex.Message;
+                  }
+              }
+
+              public static List<IntPtr> GetProcessVisibleWindows(uint pid)
+              {
+                  var result = new List<IntPtr>();
+                  EnumWindows((hWnd, lParam) =>
+                  {
+                      uint wPid;
+                      GetWindowThreadProcessId(hWnd, out wPid);
+                      if (wPid == pid && IsWindowVisible(hWnd))
+                      {
+                          RECT r;
+                          if (GetWindowRect(hWnd, out r) && (r.Right - r.Left) > 100 && (r.Bottom - r.Top) > 100)
+                              result.Add(hWnd);
+                      }
+                      return true;
+                  }, IntPtr.Zero);
+                  return result;
+              }
+
+              public static string GetTitle(IntPtr hWnd)
+              {
+                  var sb = new StringBuilder(256);
+                  GetWindowText(hWnd, sb, sb.Capacity);
+                  return sb.ToString();
+              }
+
+              private static double NonBlackRatio(Bitmap bmp)
+              {
+                  int total = 0, nonBlack = 0;
+                  int stepX = Math.Max(1, bmp.Width / 24);
+                  int stepY = Math.Max(1, bmp.Height / 24);
+                  for (int y = stepY; y < bmp.Height - stepY; y += stepY)
+                  {
+                      for (int x = stepX; x < bmp.Width - stepX; x += stepX)
+                      {
+                          Color c = bmp.GetPixel(x, y);
+                          total++;
+                          if (c.A > 10 && (c.R > 8 || c.G > 8 || c.B > 8))
+                              nonBlack++;
+                      }
+                  }
+                  return total > 0 ? (double)nonBlack / total : 0.0;
+              }
+
+              public static string CaptureWindow(IntPtr hWnd, string outputPath)
+              {
+                  RECT r;
+                  if (!GetWindowRect(hWnd, out r))
+                      throw new InvalidOperationException("GetWindowRect failed");
+                  int w = Math.Max(1, r.Right - r.Left);
+                  int h = Math.Max(1, r.Bottom - r.Top);
+
+                  using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+                  {
+                      using (var g = Graphics.FromImage(bmp))
+                      {
+                          IntPtr hdc = g.GetHdc();
+                          bool ok = PrintWindow(hWnd, hdc, 2); // PW_RENDERFULLCONTENT
+                          g.ReleaseHdc(hdc);
+                      }
+
+                      double ratio = NonBlackRatio(bmp);
+                      string method = "PrintWindow(PW_RENDERFULLCONTENT)";
+
+                      if (ratio < 0.02)
+                      {
+                          using (var g2 = Graphics.FromImage(bmp))
+                          {
+                              g2.CopyFromScreen(r.Left, r.Top, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
+                          }
+                          ratio = NonBlackRatio(bmp);
+                          method = "CopyFromScreen(fallback)";
+                      }
+
+                      bmp.Save(outputPath, ImageFormat.Png);
+                      return string.Format("{0} ({1}x{2}, nonBlack={3:P1})", method, w, h, ratio);
+                  }
+              }
+          }
+          "@ -ReferencedAssemblies System.Drawing
+
+          [WinCapture]::SetProcessDPIAware() | Out-Null
+          Write-Host "Display setup: $([WinCapture]::TrySetResolution(1920, 1080))"
+          Write-Host "Primary screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+
+          $exePath = Resolve-Path "src/SquadronsTelemetry.App/bin/Release/net8.0-windows/MotionForge.exe"
+          Write-Host "Launching: $exePath"
+          $proc = Start-Process -FilePath $exePath -PassThru
+
+          try {
+              # 1. Wait for and capture SplashWindow
+              $splashCaptured = $false
+              $sw = [System.Diagnostics.Stopwatch]::StartNew()
+              while ($sw.Elapsed.TotalSeconds -lt 15 -and -not $proc.HasExited) {
+                  $wins = [WinCapture]::GetProcessVisibleWindows([uint32]$proc.Id)
+                  foreach ($h in $wins) {
+                      $rect = New-Object WinCapture+RECT
+                      [WinCapture]::GetWindowRect($h, [ref]$rect) | Out-Null
+                      $w = $rect.Right - $rect.Left
+                      $ht = $rect.Bottom - $rect.Top
+                      if ($w -ge 500 -and $w -le 950 -and $ht -ge 300 -and $ht -le 650) {
+                          Write-Host "Found SplashWindow HWND=$h (${w}x${ht}); waiting for loading bar animation..."
+                          Start-Sleep -Milliseconds 650
+                          if ([WinCapture]::IsWindowVisible($h)) {
+                              $info = [WinCapture]::CaptureWindow($h, (Join-Path $outDir "00_splash_screen.png"))
+                              Write-Host "Captured 00_splash_screen.png via $info"
+                              $splashCaptured = $true
+                          }
+                          break
+                      }
+                  }
+                  if ($splashCaptured) { break }
+                  Start-Sleep -Milliseconds 50
+              }
+              if (-not $splashCaptured) {
+                  Write-Warning "SplashWindow was not captured before MainWindow appeared."
+              }
+
+              # 2. Wait for MainWindow
+              $mainHwnd = [IntPtr]::Zero
+              $sw.Restart()
+              while ($sw.Elapsed.TotalSeconds -lt 25 -and -not $proc.HasExited) {
+                  $wins = [WinCapture]::GetProcessVisibleWindows([uint32]$proc.Id)
+                  foreach ($h in $wins) {
+                      $rect = New-Object WinCapture+RECT
+                      [WinCapture]::GetWindowRect($h, [ref]$rect) | Out-Null
+                      $w = $rect.Right - $rect.Left
+                      if ($w -ge 1000) {
+                          $mainHwnd = $h
+                          break
+                      }
+                  }
+                  if ($mainHwnd -ne [IntPtr]::Zero) { break }
+                  Start-Sleep -Milliseconds 100
+              }
+
+              if ($mainHwnd -eq [IntPtr]::Zero) {
+                  throw "MainWindow did not appear within timeout (HasExited=$($proc.HasExited))."
+              }
+
+              Write-Host "Found MainWindow HWND=$mainHwnd Title='$([WinCapture]::GetTitle($mainHwnd))'"
+              [WinCapture]::ShowWindow($mainHwnd, 9) | Out-Null # SW_RESTORE
+              [WinCapture]::MoveWindow($mainHwnd, 20, 20, 1280, 920, $true) | Out-Null
+              [WinCapture]::SetForegroundWindow($mainHwnd) | Out-Null
+              Start-Sleep -Milliseconds 1200
+
+              $root = [System.Windows.Automation.AutomationElement]::FromHandle($mainHwnd)
+              $tabCond = New-Object System.Windows.Automation.PropertyCondition(
+                  [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                  [System.Windows.Automation.ControlType]::TabItem
+              )
+              $tabs = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabCond)
+              Write-Host "Discovered $($tabs.Count) TabItems."
+
+              $slugs = @(
+                  "01_live_hud",
+                  "02_game_setup_and_controls",
+                  "03_controllers",
+                  "04_motion_ffb_and_buttkicker",
+                  "05_configure_applications"
+              )
+
+              for ($i = 0; $i -lt $tabs.Count; $i++) {
+                  $tab = $tabs.Item($i)
+                  $name = $tab.Current.Name
+                  $slug = if ($i -lt $slugs.Count) { $slugs[$i] } else { ("{0:D2}_tab" -f ($i + 1)) }
+                  Write-Host "Selecting Tab $($i + 1): '$name' -> $slug.png"
+
+                  $selPattern = $null
+                  if ($tab.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selPattern)) {
+                      $selPattern.Select()
+                  }
+                  [WinCapture]::SetForegroundWindow($mainHwnd) | Out-Null
+                  Start-Sleep -Milliseconds 900
+
+                  $filePath = Join-Path $outDir "$slug.png"
+                  $info = [WinCapture]::CaptureWindow($mainHwnd, $filePath)
+                  Write-Host "  Captured $slug.png via $info"
+
+                  # If this tab contains a vertically scrollable ScrollViewer, also capture the scrolled bottom view
+                  $scrollCond = New-Object System.Windows.Automation.PropertyCondition(
+                      [System.Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty,
+                      $true
+                  )
+                  $scrollables = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $scrollCond)
+                  $didScroll = $false
+                  foreach ($sc in $scrollables) {
+                      $sp = $null
+                      if ($sc.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern, [ref]$sp)) {
+                          if ($sp.Current.VerticallyScrollable -and $sp.Current.VerticalViewSize -lt 90.0) {
+                              Write-Host "  Scrolling pane (VerticalViewSize=$([Math]::Round($sp.Current.VerticalViewSize,1))%) to bottom..."
+                              $sp.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, 100.0)
+                              Start-Sleep -Milliseconds 600
+                              $bottomPath = Join-Path $outDir "${slug}_bottom.png"
+                              $bInfo = [WinCapture]::CaptureWindow($mainHwnd, $bottomPath)
+                              Write-Host "  Captured ${slug}_bottom.png via $bInfo"
+                              $sp.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, 0.0)
+                              Start-Sleep -Milliseconds 250
+                              $didScroll = $true
+                              break
+                          }
+                      }
+                  }
+              }
+
+              Get-ChildItem $outDir | Format-Table Name, Length
+          }
+          finally {
+              if (-not $proc.HasExited) {
+                  $proc.CloseMainWindow() | Out-Null
+                  if (-not $proc.WaitForExit(3000)) {
+                      Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                  }
+              }
+          }
+
+      - name: Upload screenshots artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: motion-forge-screenshots
+          path: screenshots/*.png
+          if-no-files-found: error
+          retention-days: 7
