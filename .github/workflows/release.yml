@@ -2,16 +2,20 @@ name: Release Package
 
 on:
   release:
-    types: [published, prereleased]
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build and attach MotionForge.zip to (e.g. v2.25.0-alpha.1)'
+        description: 'Release tag to build and attach MotionForge.zip to (e.g. v2.25.0-alpha.4)'
         required: true
         type: string
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-package-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   package-and-upload:
@@ -26,12 +30,12 @@ jobs:
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
 
       - name: Checkout repository at tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.meta.outputs.tag }}
 
       - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
 
