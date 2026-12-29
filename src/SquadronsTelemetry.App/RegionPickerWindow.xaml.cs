@@ -1,24 +1,97 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using SquadronsTelemetry.Core.Models;
 
 namespace SquadronsTelemetry.App;
 
 public partial class RegionPickerWindow : Window
 {
+    private readonly DispatcherTimer _countdownTimer;
+    private int _countdownRemaining = 3;
+    private bool _selectionReady;
     private bool _dragging;
     private Point _startPt;
 
     public NormalizedScreenRect? SelectedRegion { get; private set; }
 
-    public RegionPickerWindow()
+    public RegionPickerWindow(int countdownSeconds = 3)
     {
         InitializeComponent();
-        Left = 0;
-        Top = 0;
-        Width = SystemParameters.PrimaryScreenWidth;
-        Height = SystemParameters.PrimaryScreenHeight;
+
+        // Span full multi-monitor virtual desktop (supports secondary monitors & VR mirrors)
+        double vx = SystemParameters.VirtualScreenLeft;
+        double vy = SystemParameters.VirtualScreenTop;
+        double vw = SystemParameters.VirtualScreenWidth;
+        double vh = SystemParameters.VirtualScreenHeight;
+        if (vw < 100 || vh < 100)
+        {
+            vx = 0;
+            vy = 0;
+            vw = SystemParameters.PrimaryScreenWidth;
+            vh = SystemParameters.PrimaryScreenHeight;
+        }
+
+        Left = vx;
+        Top = vy;
+        Width = vw;
+        Height = vh;
+
+        _countdownRemaining = Math.Clamp(countdownSeconds, 0, 10);
+        _countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _countdownTimer.Tick += OnCountdownTick;
+
+        if (_countdownRemaining <= 0)
+        {
+            EnterSelectionMode();
+        }
+        else
+        {
+            Cursor = Cursors.Arrow;
+            CountdownHeadline.Text = $"SWITCH TO YOUR GAME WINDOW — STARTING IN {_countdownRemaining}s";
+            _countdownTimer.Start();
+        }
+
+        Closed += (_, _) => _countdownTimer.Stop();
+    }
+
+    private void OnCountdownTick(object? sender, EventArgs e)
+    {
+        _countdownRemaining--;
+        if (_countdownRemaining <= 0)
+        {
+            EnterSelectionMode();
+        }
+        else
+        {
+            CountdownHeadline.Text = $"SWITCH TO YOUR GAME WINDOW — STARTING IN {_countdownRemaining}s";
+        }
+    }
+
+    private void EnterSelectionMode()
+    {
+        _countdownTimer.Stop();
+        _selectionReady = true;
+        CountdownBanner.Visibility = Visibility.Collapsed;
+        DragInstructionBanner.Visibility = Visibility.Visible;
+        Cursor = Cursors.Cross;
+        Activate();
+        Focus();
+    }
+
+    private void OnPickNowClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        EnterSelectionMode();
+    }
+
+    private void OnCancelClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        SelectedRegion = null;
+        DialogResult = false;
+        Close();
     }
 
     private void OnKeyDown(object sender, KeyEventArgs e)
@@ -33,6 +106,9 @@ public partial class RegionPickerWindow : Window
 
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (!_selectionReady)
+            return;
+
         _dragging = true;
         _startPt = e.GetPosition(RootGrid);
         RootGrid.CaptureMouse();
@@ -75,8 +151,8 @@ public partial class RegionPickerWindow : Window
         double w = Math.Abs(cur.X - _startPt.X);
         double h = Math.Abs(cur.Y - _startPt.Y);
 
-        double screenW = Math.Max(1.0, ActualWidth > 10 ? ActualWidth : SystemParameters.PrimaryScreenWidth);
-        double screenH = Math.Max(1.0, ActualHeight > 10 ? ActualHeight : SystemParameters.PrimaryScreenHeight);
+        double screenW = Math.Max(1.0, ActualWidth > 10 ? ActualWidth : SystemParameters.VirtualScreenWidth);
+        double screenH = Math.Max(1.0, ActualHeight > 10 ? ActualHeight : SystemParameters.VirtualScreenHeight);
 
         if (w >= 8 && h >= 4)
         {

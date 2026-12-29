@@ -1,266 +1,213 @@
 <UserControl x:Class="SquadronsTelemetry.App.Views.ControllersView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:controls="clr-namespace:SquadronsTelemetry.App.Controls">
+             xmlns:controls="clr-namespace:SquadronsTelemetry.App.Controls"
+             xmlns:behaviors="clr-namespace:SquadronsTelemetry.App.Behaviors">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,8,0" Margin="0,10,0,0">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
         <StackPanel>
-            <!-- HEADER CARD: Active Game, Genre & Refresh Controllers -->
-            <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Column="0">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
-                            <TextBlock Text="PER-GAME CONTROLLER ASSIGNMENTS" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
-                            <Border Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding SelectedGameProfile.DisplayName}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
-                            </Border>
-                            <Border Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource AccentAmberBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding ActiveEffectiveGenreDisplayName}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}"/>
-                            </Border>
-                        </StackPanel>
-                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12"
-                                   Text="Assign which USB controllers drive each role for this game. Assignments auto-save per game and automatically isolate Force Feedback (Flight/Space → Flight Stick; Racing &amp; Bikes → Steering Wheel &amp; Pedals)."/>
-                    </StackPanel>
-
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
-                        <Button Style="{StaticResource PrimaryButton}" Content="Refresh USB Controllers" Command="{Binding RefreshDevicesCommand}" Padding="14,7" Margin="0,0,8,0"/>
-                        <Button Content="Save" Command="{Binding SaveConfigCommand}" Padding="12,7"/>
-                    </StackPanel>
-                </Grid>
-            </Border>
-
-            <!-- ══════════════════════════════════════════════════════════════════ -->
-            <!-- FLIGHT / SPACE SIM CONTROLLERS (MOZA AB9 + VKB STECS DEFAULTS)    -->
-            <!-- ══════════════════════════════════════════════════════════════════ -->
-            <Border Style="{StaticResource HudCard}" Margin="0,0,0,12" BorderBrush="{StaticResource ActionPrimaryBrush}"
-                    Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+            <!-- 1. USB CONTROLLER ROLES + FFB DEVICE ROUTING (Single Canonical Home — Auto-Saved Per Game!) -->
+            <Border Style="{StaticResource HudCard}" Margin="0,0,0,10">
                 <StackPanel>
-                    <DockPanel Margin="0,0,0,10">
-                        <TextBlock Text="FLIGHT &amp; SPACE SIM CONTROLLERS" Style="{StaticResource SectionHeader}" Foreground="{StaticResource AccentCyanBrush}" Margin="0" VerticalAlignment="Center"/>
-                        <TextBlock Text="DEFAULTS: MOZA AB9 STICK + VKB STECS THROTTLE" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center"/>
+                    <DockPanel Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource PrimaryButton}" Content="Refresh USB &amp; FFB Devices" Command="{Binding RefreshDevicesCommand}" Margin="0,0,8,0"/>
+                            <Button Content="Reset Control Feel" Command="{Binding ResetCurrentShipHotasCommand}" Margin="0,0,8,0"/>
+                            <Button Content="Zero Attitude" Command="{Binding ResetFlightAttitudeCommand}"
+                                    Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}"/>
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="PER-GAME USB CONTROLLERS &amp; FORCE FEEDBACK BASE" Style="{StaticResource SectionHeader}" Margin="0,0,0,2"/>
+                            <TextBlock Text="{Binding PerShipAutosaveStatus}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentGreenBrightBrush}"/>
+                        </StackPanel>
                     </DockPanel>
 
-                    <Grid>
+                    <!-- FLIGHT / SPACE SIM ROLES (MOZA AB9 + VKB STECS + FFB Base) -->
+                    <Grid Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="14"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
 
-                        <!-- Flight Stick Card -->
-                        <Border Grid.Column="0" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                        <!-- Flight Stick -->
+                        <Border Grid.Column="0" Style="{StaticResource InsetWell}">
                             <StackPanel>
-                                <TextBlock Text="FLIGHT STICK (PITCH / ROLL / YAW + FFB BASE)" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,6"/>
-                                <ComboBox ItemsSource="{Binding SelectableFlightStickDevices}"
-                                          SelectedItem="{Binding Config.Controllers.FlightStickDevice}"
-                                          Margin="0,0,0,8"/>
-
-                                <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="Resolved: " Style="{StaticResource MutedLabel}" FontSize="11"/>
-                                        <TextBlock Text="{Binding ResolvedFlightStickText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsFlightStickResolved}" Value="True">
-                                                            <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </StackPanel>
-                                </Border>
-
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                    <CheckBox Content="Invert Pitch" IsChecked="{Binding Config.Hotas.InvertPitchAxis}" Margin="0,0,14,0"/>
-                                    <CheckBox Content="Invert Roll" IsChecked="{Binding Config.Hotas.InvertRollAxis}" Margin="0,0,14,0"/>
-                                    <CheckBox Content="Invert Yaw" IsChecked="{Binding Config.Hotas.InvertYawAxis}"/>
+                                <TextBlock Text="1. FLIGHT STICK (PITCH / ROLL / YAW)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,5"/>
+                                <ComboBox ItemsSource="{Binding SelectableFlightStickDevices}" SelectedItem="{Binding Config.Controllers.FlightStickDevice}" Margin="0,0,0,6"/>
+                                <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,0,6">
+                                    <Run Text="Resolved: " Foreground="{StaticResource TextMutedBrush}"/>
+                                    <Run Text="{Binding ResolvedFlightStickText, Mode=OneWay}" FontWeight="Bold">
+                                        <Run.Style>
+                                            <Style TargetType="Run">
+                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsFlightStickResolved}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Run.Style>
+                                    </Run>
+                                </TextBlock>
+                                <StackPanel Orientation="Horizontal">
+                                    <CheckBox Content="Inv Pitch" IsChecked="{Binding Config.Hotas.InvertPitchAxis}" Margin="0,0,10,0"/>
+                                    <CheckBox Content="Inv Roll" IsChecked="{Binding Config.Hotas.InvertRollAxis}" Margin="0,0,10,0"/>
+                                    <CheckBox Content="Inv Yaw" IsChecked="{Binding Config.Hotas.InvertYawAxis}"/>
                                 </StackPanel>
-
-                                <TextBlock Text="Stick Force Feedback (Tab 4) automatically targets this Flight Stick (prefers MOZA AB9 / AB6)."
-                                           Style="{StaticResource MutedLabel}" FontSize="11" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
 
-                        <!-- Flight Throttle Card -->
-                        <Border Grid.Column="2" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                        <!-- Throttle -->
+                        <Border Grid.Column="2" Style="{StaticResource InsetWell}">
                             <StackPanel>
-                                <TextBlock Text="THROTTLE (ENGINE THRUST / RPM / AUX BUTTONS)" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,6"/>
-                                <ComboBox ItemsSource="{Binding SelectableFlightThrottleDevices}"
-                                          SelectedItem="{Binding Config.Controllers.FlightThrottleDevice}"
-                                          Margin="0,0,0,8"/>
-
-                                <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="Resolved: " Style="{StaticResource MutedLabel}" FontSize="11"/>
-                                        <TextBlock Text="{Binding ResolvedFlightThrottleText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsFlightThrottleResolved}" Value="True">
-                                                            <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </StackPanel>
-                                </Border>
-
-                                <DockPanel Margin="0,0,0,6">
-                                    <Button DockPanel.Dock="Right" Content="Reset" Command="{Binding ClearBindThrottleCommand}" Padding="10,4" FontSize="12" Margin="6,0,0,0"/>
-                                    <Button Content="{Binding ThrottleBindButtonText}" Command="{Binding StartBindThrottleCommand}" Padding="10,4" FontSize="12"/>
+                                <TextBlock Text="2. THROTTLE (ENGINE THRUST / RPM)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,5"/>
+                                <ComboBox ItemsSource="{Binding SelectableFlightThrottleDevices}" SelectedItem="{Binding Config.Controllers.FlightThrottleDevice}" Margin="0,0,0,6"/>
+                                <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,0,6">
+                                    <Run Text="Resolved: " Foreground="{StaticResource TextMutedBrush}"/>
+                                    <Run Text="{Binding ResolvedFlightThrottleText, Mode=OneWay}" FontWeight="Bold">
+                                        <Run.Style>
+                                            <Style TargetType="Run">
+                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsFlightThrottleResolved}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Run.Style>
+                                    </Run>
+                                </TextBlock>
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button DockPanel.Dock="Right" Content="Reset" Command="{Binding ClearBindThrottleCommand}" Padding="8,3" MinHeight="26" FontSize="11" Margin="5,0,0,0"/>
+                                    <Button Content="{Binding ThrottleBindButtonText}" Command="{Binding StartBindThrottleCommand}" Padding="8,3" MinHeight="26" FontSize="11">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsListeningThrottle}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
                                 </DockPanel>
+                                <CheckBox Content="Invert Throttle Axis" IsChecked="{Binding Config.Hotas.InvertThrottleAxis}"/>
+                            </StackPanel>
+                        </Border>
 
-                                <CheckBox Content="Invert Throttle Axis" IsChecked="{Binding Config.Hotas.InvertThrottleAxis}" Margin="0,2,0,4"/>
-                                <TextBlock Text="Supports separate USB throttles (VKB STECS, Thrustmaster, Virpil) across DirectInput with zero conflict with your flight stick."
-                                           Style="{StaticResource MutedLabel}" FontSize="11" TextWrapping="Wrap"/>
+                        <!-- FFB Base Device (Promoted here from Tuning!) -->
+                        <Border Grid.Column="4" Style="{StaticResource InsetWell}" BorderBrush="#6D28D9">
+                            <StackPanel>
+                                <TextBlock Text="3. FORCE FEEDBACK BASE (MOZA AB9)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentVioletBrush}" Margin="0,0,0,5"/>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Button DockPanel.Dock="Right" Content="Refresh" Command="{Binding RefreshFfbDevicesCommand}" Padding="8,3" MinHeight="28" FontSize="11" Margin="6,0,0,0"/>
+                                    <ComboBox ItemsSource="{Binding DetectedFfbDevices}" SelectedItem="{Binding Config.StickFfb.PreferredDeviceName}"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding StickFfbStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,5">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsStickFfbConnected}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <CheckBox Content="Enable Stick FFB (keeps MOZA spring)" IsChecked="{Binding Config.StickFfb.Enabled}"/>
                             </StackPanel>
                         </Border>
                     </Grid>
-                </StackPanel>
-            </Border>
 
-            <!-- ══════════════════════════════════════════════════════════════════ -->
-            <!-- DRIVING / RACING & BIKES CONTROLLERS (SIMAGIC WHEEL/PEDALS/SHIFTER)-->
-            <!-- ══════════════════════════════════════════════════════════════════ -->
-            <Border Style="{StaticResource HudCard}" Margin="0,0,0,12" BorderBrush="{StaticResource StatusSafeFillBrush}"
-                    Visibility="{Binding IsGroundVehicleGenre, Converter={StaticResource BoolToVis}}">
-                <StackPanel>
-                    <DockPanel Margin="0,0,0,10">
-                        <TextBlock Text="DRIVING / RACING &amp; BIKES CONTROLLERS" Style="{StaticResource SectionHeader}" Foreground="{StaticResource AccentGreenBrightBrush}" Margin="0" VerticalAlignment="Center"/>
-                        <TextBlock Text="DEFAULTS: SIMAGIC WHEEL + SIMAGIC PEDALS + SIMAGIC SHIFTER" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrightBrush}" VerticalAlignment="Center"/>
-                    </DockPanel>
-
-                    <Grid>
+                    <!-- RACING & BIKES ROLES (SIMAGIC WHEEL + PEDALS + SHIFTER + FFB) -->
+                    <Grid Visibility="{Binding IsGroundVehicleGenre, Converter={StaticResource BoolToVis}}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="10"/>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="10"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
 
-                        <!-- Column 1: Steering Wheel -->
-                        <Border Grid.Column="0" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                        <!-- Wheel + Wheel FFB -->
+                        <Border Grid.Column="0" Style="{StaticResource InsetWell}" BorderBrush="#6D28D9">
                             <StackPanel>
-                                <TextBlock Text="1. STEERING WHEEL (LEFT / RIGHT + FFB)" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,6"/>
-                                <ComboBox ItemsSource="{Binding SelectableRacingWheelDevices}"
-                                          SelectedItem="{Binding Config.Controllers.RacingWheelDevice}"
-                                          Margin="0,0,0,8"/>
-
-                                <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="Resolved: " Style="{StaticResource MutedLabel}" FontSize="11"/>
-                                        <TextBlock Text="{Binding ResolvedRacingWheelText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsRacingWheelResolved}" Value="True">
-                                                            <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </StackPanel>
-                                </Border>
-
-                                <CheckBox Content="Invert Steering Direction" IsChecked="{Binding Config.Hotas.InvertRollAxis}" Margin="0,0,0,8"/>
-
-                                <TextBlock Text="Force Feedback in Tab 4 routes strictly to this Steering Wheel (Simagic Alpha / EVO). Flight sticks (MOZA AB9) are strictly excluded while racing."
-                                           Style="{StaticResource MutedLabel}" FontSize="11" TextWrapping="Wrap"/>
+                                <TextBlock Text="1. STEERING WHEEL &amp; FFB BASE" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrightBrush}" Margin="0,0,0,5"/>
+                                <ComboBox ItemsSource="{Binding SelectableRacingWheelDevices}" SelectedItem="{Binding Config.Controllers.RacingWheelDevice}" Margin="0,0,0,5"/>
+                                <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,0,5">
+                                    <Run Text="Resolved: " Foreground="{StaticResource TextMutedBrush}"/>
+                                    <Run Text="{Binding ResolvedRacingWheelText, Mode=OneWay}" FontWeight="Bold">
+                                        <Run.Style>
+                                            <Style TargetType="Run">
+                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsRacingWheelResolved}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Run.Style>
+                                    </Run>
+                                </TextBlock>
+                                <DockPanel Margin="0,0,0,5">
+                                    <Button DockPanel.Dock="Right" Content="Refresh" Command="{Binding RefreshFfbDevicesCommand}" Padding="7,2" MinHeight="26" FontSize="11" Margin="5,0,0,0"/>
+                                    <ComboBox ItemsSource="{Binding DetectedFfbDevices}" SelectedItem="{Binding Config.StickFfb.PreferredDeviceName}" ToolTip="Wheel FFB Device"/>
+                                </DockPanel>
+                                <CheckBox Content="Invert Steering" IsChecked="{Binding Config.Hotas.InvertRollAxis}"/>
+                                <CheckBox Content="Enable Wheel FFB (isolates AB9)" IsChecked="{Binding Config.StickFfb.Enabled}"/>
                             </StackPanel>
                         </Border>
 
-                        <!-- Column 2: Pedals -->
-                        <Border Grid.Column="2" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                        <!-- Pedals -->
+                        <Border Grid.Column="2" Style="{StaticResource InsetWell}">
                             <StackPanel>
-                                <TextBlock Text="2. PEDALS (GAS / BRAKE + HAPTICS)" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,6"/>
-                                <ComboBox ItemsSource="{Binding SelectableRacingPedalsDevices}"
-                                          SelectedItem="{Binding Config.Controllers.RacingPedalsDevice}"
-                                          Margin="0,0,0,8"/>
-
-                                <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="Resolved: " Style="{StaticResource MutedLabel}" FontSize="11"/>
-                                            <TextBlock Text="{Binding ResolvedRacingPedalsText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsRacingPedalsResolved}" Value="True">
-                                                                <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                        </StackPanel>
-                                        <TextBlock Text="{Binding SecondaryPedalsFfbStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentCyanBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                </Border>
-
-                                <TextBlock Text="Gas Pedal Axis Binding" Style="{StaticResource MutedLabel}" FontSize="11" Margin="0,0,0,3"/>
-                                <DockPanel Margin="0,0,0,6">
-                                    <Button DockPanel.Dock="Right" Content="Reset" Command="{Binding ClearBindThrottleCommand}" Padding="8,3" FontSize="11" Margin="5,0,0,0"/>
-                                    <Button Content="{Binding GasPedalBindButtonText}" Command="{Binding StartBindThrottleCommand}" Padding="8,3" FontSize="11"/>
+                                <TextBlock Text="2. PEDALS (GAS / BRAKE + HPR)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrightBrush}" Margin="0,0,0,5"/>
+                                <ComboBox ItemsSource="{Binding SelectableRacingPedalsDevices}" SelectedItem="{Binding Config.Controllers.RacingPedalsDevice}" Margin="0,0,0,5"/>
+                                <TextBlock Text="{Binding SecondaryPedalsFfbStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentCyanBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,0,5"/>
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button DockPanel.Dock="Right" Content="×" Command="{Binding ClearBindThrottleCommand}" Width="24" MinHeight="24" Padding="0" Margin="4,0,0,0"/>
+                                    <Button Content="{Binding GasPedalBindButtonText}" Command="{Binding StartBindThrottleCommand}" Padding="7,3" MinHeight="26" FontSize="11"/>
                                 </DockPanel>
-
-                                <TextBlock Text="Brake Pedal Axis Binding" Style="{StaticResource MutedLabel}" FontSize="11" Margin="0,0,0,3"/>
-                                <DockPanel Margin="0,0,0,8">
-                                    <Button DockPanel.Dock="Right" Content="Reset" Command="{Binding ClearBindBrakeCommand}" Padding="8,3" FontSize="11" Margin="5,0,0,0"/>
-                                    <Button Content="{Binding BrakePedalBindButtonText}" Command="{Binding StartBindBrakeCommand}" Padding="8,3" FontSize="11"/>
+                                <DockPanel Margin="0,0,0,5">
+                                    <Button DockPanel.Dock="Right" Content="×" Command="{Binding ClearBindBrakeCommand}" Width="24" MinHeight="24" Padding="0" Margin="4,0,0,0"/>
+                                    <Button Content="{Binding BrakePedalBindButtonText}" Command="{Binding StartBindBrakeCommand}" Padding="7,3" MinHeight="26" FontSize="11"/>
                                 </DockPanel>
-
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                    <CheckBox Content="Invert Gas" IsChecked="{Binding Config.Hotas.InvertThrottleAxis}" Margin="0,0,12,0"/>
-                                    <CheckBox Content="Invert Brake" IsChecked="{Binding Config.Hotas.InvertBrakeAxis}"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <CheckBox Content="Inv Gas" IsChecked="{Binding Config.Hotas.InvertThrottleAxis}" Margin="0,0,10,0"/>
+                                    <CheckBox Content="Inv Brake" IsChecked="{Binding Config.Hotas.InvertBrakeAxis}" Margin="0,0,10,0"/>
+                                    <CheckBox Content="Pedal HPR" IsChecked="{Binding Config.StickFfb.EnablePedalHaptics}"/>
                                 </StackPanel>
-                                <CheckBox Content="Enable Pedal Haptics (Simagic HPR / DirectInput)" IsChecked="{Binding Config.StickFfb.EnablePedalHaptics}" FontSize="12"/>
                             </StackPanel>
                         </Border>
 
-                        <!-- Column 3: Shifter -->
-                        <Border Grid.Column="4" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                        <!-- Shifter -->
+                        <Border Grid.Column="4" Style="{StaticResource InsetWell}">
                             <StackPanel>
-                                <TextBlock Text="3. SHIFTER (GEAR SHIFT KICK)" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,6"/>
-                                <ComboBox ItemsSource="{Binding SelectableRacingShifterDevices}"
-                                          SelectedItem="{Binding Config.Controllers.RacingShifterDevice}"
-                                          Margin="0,0,0,8"/>
-
-                                <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="8,6" Margin="0,0,0,8">
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="Resolved: " Style="{StaticResource MutedLabel}" FontSize="11"/>
-                                            <TextBlock Text="{Binding ResolvedRacingShifterText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsRacingShifterResolved}" Value="True">
-                                                                <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                        </StackPanel>
-                                        <TextBlock Text="{Binding LiveShifterSlotText}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}" Margin="0,4,0,0"/>
-                                    </StackPanel>
-                                </Border>
-
-                                <TextBlock Text="Works with Simagic DS-8X, Q1S/Q1 Sequential, or wheel paddles. Gear changes trigger crisp Shift Kick cues alongside MAME game telemetry (auto-deduplicated)."
+                                <TextBlock Text="3. SHIFTER (GEAR SHIFT KICK)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrightBrush}" Margin="0,0,0,5"/>
+                                <ComboBox ItemsSource="{Binding SelectableRacingShifterDevices}" SelectedItem="{Binding Config.Controllers.RacingShifterDevice}" Margin="0,0,0,6"/>
+                                <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,0,4">
+                                    <Run Text="Resolved: " Foreground="{StaticResource TextMutedBrush}"/>
+                                    <Run Text="{Binding ResolvedRacingShifterText, Mode=OneWay}" FontWeight="Bold">
+                                        <Run.Style>
+                                            <Style TargetType="Run">
+                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsRacingShifterResolved}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Run.Style>
+                                    </Run>
+                                </TextBlock>
+                                <TextBlock Text="{Binding LiveShifterSlotText}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}" Margin="0,0,0,6"/>
+                                <TextBlock Text="Simagic DS-8X, Q1S/Q1 Sequential, or wheel paddles auto-deduplicated with MAME gear shifts."
                                            Style="{StaticResource MutedLabel}" FontSize="11" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
@@ -269,7 +216,7 @@
             </Border>
 
             <!-- Active Axis/Button Listen Banner -->
-            <Border Style="{StaticResource HudCard}" Margin="0,0,0,12" BorderBrush="{StaticResource AccentAmberBrush}"
+            <Border Style="{StaticResource HudCard}" Margin="0,0,0,10" BorderBrush="{StaticResource AccentAmberBrush}"
                     Visibility="{Binding IsListeningForBind, Converter={StaticResource BoolToVis}}">
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="Cancel (Esc)" Command="{Binding CancelBindListenCommand}" Padding="10,4" Margin="10,0,0,0"/>
@@ -277,84 +224,375 @@
                 </DockPanel>
             </Border>
 
-            <!-- ══════════════════════════════════════════════════════════════════ -->
-            <!-- LIVE CONTROLLER INPUT MONITOR & DETECTED USB DEVICES              -->
-            <!-- ══════════════════════════════════════════════════════════════════ -->
+            <!-- 2. UNIFIED AXES, FEEL, ACTION BUTTON BINDINGS & LIVE RAW MONITOR -->
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="14"/>
-                    <ColumnDefinition Width="420"/>
+                    <ColumnDefinition Width="10"/>
+                    <ColumnDefinition Width="430"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- Left: Live Raw Input Bars (Center-Zero Bipolar Meters for Signed Stick/Wheel Axes) -->
+                <!-- LEFT: Axis Mapping, Feel Sliders & 4 Action Button Bindings -->
                 <Border Grid.Column="0" Style="{StaticResource HudCard}">
                     <StackPanel>
-                        <DockPanel Margin="0,0,0,10">
-                            <TextBlock Text="LIVE RAW CONTROLLER INPUT MONITOR" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
-                            <TextBlock Text="{Binding RawInputDeviceName}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360"/>
-                        </DockPanel>
+                        <TextBlock Text="CONTROL FEEL, AXIS SLOTS &amp; 1-CLICK ACTION BINDINGS" Style="{StaticResource SectionHeader}"/>
 
-                        <UniformGrid Columns="2" Margin="0,0,0,8">
-                            <StackPanel Margin="0,0,10,8">
-                                <DockPanel Margin="0,0,0,3">
-                                    <TextBlock Text="{Binding RollOrSteerAxisLabel}" Style="{StaticResource MutedLabel}" FontSize="11"/>
-                                    <TextBlock Text="{Binding RawInputRollSigned, StringFormat='{}{0:+0.00;-0.00;0.00}'}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
-                                </DockPanel>
-                                <controls:BipolarMeterControl Value="{Binding RawInputRollSigned}" MaxAbsValue="1.0" FillBrush="{StaticResource AccentCyanBrush}" Height="10"/>
+                        <!-- Direct Stick Cueing + Ship Inertia (Flight/Space only) -->
+                        <Border Style="{StaticResource InsetWell}" Margin="0,0,0,8"
+                                Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <CheckBox Content="Direct Stick Cueing (Recommended — holds tilt cleanly, zero 90°/180° flip)"
+                                          IsChecked="{Binding Config.Hotas.UseDirectStickCueing}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <UniformGrid Columns="2">
+                                    <StackPanel Margin="0,0,8,0">
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Right" Style="{StaticResource NumericResetPill}"
+                                                    behaviors:InputSafetyBehaviors.ResetTargetSlider="{Binding ElementName=SliderStickResp}"
+                                                    behaviors:InputSafetyBehaviors.DefaultValue="0.80">
+                                                <TextBlock Text="{Binding Config.Hotas.StickResponsiveness, StringFormat='{}{0:P0}'}" FontFamily="{StaticResource MonoFont}" FontSize="11" HorizontalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="Stick Responsiveness" Style="{StaticResource MutedLabel}"/>
+                                        </DockPanel>
+                                        <Slider x:Name="SliderStickResp" Minimum="0.2" Maximum="1.0" SmallChange="0.05" LargeChange="0.10" Value="{Binding Config.Hotas.StickResponsiveness}"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="8,0,0,0">
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Right" Style="{StaticResource NumericResetPill}"
+                                                    behaviors:InputSafetyBehaviors.ResetTargetSlider="{Binding ElementName=SliderShipInertia}"
+                                                    behaviors:InputSafetyBehaviors.DefaultValue="0.55">
+                                                <TextBlock Text="{Binding Config.Hotas.ShipInertia, StringFormat='{}{0:P0}'}" FontFamily="{StaticResource MonoFont}" FontSize="11" HorizontalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="Ship Inertia (RGO ~55%)" Style="{StaticResource MutedLabel}"/>
+                                        </DockPanel>
+                                        <Slider x:Name="SliderShipInertia" Minimum="0.0" Maximum="1.0" SmallChange="0.05" LargeChange="0.10" Value="{Binding Config.Hotas.ShipInertia}"/>
+                                    </StackPanel>
+                                </UniformGrid>
                             </StackPanel>
+                        </Border>
 
-                            <StackPanel Margin="10,0,0,8" Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
-                                <DockPanel Margin="0,0,0,3">
-                                    <TextBlock Text="Pitch (Stick Y)" Style="{StaticResource MutedLabel}" FontSize="11"/>
-                                    <TextBlock Text="{Binding RawInputPitchSigned, StringFormat='{}{0:+0.00;-0.00;0.00}'}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"/>
+                        <!-- Deadzone & Axis Slots -->
+                        <UniformGrid Columns="3" Margin="0,0,0,8">
+                            <StackPanel Margin="0,0,8,6">
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource NumericResetPill}"
+                                            behaviors:InputSafetyBehaviors.ResetTargetSlider="{Binding ElementName=SliderDeadzone}"
+                                            behaviors:InputSafetyBehaviors.DefaultValue="0.05">
+                                        <TextBlock Text="{Binding Config.Hotas.Deadzone, StringFormat='{}{0:P0}'}" FontFamily="{StaticResource MonoFont}" FontSize="11" HorizontalAlignment="Center"/>
+                                    </Border>
+                                    <TextBlock Text="Deadzone" Style="{StaticResource MutedLabel}"/>
                                 </DockPanel>
-                                <controls:BipolarMeterControl Value="{Binding RawInputPitchSigned}" MaxAbsValue="1.0" FillBrush="{StaticResource AccentAmberBrush}" Height="10"/>
+                                <Slider x:Name="SliderDeadzone" Minimum="0.0" Maximum="0.25" SmallChange="0.01" LargeChange="0.02" Value="{Binding Config.Hotas.Deadzone}" Margin="0,4,0,0"/>
                             </StackPanel>
-
-                            <StackPanel Margin="0,0,10,6">
-                                <DockPanel Margin="0,0,0,3">
-                                    <TextBlock Text="{Binding ThrottleOrGasAxisLabel}" Style="{StaticResource MutedLabel}" FontSize="11"/>
-                                    <TextBlock Text="{Binding RawInputThrottlePct, StringFormat='{}{0:F0}%'}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentGreenBrightBrush}"/>
-                                </DockPanel>
-                                <ProgressBar Value="{Binding RawInputThrottlePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Height="10"/>
+                            <StackPanel Margin="4,0,4,6" Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Pitch Axis Slot" Style="{StaticResource MutedLabel}"/>
+                                <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.PitchAxis}" Margin="0,2,0,0"/>
                             </StackPanel>
-
-                            <StackPanel Margin="10,0,0,6" Visibility="{Binding ShowBrakeAxis, Converter={StaticResource BoolToVis}}">
-                                <DockPanel Margin="0,0,0,3">
-                                    <TextBlock Text="{Binding BrakeOrAirbrakeLabel}" Style="{StaticResource MutedLabel}" FontSize="11"/>
-                                    <TextBlock Text="{Binding RawInputBrakePct, StringFormat='{}{0:F0}%'}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#F87171"/>
-                                </DockPanel>
-                                <ProgressBar Value="{Binding RawInputBrakePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Height="10"/>
+                            <StackPanel Margin="8,0,0,6">
+                                <TextBlock Text="{Binding RollOrSteerAxisLabel}" Style="{StaticResource MutedLabel}"/>
+                                <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.RollAxis}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,0" Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Yaw Axis Slot" Style="{StaticResource MutedLabel}"/>
+                                <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.YawAxis}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <StackPanel Margin="4,0,4,0">
+                                <TextBlock Text="{Binding ThrottleOrGasAxisLabel}" Style="{StaticResource MutedLabel}"/>
+                                <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.ThrottleAxis}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <StackPanel Margin="8,0,0,0" Visibility="{Binding ShowBrakeAxis, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding BrakeOrAirbrakeLabel}" Style="{StaticResource MutedLabel}"/>
+                                <ComboBox ItemsSource="{Binding AxisSlotNames}" SelectedIndex="{Binding Config.Hotas.BrakeAxis}" Margin="0,2,0,0"/>
                             </StackPanel>
                         </UniformGrid>
 
-                        <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="10,7">
-                            <DockPanel>
-                                <TextBlock Text="PRESSED BUTTONS: " Style="{StaticResource MutedLabel}" FontSize="11" VerticalAlignment="Center"/>
-                                <TextBlock Text="{Binding RawPressedButtonsText}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                            </DockPanel>
-                        </Border>
+                        <!-- 4 Action Button Bindings -->
+                        <TextBlock Text="1-CLICK ACTION BUTTON BINDINGS (ANY USB CONTROLLER OR KEYBOARD)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,6"/>
+                        <UniformGrid Columns="4" Margin="0,0,0,8">
+                            <StackPanel Margin="0,0,6,0">
+                                <TextBlock Text="{Binding Btn1Label}" Style="{StaticResource MutedLabel}" FontSize="11"/>
+                                <Grid Margin="0,3,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Content="{Binding Btn1BindingDisplay}" Command="{Binding StartBindBtnCommand}" CommandParameter="1" FontFamily="{StaticResource MonoFont}" FontSize="11" Padding="5,5">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsListeningBtn1}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="1" Width="24" Padding="0" Margin="3,0,0,0"/>
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Margin="3,0">
+                                <TextBlock Text="{Binding Btn2Label}" Style="{StaticResource MutedLabel}" FontSize="11"/>
+                                <Grid Margin="0,3,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Content="{Binding Btn2BindingDisplay}" Command="{Binding StartBindBtnCommand}" CommandParameter="2" FontFamily="{StaticResource MonoFont}" FontSize="11" Padding="5,5">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsListeningBtn2}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="2" Width="24" Padding="0" Margin="3,0,0,0"/>
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Margin="3,0">
+                                <TextBlock Text="{Binding Btn3Label}" Style="{StaticResource MutedLabel}" FontSize="11"/>
+                                <Grid Margin="0,3,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Content="{Binding Btn3BindingDisplay}" Command="{Binding StartBindBtnCommand}" CommandParameter="3" FontFamily="{StaticResource MonoFont}" FontSize="11" Padding="5,5">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsListeningBtn3}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="3" Width="24" Padding="0" Margin="3,0,0,0"/>
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Margin="6,0,0,0">
+                                <TextBlock Text="{Binding Btn4Label}" Style="{StaticResource MutedLabel}" FontSize="11"/>
+                                <Grid Margin="0,3,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Content="{Binding Btn4BindingDisplay}" Command="{Binding StartBindBtnCommand}" CommandParameter="4" FontFamily="{StaticResource MonoFont}" FontSize="11" Padding="5,5">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsListeningBtn4}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Grid.Column="1" Content="×" Command="{Binding ClearBindBtnCommand}" CommandParameter="4" Width="24" Padding="0" Margin="3,0,0,0"/>
+                                </Grid>
+                            </StackPanel>
+                        </UniformGrid>
+
+                        <UniformGrid Columns="2">
+                            <CheckBox Content="XInput Gamepad Fallback" IsChecked="{Binding Config.Hotas.UseXInputGamepad}"/>
+                            <CheckBox Content="Keyboard Action Fallback (Space/Shift/C/F)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
+                        </UniformGrid>
                     </StackPanel>
                 </Border>
 
-                <!-- Right: All Detected USB Devices -->
-                <Border Grid.Column="2" Style="{StaticResource HudCard}">
-                    <StackPanel>
-                        <TextBlock Text="DETECTED WINDOWS USB CONTROLLERS" Style="{StaticResource SectionHeader}" Margin="0,0,0,8"/>
-                        <ItemsControl ItemsSource="{Binding DetectedDevices}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="9,6" Margin="0,0,0,6">
-                                        <TextBlock Text="{Binding}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <TextBlock Text="Tip: If a USB wheel, pedal set, or shifter was plugged in after launching Motion Forge, click 'Refresh USB Controllers' above."
-                                   Style="{StaticResource MutedLabel}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                    </StackPanel>
-                </Border>
+                <!-- RIGHT: Single Unified Bipolar Raw Input Monitor + 4 Glowing Action Lights + Detected USB List -->
+                <StackPanel Grid.Column="2">
+                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,10">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,8">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding RawInputDeviceName}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}" TextTrimming="CharacterEllipsis" MaxWidth="190" VerticalAlignment="Center"/>
+                                <TextBlock Text="LIVE BIPOLAR INPUT MONITOR" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
+                            </DockPanel>
+
+                            <UniformGrid Columns="2" Margin="0,0,0,6">
+                                <StackPanel Margin="0,0,8,6">
+                                    <DockPanel Margin="0,0,0,2">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RawInputRollSigned, StringFormat='{}{0:+0.00;-0.00;0.00}'}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
+                                        <TextBlock Text="{Binding RollOrSteerAxisLabel}" Style="{StaticResource MutedLabel}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                    <controls:BipolarMeterControl Value="{Binding RawInputRollSigned}" MaxAbsValue="1.0" FillBrush="{StaticResource AccentCyanBrush}" Height="9"/>
+                                </StackPanel>
+
+                                <StackPanel Margin="8,0,0,6" Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                    <DockPanel Margin="0,0,0,2">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RawInputPitchSigned, StringFormat='{}{0:+0.00;-0.00;0.00}'}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"/>
+                                        <TextBlock Text="Pitch (Stick Y)" Style="{StaticResource MutedLabel}" FontSize="11"/>
+                                    </DockPanel>
+                                    <controls:BipolarMeterControl Value="{Binding RawInputPitchSigned}" MaxAbsValue="1.0" FillBrush="{StaticResource AccentAmberBrush}" Height="9"/>
+                                </StackPanel>
+
+                                <StackPanel Margin="0,0,8,6" Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
+                                    <DockPanel Margin="0,0,0,2">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RawInputYawSigned, StringFormat='{}{0:+0.00;-0.00;0.00}'}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentGreenBrightBrush}"/>
+                                        <TextBlock Text="Yaw / Rudder" Style="{StaticResource MutedLabel}" FontSize="11"/>
+                                    </DockPanel>
+                                    <controls:BipolarMeterControl Value="{Binding RawInputYawSigned}" MaxAbsValue="1.0" FillBrush="{StaticResource AccentGreenBrightBrush}" Height="9"/>
+                                </StackPanel>
+
+                                <StackPanel Margin="8,0,0,6">
+                                    <DockPanel Margin="0,0,0,2">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RawInputThrottlePct, StringFormat='{}{0:F0}%'}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentGreenBrightBrush}"/>
+                                        <TextBlock Text="{Binding ThrottleOrGasAxisLabel}" Style="{StaticResource MutedLabel}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                    <ProgressBar Value="{Binding RawInputThrottlePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Height="9"/>
+                                </StackPanel>
+
+                                <StackPanel Margin="0,0,8,0" Visibility="{Binding ShowBrakeAxis, Converter={StaticResource BoolToVis}}">
+                                    <DockPanel Margin="0,0,0,2">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RawInputBrakePct, StringFormat='{}{0:F0}%'}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#F87171"/>
+                                        <TextBlock Text="{Binding BrakeOrAirbrakeLabel}" Style="{StaticResource MutedLabel}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                    <ProgressBar Value="{Binding RawInputBrakePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Height="9"/>
+                                </StackPanel>
+                            </UniformGrid>
+
+                            <!-- 4 Live Action Button Confirmation Lights -->
+                            <UniformGrid Columns="4" Margin="0,4,0,6">
+                                <Border BorderThickness="1" CornerRadius="4" Padding="4,5" Margin="0,0,3,0">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RawPrimaryFireHeld}" Value="True">
+                                                    <Setter Property="Background" Value="#7F1D1D"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentRedBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding Btn1Label}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RawPrimaryFireHeld}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                                <Border BorderThickness="1" CornerRadius="4" Padding="4,5" Margin="2,0">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RawBoostHeld}" Value="True">
+                                                    <Setter Property="Background" Value="#9A3412"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentOrangeBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding Btn2Label}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RawBoostHeld}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                                <Border BorderThickness="1" CornerRadius="4" Padding="4,5" Margin="2,0">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RawDriftHeld}" Value="True">
+                                                    <Setter Property="Background" Value="#155E75"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding Btn3Label}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RawDriftHeld}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                                <Border BorderThickness="1" CornerRadius="4" Padding="4,5" Margin="3,0,0,0">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RawAuxFireHeld}" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding Btn4Label}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RawAuxFireHeld}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                            </UniformGrid>
+
+                            <Border Style="{StaticResource InsetWell}" Padding="8,5">
+                                <DockPanel>
+                                    <TextBlock Text="PRESSED: " Style="{StaticResource MutedLabel}" FontSize="11"/>
+                                    <TextBlock Text="{Binding RawPressedButtonsText}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Detected USB Devices -->
+                    <Border Style="{StaticResource HudCard}">
+                        <StackPanel>
+                            <TextBlock Text="DETECTED WINDOWS USB CONTROLLERS" Style="{StaticResource SectionHeader}" Margin="0,0,0,6"/>
+                            <ItemsControl ItemsSource="{Binding DetectedDevices}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="8,5" Margin="0,0,0,4">
+                                            <TextBlock Text="{Binding}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
             </Grid>
         </StackPanel>
     </ScrollViewer>

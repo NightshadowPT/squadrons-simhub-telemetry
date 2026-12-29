@@ -68,7 +68,7 @@ public sealed partial class MainViewModel
             string outgoingTuningKey = GetActiveTuningProfileKey();
 
             // Save outgoing game's active controller & role assignments before switching games
-            Config.SaveActiveShipHotasProfile(outgoingGameId);
+            Config.SaveActiveGameHotasProfile(outgoingGameId);
 
             _suppressControllersAutosave = true;
             try
@@ -100,6 +100,8 @@ public sealed partial class MainViewModel
                         : StickFfbSettings.AutoDetectDeviceLabel;
                     Config.StickFfb.EnablePedalHaptics = value.Genre.IsGroundVehicle();
                 }
+                // Always preserve global physical ButtKicker hardware layout & ShakeIt channel routing across games
+                Config.ApplyGlobalTactileHardwareToTuning();
             }
             finally
             {
@@ -108,13 +110,16 @@ public sealed partial class MainViewModel
 
             _selectedGameProfile = value;
             Config.ActiveGameId = value.Id;
+            RecordRecentGame(value.Id);
             _activeTuningProfileKey = value.Id;
             _activeMameRomFamily = string.Empty;
+            _hookMonitorUserPinned = false;
             _engine.SetManualMotionActive(false);
             SyncActiveFocusAndShieldSnapshots();
             OnPropertyChanged(nameof(UseManualMotionHotkey));
             OnPropertyChanged(nameof(IsManualHotkeyMode));
             OnPropertyChanged(nameof(IsManualMotionActive));
+            OnPropertyChanged(nameof(ShowWindowOverrideRow));
             OnPropertyChanged(nameof(MotionToggleBindButtonText));
             OnPropertyChanged(nameof(ManualMotionStatusBadgeText));
             OnPropertyChanged(nameof(ManualMotionStatusLevel));
@@ -158,6 +163,8 @@ public sealed partial class MainViewModel
 
             // If switching to a MAME profile while a ROM is already connected over TCP, immediately load that ROM's per-ROM profile
             SyncActiveMameRomTuningIfChanged();
+            RebuildFilteredGamePickerItems();
+            UpdateHookMonitorAutoExpansion();
             SquadronsTelemetry.Core.Diagnostics.AppDiagnosticsLogger.Info("GAME", $"Switched active game: {outgoingGameId} -> {value.Id} ({_selectedConnectionOption.Mode}, stoppedMotion={stoppedMotionOnSwitch})");
 
             OnPropertyChanged();
@@ -170,6 +177,12 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(OutputGateLiveReadout));
             OnPropertyChanged(nameof(ControlsPillState));
             OnPropertyChanged(nameof(ControlsPillText));
+            OnPropertyChanged(nameof(DashboardVehicleLabel));
+            OnPropertyChanged(nameof(ShowShieldBarPicker));
+            OnPropertyChanged(nameof(AudioThresholdMarkerPct));
+            OnPropertyChanged(nameof(ScreenFlashThresholdMarkerPct));
+            OnPropertyChanged(nameof(ShieldDropThresholdMarkerPct));
+            NotifyAllEffectMuteProperties();
             NotifyContextAwarePanelsAndLabels();
             OnPropertyChanged(nameof(Config));
             SaveBanner = stoppedMotionOnSwitch
@@ -861,46 +874,28 @@ public sealed partial class MainViewModel
         foreach (var v in profile.Vehicles)
             VehiclePresetNames.Add(v.Name);
 
-        string? chosenShip = null;
-        if (preserveExistingIfValid &&
-            VehiclePresetNames.Any(n => n.Equals(Config.Hotas.ShipPresetName, StringComparison.OrdinalIgnoreCase)))
+        int preferredJoyIdx = _inputReader.FindPreferredWinMmJoystickIndex(profile.Genre.IsGroundVehicle());
+        _suppressHotasAutosave = true;
+        bool restored;
+        try
         {
-            chosenShip = VehiclePresetNames.First(n => n.Equals(Config.Hotas.ShipPresetName, StringComparison.OrdinalIgnoreCase));
+            restored = Config.SwitchGameHotasProfile(
+                outgoingGameId: string.Empty,
+                targetGameId: profile.Id,
+                saveOutgoing: false,
+                defaultInvertPitch: profile.DefaultInvertPitch,
+                defaultInvertRoll: profile.DefaultInvertRoll,
+                genreDefaults: profile.Genre,
+                preferredJoystickIndex: preferredJoyIdx);
         }
-        else if (Config.PerGameLastShipPreset.TryGetValue(profile.Id, out string? lastShip) &&
-                 VehiclePresetNames.Any(n => n.Equals(lastShip, StringComparison.OrdinalIgnoreCase)))
+        finally
         {
-            chosenShip = VehiclePresetNames.First(n => n.Equals(lastShip, StringComparison.OrdinalIgnoreCase));
-        }
-        else if (profile.Vehicles.Count > 0)
-        {
-            chosenShip = profile.Vehicles[0].Name;
+            _suppressHotasAutosave = false;
         }
 
-        if (!string.IsNullOrWhiteSpace(chosenShip))
-        {
-            int preferredJoyIdx = _inputReader.FindPreferredWinMmJoystickIndex(profile.Genre.IsGroundVehicle());
-            _suppressHotasAutosave = true;
-            bool restored;
-            try
-            {
-                restored = Config.SwitchShipHotasProfile(
-                    profile.Id,
-                    chosenShip,
-                    saveOutgoing: false,
-                    defaultInvertPitch: profile.DefaultInvertPitch,
-                    defaultInvertRoll: profile.DefaultInvertRoll,
-                    genreDefaults: profile.Genre,
-                    preferredJoystickIndex: preferredJoyIdx);
-            }
-            finally
-            {
-                _suppressHotasAutosave = false;
-            }
-            PerShipAutosaveStatus = restored
-                ? $"Auto-Save ON — Loaded profile for {profile.DisplayName}"
-                : $"Auto-Save ON — Active game: {profile.DisplayName}";
-        }
+        PerShipAutosaveStatus = restored
+            ? $"Auto-Save ON — Loaded profile for {profile.DisplayName}"
+            : $"Auto-Save ON — Active game: {profile.DisplayName}";
 
         OnPropertyChanged(nameof(SelectedVehiclePresetName));
         NotifyActionBindingDisplayProperties();
@@ -918,6 +913,14 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ShowMameHookPanel));
         OnPropertyChanged(nameof(ShowAceCombatHookPanel));
         OnPropertyChanged(nameof(ShowWingCommanderSagaPanel));
+        OnPropertyChanged(nameof(ShowShieldBarPicker));
+        OnPropertyChanged(nameof(DashboardVehicleLabel));
+        OnPropertyChanged(nameof(TestBtnPrimaryLabel));
+        OnPropertyChanged(nameof(TestBtnSecondaryLabel));
+        OnPropertyChanged(nameof(TestBtnBoostLabel));
+        OnPropertyChanged(nameof(TestBtnDriftLabel));
+        OnPropertyChanged(nameof(TestBtnHitLabel));
+        UpdateHookMonitorAutoExpansion();
         OnPropertyChanged(nameof(ShowMemoryReaderPanel));
         OnPropertyChanged(nameof(ShowControllerPhysicsPanel));
         OnPropertyChanged(nameof(ShowFlightAxes));

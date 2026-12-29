@@ -323,11 +323,13 @@ public sealed class ControllersFfbAndStabilityTests
         Assert.Contains("SelectableRacingPedalsDevices", controllersXaml);
         Assert.Contains("SelectableRacingShifterDevices", controllersXaml);
 
-        // 4. TuningOutputsView Section 2 dynamically binds Wheel & Pedals vs Stick FFB labels
+        // 4. TuningOutputsView & ControllersView dynamically bind Wheel & Pedals vs Stick FFB labels
+        Assert.Contains("SecondaryPedalsFfbStatusText", controllersXaml);
+        Assert.Contains("DetectedFfbDevices", controllersXaml);
         string tuningXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "Views", "TuningOutputsView.xaml"));
         Assert.Contains("FfbSectionHeaderText", tuningXaml);
-        Assert.Contains("FfbEnableCheckboxText", tuningXaml);
-        Assert.Contains("SecondaryPedalsFfbStatusText", tuningXaml);
+        Assert.Contains("FfbSpecificForceHeaderText", tuningXaml);
+        Assert.Contains("FfbInvertDirectionLabel", tuningXaml);
     }
 
     [Fact]
@@ -901,6 +903,162 @@ public sealed class ControllersFfbAndStabilityTests
             foreach (string hex in forbiddenHexes)
                 Assert.DoesNotContain(hex, content, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    [Fact]
+    public void TelemetryEngine_InlineTestTargetMask_IsolatesMotionAndButtKickerIndependently()
+    {
+        var cfg = new AppConfig();
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.MasterGain = 1.0f;
+        cfg.Tuning.HapticsStrength = 1.0f;
+        cfg.Tuning.BoostMotionStrength = 1.0f;
+        cfg.Tuning.BoostShakerIntensity = 1.0f;
+
+        var idle = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            IsSessionRunning = true,
+            IsDataValid = true
+        };
+
+        // Case A: ButtKicker-only test target -> Motion axes MUST stay strictly 0 while ButtKicker fires!
+        using (var engine = new TelemetryEngine(cfg, isGameFocused: () => true))
+        {
+            engine.EngageOutput();
+            for (int i = 0; i < 15; i++)
+                engine.ProcessFrame(idle, 0.01f);
+
+            engine.TestTargetMask = TelemetryEngine.InlineTestTargetMask.ButtKicker;
+            engine.TriggerTestAfterburnerBurst();
+
+            float peakMotionSurge = 0f;
+            float peakBk = 0f;
+            for (int i = 0; i < 45; i++)
+            {
+                var p = engine.ProcessFrame(idle, 0.01f);
+                peakMotionSurge = MathF.Max(peakMotionSurge, MathF.Abs(p.LocalSurgeMs2));
+                peakBk = MathF.Max(peakBk, p.SuspVelFL);
+            }
+
+            Assert.Equal(0f, peakMotionSurge, 4);
+            Assert.True(peakBk > 0.05f, $"Expected ButtKicker-only test burst peak > 0.05, got {peakBk:F4}");
+        }
+
+        // Case B: Motion-only test target -> ButtKicker MUST stay silent while Motion surge fires!
+        using (var engine = new TelemetryEngine(cfg, isGameFocused: () => true))
+        {
+            engine.EngageOutput();
+            for (int i = 0; i < 15; i++)
+                engine.ProcessFrame(idle, 0.01f);
+
+            engine.TestTargetMask = TelemetryEngine.InlineTestTargetMask.Motion;
+            engine.TriggerTestAfterburnerBurst();
+
+            float peakMotionSurge = 0f;
+            float peakBk = 0f;
+            for (int i = 0; i < 45; i++)
+            {
+                var p = engine.ProcessFrame(idle, 0.01f);
+                peakMotionSurge = MathF.Max(peakMotionSurge, MathF.Abs(p.LocalSurgeMs2));
+                peakBk = MathF.Max(peakBk, p.SuspVelFL);
+            }
+
+            Assert.True(peakMotionSurge > 0.2f, $"Expected Motion-only test burst surge > 0.2 m/s^2, got {peakMotionSurge:F4}");
+            Assert.Equal(0f, peakBk, 4);
+        }
+    }
+
+    [Fact]
+    public void AppConfig_GlobalTactileHardwareAndFlattenedPerGameHotas_PersistAndMigrateCleanly()
+    {
+        var cfg = new AppConfig();
+
+        // 1. Global ButtKicker layout + ShakeIt routing apply cleanly across game switches
+        cfg.Tuning.ButtKickerLayout = ButtKickerLayoutMode.MultiCorner;
+        cfg.Tuning.EnableSpeedRoadRumble = false;
+        cfg.CaptureGlobalTactileHardwareFromTuning();
+
+        cfg.SwitchGameTuningProfile("sw_squadrons", "mame_outrun", saveOutgoing: true);
+        cfg.ApplyGlobalTactileHardwareToTuning();
+        Assert.Equal(ButtKickerLayoutMode.MultiCorner, cfg.Tuning.ButtKickerLayout);
+        Assert.False(cfg.Tuning.EnableSpeedRoadRumble);
+
+        // 2. Legacy per-ship HOTAS profile ("rebel_galaxy_outlaw::Platypus") seamlessly migrates to flattened per-game slot
+        string legacyKey = AppConfig.BuildShipProfileKey("rebel_galaxy_outlaw", "Platypus");
+        cfg.PerShipHotasProfiles[legacyKey] = new HotasBindingSettings
+        {
+            ShipPresetName = "Platypus",
+            PrimaryFireButton = 7,
+            BoostButton = 11,
+            ShipInertia = 0.72f
+        };
+        cfg.PerGameLastShipPreset["rebel_galaxy_outlaw"] = "Platypus";
+
+        bool migrated = cfg.SwitchGameHotasProfile(string.Empty, "rebel_galaxy_outlaw", saveOutgoing: false);
+        Assert.True(migrated);
+        Assert.Equal(AppConfig.FlattenedPerGameHotasSlot, cfg.Hotas.ShipPresetName);
+        Assert.Equal(7, cfg.Hotas.PrimaryFireButton);
+        Assert.Equal(11, cfg.Hotas.BoostButton);
+        Assert.Equal(0.72f, cfg.Hotas.ShipInertia, 3);
+
+        // 3. Independent MinimizeToSystemTray defaults true regardless of StartupWindowMode
+        Assert.Equal(AppStartupWindowMode.Normal, cfg.StartupWindowMode);
+        Assert.True(cfg.MinimizeToSystemTray);
+    }
+
+    [Fact]
+    public void Phase2_SidebarSubTabsEffectMatrixAndThresholdMeters_XamlIntegrity()
+    {
+        string dir = AppContext.BaseDirectory;
+        string? repoRoot = null;
+        for (int i = 0; i < 7 && dir != null; i++)
+        {
+            if (File.Exists(Path.Combine(dir, "SquadronsSimHubTelemetry.sln")))
+            {
+                repoRoot = dir;
+                break;
+            }
+            dir = Directory.GetParent(dir)?.FullName!;
+        }
+        Assert.NotNull(repoRoot);
+
+        string appRoot = Path.Combine(repoRoot!, "src", "SquadronsTelemetry.App");
+        string mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        string gameXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "GameSetupView.xaml"));
+        string tuningXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "TuningOutputsView.xaml"));
+        string appsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SimHubHealthView.xaml"));
+        string splashXaml = File.ReadAllText(Path.Combine(appRoot, "SplashWindow.xaml"));
+
+        // Sidebar Rail + Grouped Searchable Game Picker in MainWindow
+        Assert.Contains("SidebarNavButton", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("ToggleSidebarCommand", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("FilteredGamePickerItems", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("ToggleFavoriteGameCommand", mainXaml, StringComparison.Ordinal);
+
+        // Game & Controllers 2 sub-tabs + removed duplicated raw-JSON TextBoxes
+        Assert.Contains("SubTab: Game, Hook &amp; Gate", gameXaml, StringComparison.Ordinal);
+        Assert.Contains("SubTab: Controllers &amp; Bindings", gameXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("MameLatestRawJsonText", gameXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ExternalHookLatestRawJsonText", gameXaml, StringComparison.Ordinal);
+
+        // Effect Matrix 3 sub-tabs + device isolation toggles + Mute buttons + Pill Reset + ThresholdMeterControl
+        Assert.Contains("SubTab: Effect Matrix &amp; Test Bench", tuningXaml, StringComparison.Ordinal);
+        Assert.Contains("SubTab: 6DOF Axis &amp; Safety", tuningXaml, StringComparison.Ordinal);
+        Assert.Contains("SubTab: Hit Detector Sensors", tuningXaml, StringComparison.Ordinal);
+        Assert.Contains("TestTargetMotion", tuningXaml, StringComparison.Ordinal);
+        Assert.Contains("ToggleMuteEffectCommand", tuningXaml, StringComparison.Ordinal);
+        Assert.Contains("ResetTargetSlider", tuningXaml, StringComparison.Ordinal);
+        Assert.Contains("ThresholdMeterControl", tuningXaml, StringComparison.Ordinal);
+
+        // Apps & Settings: Global ButtKicker hardware, Advanced Expander, independent MinimizeToSystemTray, VR Voice Previews
+        Assert.Contains("ButtKickerLayoutOptions", appsXaml, StringComparison.Ordinal);
+        Assert.Contains("<Expander", appsXaml, StringComparison.Ordinal);
+        Assert.Contains("MinimizeToSystemTray", appsXaml, StringComparison.Ordinal);
+        Assert.Contains("PreviewVoiceActivatedCommand", appsXaml, StringComparison.Ordinal);
+        Assert.Contains("TestVoiceEStopCommand", appsXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("#475569", splashXaml, StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed class StubInputProvider : IFlightInputProvider

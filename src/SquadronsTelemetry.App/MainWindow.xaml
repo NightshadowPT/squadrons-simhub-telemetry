@@ -4,7 +4,7 @@
         xmlns:views="clr-namespace:SquadronsTelemetry.App.Views"
         Title="{Binding WindowTitleText}"
         Icon="pack://application:,,,/Assets/AppIcon.ico"
-        Width="1280" Height="880" MinWidth="1060" MinHeight="700"
+        Width="1320" Height="880" MinWidth="1040" MinHeight="700"
         Background="{StaticResource BgDeepBrush}"
         Foreground="{StaticResource TextPrimaryBrush}"
         FontFamily="{StaticResource UiFont}"
@@ -16,7 +16,7 @@
         <KeyBinding Key="F12" Command="{Binding EngageEmergencyParkCommand}"/>
     </Window.InputBindings>
 
-    <Grid Margin="14,12,14,12">
+    <Grid Margin="12,10,12,10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -24,48 +24,214 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- ═══ TOP COMMAND BAR ══════════════════════════════════════════════════ -->
-        <Border Grid.Row="0" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="14,10">
-            <StackPanel>
-                <!-- Row 1: Two-Tone Forged Brand, UDP/Safety Metrics, LIVE Pill, Start/Stop & Latching E-STOP -->
-                <Grid>
+        <!-- ═══ COMPACT COMMAND TOP BAR (~66 px) ═════════════════════════════════ -->
+        <Border Grid.Row="0" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="12,8">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Top Line: Brand + Grouped/Searchable Game Picker + Auto-Detect + Safety Cluster -->
+                <Grid Grid.Row="0">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- Two-Tone Forged Wordmark + Version Badge + Live Status -->
-                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="MOTION" FontSize="19" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                            <TextBlock Text=" FORGE" FontSize="19" FontWeight="Bold" Foreground="{StaticResource BrandEmberBrush}" VerticalAlignment="Center"/>
-                            <Border Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderBrushInteractive}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="10,0,8,0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding AppVersionText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
-                            </Border>
-                            <!-- Pulsing Emerald LIVE Pill (visible ONLY while actively transmitting) -->
-                            <Border Background="#14532D" BorderBrush="{StaticResource AccentGreenBrush}" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center"
-                                    Visibility="{Binding IsOutputTransmitting, Converter={StaticResource BoolToVis}}">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Ellipse Width="7" Height="7" Fill="{StaticResource AccentGreenBrightBrush}" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="LIVE" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrightBrush}"/>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                        <TextBlock Text="{Binding SourceStatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                    <!-- Brand Mark + Version + Pulsing Emerald LIVE Pill -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="MOTION" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                        <TextBlock Text=" FORGE" FontSize="18" FontWeight="Bold" Foreground="{StaticResource BrandEmberBrush}" VerticalAlignment="Center"/>
+                        <Border Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderBrushInteractive}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="8,0,6,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding AppVersionText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                        </Border>
+                        <Border Background="#14532D" BorderBrush="{StaticResource AccentGreenBrush}" BorderThickness="1" CornerRadius="10" Padding="7,2" VerticalAlignment="Center"
+                                Visibility="{Binding IsOutputTransmitting, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="7" Height="7" Fill="{StaticResource AccentGreenBrightBrush}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="LIVE" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrightBrush}"/>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
-                    <!-- UDP Rate & Semantic Safety Guard -->
-                    <Border Grid.Column="1" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12,6" Margin="12,0,14,0" VerticalAlignment="Center">
+                    <!-- Grouped & Searchable Game Picker + Auto-Detect -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Grid x:Name="GamePickerAnchor">
+                            <Button x:Name="GamePickerTriggerButton"
+                                    Command="{Binding ToggleGamePickerCommand}"
+                                    AutomationProperties.Name="Game Picker Dropdown"
+                                    MinWidth="265" MaxWidth="330" MinHeight="34" Padding="10,5"
+                                    Background="{StaticResource BgInsetBrush}"
+                                    BorderBrush="{StaticResource BorderBrushInteractive}"
+                                    HorizontalContentAlignment="Stretch"
+                                    ToolTip="Click to search games, pin Favorites (★), or manage dynamic MAME ROM profiles">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="▾" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                    <Border DockPanel.Dock="Right" Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="3" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ActiveEffectiveGenreDisplayName}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                                    </Border>
+                                    <TextBlock Text="{Binding SelectedGameProfile.DisplayName}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Button>
+
+                            <!-- Grouped & Searchable Game Picker Popup -->
+                            <Popup IsOpen="{Binding IsGamePickerOpen, Mode=TwoWay}"
+                                   PlacementTarget="{Binding ElementName=GamePickerTriggerButton}"
+                                   Placement="Bottom"
+                                   StaysOpen="False"
+                                   AllowsTransparency="True"
+                                   PopupAnimation="Fade">
+                                <Border Width="370" MaxHeight="440"
+                                        Background="{StaticResource BgCardBrush}"
+                                        BorderBrush="{StaticResource AccentCyanBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Margin="0,4,0,0"
+                                        Padding="8">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+
+                                        <!-- Search Box -->
+                                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Grid.Column="0"
+                                                     Text="{Binding GameSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                                     ToolTip="Type a game name, MAME ROM, or genre (e.g. OutRun, Squadrons, Bike)..."/>
+                                            <TextBlock Grid.Column="0"
+                                                       Text="Search games, ROMs, or genres..."
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                       IsHitTestVisible="False">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasGameSearchQuery}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <Button Grid.Column="1" Content="×"
+                                                    Command="{Binding ClearGameSearchCommand}"
+                                                    Visibility="{Binding HasGameSearchQuery, Converter={StaticResource BoolToVis}}"
+                                                    Width="28" MinHeight="28" Padding="0" Margin="6,0,0,0"/>
+                                        </Grid>
+
+                                        <!-- Grouped Game List -->
+                                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" MaxHeight="370" Padding="0,0,4,0">
+                                            <ItemsControl ItemsSource="{Binding FilteredGamePickerItems}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid>
+                                                            <!-- Group Header -->
+                                                            <TextBlock Text="{Binding GroupTitle}"
+                                                                       Visibility="{Binding IsGroupHeader, Converter={StaticResource BoolToVis}}"
+                                                                       FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}"
+                                                                       Margin="4,8,4,4"/>
+
+                                                            <!-- Selectable Game Row -->
+                                                            <Border CornerRadius="5" Margin="0,1" Padding="4,2">
+                                                                <Border.Style>
+                                                                    <Style TargetType="Border">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                        <Setter Property="Background" Value="Transparent"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsGroupHeader}" Value="True">
+                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                                <Setter Property="Background" Value="{StaticResource ActionPrimaryBrush}"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Border.Style>
+                                                                <DockPanel>
+                                                                    <!-- Remove Dynamic Custom MAME ROM button -->
+                                                                    <Button DockPanel.Dock="Right"
+                                                                            Content="×"
+                                                                            Visibility="{Binding IsCustomMame, Converter={StaticResource BoolToVis}}"
+                                                                            Command="{Binding DataContext.RemoveCustomMameGameCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding Profile}"
+                                                                            Width="24" Height="24" MinHeight="24" Padding="0" Margin="4,0,0,0"
+                                                                            ToolTip="Remove dynamic custom MAME ROM profile"/>
+
+                                                                    <!-- Pin Favorite Star button -->
+                                                                    <Button DockPanel.Dock="Right"
+                                                                            Command="{Binding DataContext.ToggleFavoriteGameCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding Profile}"
+                                                                            Width="26" Height="24" MinHeight="24" Padding="0" Margin="4,0,0,0"
+                                                                            Background="Transparent" BorderThickness="0"
+                                                                            ToolTip="Pin or unpin Favorite game">
+                                                                        <TextBlock FontSize="13">
+                                                                            <TextBlock.Style>
+                                                                                <Style TargetType="TextBlock">
+                                                                                    <Setter Property="Text" Value="☆"/>
+                                                                                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                                                    <Style.Triggers>
+                                                                                        <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                                                                                            <Setter Property="Text" Value="★"/>
+                                                                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                                                        </DataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </TextBlock.Style>
+                                                                        </TextBlock>
+                                                                    </Button>
+
+                                                                    <!-- Select Game Row Button -->
+                                                                    <Button Command="{Binding DataContext.SelectGameProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding Profile}"
+                                                                            Background="Transparent" BorderThickness="0"
+                                                                            Padding="6,4" MinHeight="26"
+                                                                            HorizontalContentAlignment="Stretch">
+                                                                        <DockPanel>
+                                                                            <Border DockPanel.Dock="Right" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="3" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                                                                <TextBlock Text="{Binding GenreBadge}" FontFamily="{StaticResource MonoFont}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                                            </Border>
+                                                                            <TextBlock Text="{Binding DisplayName}" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                        </DockPanel>
+                                                                    </Button>
+                                                                </DockPanel>
+                                                            </Border>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Border>
+                            </Popup>
+                        </Grid>
+
+                        <CheckBox Content="Auto-Detect"
+                                  IsChecked="{Binding AutoSwitchRunningGame}"
+                                  ToolTip="Automatically switches to the matching game or MAME ROM profile whenever a game launches (stops motion safely on switch)."
+                                  VerticalAlignment="Center"
+                                  Margin="10,0,0,0"/>
+                    </StackPanel>
+
+                    <!-- Compact UDP Rate & Semantic Safety Guard -->
+                    <Border Grid.Column="2" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="10,0,12,0" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <StackPanel Margin="0,0,14,0">
-                                <TextBlock Text="UDP RATE" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
-                                <TextBlock Text="{Binding UdpRateText}" FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                            <StackPanel Margin="0,0,12,0">
+                                <TextBlock Text="UDP RATE" FontSize="9" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock Text="{Binding UdpRateText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
                             </StackPanel>
                             <StackPanel>
-                                <TextBlock Text="SAFETY GUARD" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
-                                <TextBlock Text="{Binding SafetyStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="Bold">
+                                <TextBlock Text="SAFETY GUARD" FontSize="9" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock Text="{Binding SafetyStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
@@ -84,17 +250,17 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Start / Stop Motion Button (Emerald Start -> Cobalt/Slate Stop; Locked when E-STOP Latched; >=42px tall, >=20px gap) -->
-                    <Button Grid.Column="2"
+                    <!-- Start / Stop Motion Button (>=42px tall, >=20px gap from E-STOP) -->
+                    <Button Grid.Column="3"
                             Content="{Binding OutputButtonText}"
                             Command="{Binding ToggleOutputCommand}"
                             IsEnabled="{Binding CanToggleOutput}"
                             ToolTip="Starts sending 100 Hz telemetry to SimHub from a flat, level rig (Safe Start). Click again to smoothly level and stop."
                             FontSize="13"
                             FontWeight="Bold"
-                            MinWidth="172"
+                            MinWidth="166"
                             MinHeight="42"
-                            Padding="16,8"
+                            Padding="14,8"
                             Margin="0,0,20,0">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -122,16 +288,16 @@
                         </Button.Style>
                     </Button>
 
-                    <!-- ISO 13850 Strictly Latching SOFT E-STOP [F12] (>=42px tall; double-click NEVER clears!) -->
-                    <Button Grid.Column="3"
+                    <!-- ISO 13850 Strictly Latching SOFT E-STOP [F12] -->
+                    <Button Grid.Column="4"
                             Content="{Binding EmergencyParkButtonText}"
                             Command="{Binding EngageEmergencyParkCommand}"
                             ToolTip="ISO 13850 Latching Soft E-STOP (F12). Immediately zeroes all 6DOF, FFB, and ButtKicker outputs. Use the Reset banner below to clear when safe."
                             FontSize="13"
                             FontWeight="Bold"
-                            MinWidth="166"
+                            MinWidth="160"
                             MinHeight="42"
-                            Padding="16,8">
+                            Padding="14,8">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                 <Setter Property="Background" Value="{StaticResource StatusDangerFillBrush}"/>
@@ -149,16 +315,15 @@
                     </Button>
                 </Grid>
 
-                <!-- Row 2: 3-Pill Readiness Bar (Clickable Traffic-Light Pills: SimHub · Controls · Output Gate / Focus) -->
-                <DockPanel Margin="0,8,0,0">
+                <!-- Second Compact Strip: 3 Clickable Readiness Pills + Active Connection Summary -->
+                <DockPanel Grid.Row="1" Margin="0,7,0,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="READINESS:" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
 
-                        <!-- Pill 1: SimHub -> Tab 5 (index 4) -->
                         <Button Style="{StaticResource ReadinessPillButton}"
                                 Command="{Binding OpenSimHubTabCommand}"
                                 Margin="0,0,8,0"
-                                ToolTip="Click to open Tab 5: Configure Applications">
+                                ToolTip="Open Apps &amp; Settings (SimHub, MAME &amp; Global Hardware)">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Ellipse.Style>
@@ -175,15 +340,14 @@
                                         </Style>
                                     </Ellipse.Style>
                                 </Ellipse>
-                                <TextBlock Text="{Binding SimHubPillText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding SimHubPillText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
                             </StackPanel>
                         </Button>
 
-                        <!-- Pill 2: Controls / Hook -> Smart route to Tab 2 (Hook waiting) or Tab 3 (USB Controllers) -->
                         <Button Style="{StaticResource ReadinessPillButton}"
                                 Command="{Binding OpenControlsReadinessTargetCommand}"
                                 Margin="0,0,8,0"
-                                ToolTip="Click to open Controllers or Active Hook Setup">
+                                ToolTip="Open Active Hook Setup or Controllers &amp; Bindings">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Ellipse.Style>
@@ -200,14 +364,13 @@
                                         </Style>
                                     </Ellipse.Style>
                                 </Ellipse>
-                                <TextBlock Text="{Binding ControlsPillText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding ControlsPillText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
                             </StackPanel>
                         </Button>
 
-                        <!-- Pill 3: Output Gate / Focus -> Tab 1 (index 0) -->
                         <Button Style="{StaticResource ReadinessPillButton}"
                                 Command="{Binding OpenLiveHudTabCommand}"
-                                ToolTip="Click to open Tab 1: Live HUD &amp; Output Gate / Focus controls">
+                                ToolTip="Open Dashboard &amp; Live HUD">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Ellipse.Style>
@@ -224,55 +387,21 @@
                                         </Style>
                                     </Ellipse.Style>
                                 </Ellipse>
-                                <TextBlock Text="{Binding OutputGatePillText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding OutputGatePillText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
 
-                    <TextBlock Text="{Binding OutputGateLiveReadout}"
+                    <TextBlock Text="{Binding ActiveConnectionSummary}"
                                HorizontalAlignment="Right"
                                VerticalAlignment="Center"
                                FontFamily="{StaticResource MonoFont}"
-                               FontSize="12"
-                               Foreground="{StaticResource TextMutedBrush}"
+                               FontSize="11"
+                               Foreground="{StaticResource AccentCyanBrush}"
                                TextTrimming="CharacterEllipsis"
-                               Margin="12,0,0,0"/>
+                               Margin="14,0,0,0"/>
                 </DockPanel>
-
-                <!-- Row 3: 1:1 Game Picker + Auto-Detect Running Game + Active Hook Summary -->
-                <Grid Margin="0,8,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                        <TextBlock Text="GAME:" Style="{StaticResource MutedLabel}" FontWeight="Bold" Margin="0,0,8,0"/>
-                        <ComboBox Width="310"
-                                  ItemsSource="{Binding GameProfiles}"
-                                  DisplayMemberPath="DisplayName"
-                                  SelectedItem="{Binding SelectedGameProfile}"/>
-                    </StackPanel>
-
-                    <CheckBox Grid.Column="1"
-                              Content="Auto-Detect"
-                              IsChecked="{Binding AutoSwitchRunningGame}"
-                              ToolTip="Enabled by default: automatically switches to the matching game or MAME ROM profile whenever a game launches (stops motion safely on switch)."
-                              VerticalAlignment="Center"
-                              Margin="0,0,14,0"/>
-
-                    <!-- Active 1:1 Hook Summary -->
-                    <Border Grid.Column="2" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="10,5" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding ActiveConnectionSummary}"
-                                   Foreground="{StaticResource AccentCyanBrush}"
-                                   FontFamily="{StaticResource MonoFont}"
-                                   FontSize="12"
-                                   TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center"/>
-                    </Border>
-                </Grid>
-            </StackPanel>
+            </Grid>
         </Border>
 
         <!-- ═══ ISO 13850 FULL-WIDTH LATCHING E-STOP HAZARD BANNER ═══════════════ -->
@@ -305,32 +434,191 @@
             </DockPanel>
         </Border>
 
-        <!-- ═══ MODULAR 5-TAB WORKSPACE ══════════════════════════════════════════ -->
-        <TabControl Grid.Row="2" SelectedIndex="{Binding SelectedTabIndex}">
-            <TabItem Header="1. LIVE HUD">
-                <views:LiveHudView x:Name="LiveHudTabView"/>
-            </TabItem>
+        <!-- ═══ MAIN WORKSPACE: COLLAPSIBLE LEFT SIDEBAR RAIL + 4 SECTIONS ═══════ -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
 
-            <TabItem Header="2. GAME SETUP &amp; CONTROLS">
-                <views:GameSetupView/>
-            </TabItem>
+            <!-- Collapsible Left Vertical Sidebar Rail (214px Expanded / 62px Collapsed) -->
+            <Border Grid.Column="0"
+                    Width="{Binding SidebarWidth}"
+                    Style="{StaticResource HudCard}"
+                    Padding="6,10">
+                <DockPanel LastChildFill="True">
+                    <!-- Bottom Collapse Toggle & Quick VR/Tray Status -->
+                    <StackPanel DockPanel.Dock="Bottom" Margin="2,8,2,0">
+                        <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <TextBlock Text="ACTIVE SOURCE" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock Text="{Binding SourceStatusText}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
 
-            <TabItem Header="3. CONTROLLERS">
-                <views:ControllersView/>
-            </TabItem>
+                        <Button Command="{Binding ToggleSidebarCommand}"
+                                AutomationProperties.Name="Toggle Sidebar Rail"
+                                ToolTip="{Binding SidebarToggleTooltip}"
+                                Padding="8,6" MinHeight="32"
+                                HorizontalContentAlignment="Center">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="◂  Collapse Rail"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                                                    <Setter Property="Text" Value="▸"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
 
-            <TabItem Header="4. MOTION, FFB &amp; BUTTKICKER">
-                <views:TuningOutputsView/>
-            </TabItem>
+                    <!-- 4 Core Navigation Sections -->
+                    <StackPanel>
+                        <TextBlock Text="WORKSPACE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="10,0,0,8">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
 
-            <TabItem Header="5. CONFIGURE APPLICATIONS">
-                <views:SimHubHealthView/>
-            </TabItem>
-        </TabControl>
+                        <!-- 1. Dashboard & HUD -->
+                        <Button Style="{StaticResource SidebarNavButton}"
+                                Command="{Binding SelectSectionCommand}" CommandParameter="0"
+                                Tag="{Binding IsNavDashboard}"
+                                AutomationProperties.Name="Nav: Dashboard &amp; HUD"
+                                ToolTip="1. Dashboard &amp; Live HUD">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="M 1,9 A 7,7 0 1 1 15,9 M 8,9 L 12,5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Width="16" Height="16" Stretch="Uniform" Margin="2,0,10,0"/>
+                                <TextBlock Text="Dashboard &amp; HUD" VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Button>
+
+                        <!-- 2. Game & Controllers -->
+                        <Button Style="{StaticResource SidebarNavButton}"
+                                Command="{Binding SelectSectionCommand}" CommandParameter="1"
+                                Tag="{Binding IsNavGameControllers}"
+                                AutomationProperties.Name="Nav: Game &amp; Controllers"
+                                ToolTip="2. Game, Hook, Gate &amp; USB Controllers">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="M 2,5 L 14,5 L 15,12 L 11,10 L 5,10 L 1,12 Z M 5,7.5 L 7,7.5 M 6,6.5 L 6,8.5 M 11,7 L 11.5,7 M 12.5,8 L 13,8" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" Width="16" Height="16" Stretch="Uniform" Margin="2,0,10,0"/>
+                                <TextBlock Text="Game &amp; Controllers" VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Button>
+
+                        <!-- 3. Tuning & Effects -->
+                        <Button Style="{StaticResource SidebarNavButton}"
+                                Command="{Binding SelectSectionCommand}" CommandParameter="2"
+                                Tag="{Binding IsNavTuning}"
+                                AutomationProperties.Name="Nav: Tuning &amp; Effects"
+                                ToolTip="3. Effect Matrix, 6DOF Axis Safety &amp; Hit Sensors">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="M 2,4 L 14,4 M 2,8 L 14,8 M 2,12 L 14,12 M 6,2.5 L 6,5.5 M 11,6.5 L 11,9.5 M 5,10.5 L 5,13.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" Width="16" Height="16" Stretch="Uniform" Margin="2,0,10,0"/>
+                                <TextBlock Text="Tuning &amp; Effects" VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Button>
+
+                        <!-- 4. Apps & Settings -->
+                        <Button Style="{StaticResource SidebarNavButton}"
+                                Command="{Binding SelectSectionCommand}" CommandParameter="3"
+                                Tag="{Binding IsNavApps}"
+                                AutomationProperties.Name="Nav: Apps &amp; Settings"
+                                ToolTip="4. SimHub, MAME, Global Hardware, VR &amp; Diagnostics">
+                            <DockPanel LastChildFill="True">
+                                <Ellipse DockPanel.Dock="Right" Width="7" Height="7" Fill="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="4,0,0,0"
+                                         Visibility="{Binding ShowSimHubAttentionBanner, Converter={StaticResource BoolToVis}}"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path Data="M 8,2 L 9.5,4 L 12,3.5 L 12.5,6 L 14.5,7.5 L 13,9.5 L 13.5,12 L 11,12.5 L 9.5,14.5 L 8,13 L 6.5,14.5 L 5,12.5 L 2.5,12 L 3,9.5 L 1.5,7.5 L 3.5,6 L 4,3.5 L 6.5,4 Z M 8,6 A 2,2 0 1 1 7.99,6 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" Width="16" Height="16" Stretch="Uniform" Margin="2,0,10,0"/>
+                                    <TextBlock Text="Apps &amp; Settings" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Active Section Content Host (Instant 0ms switching, preserves LiveHudTabView waveform handle) -->
+            <Grid Grid.Column="2">
+                <views:LiveHudView x:Name="LiveHudTabView"
+                                   Visibility="{Binding IsNavDashboard, Converter={StaticResource BoolToVis}}"/>
+                <views:GameSetupView
+                                   Visibility="{Binding IsNavGameControllers, Converter={StaticResource BoolToVis}}"/>
+                <views:TuningOutputsView
+                                   Visibility="{Binding IsNavTuning, Converter={StaticResource BoolToVis}}"/>
+                <views:SimHubHealthView
+                                   Visibility="{Binding IsNavApps, Converter={StaticResource BoolToVis}}"/>
+            </Grid>
+        </Grid>
 
         <!-- ═══ FOOTER STATUS BAR ════════════════════════════════════════════════ -->
         <DockPanel Grid.Row="3" Margin="2,8,2,0">
-            <TextBlock Text="{Binding UdpEndpointText, StringFormat='Motion Forge  |  Target: udp://{0}  |  Packet Layout: 568 bytes (SimHub External Sim v3)'}"
+            <TextBlock Text="{Binding UdpEndpointText, StringFormat='Motion Forge  |  Target: udp://{0}  |  568-byte SimHub External Sim v3'}"
                        Style="{StaticResource MutedLabel}" FontFamily="{StaticResource MonoFont}"/>
             <TextBlock Text="{Binding SaveBanner}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="12,0,0,0" TextTrimming="CharacterEllipsis">
                 <TextBlock.Style>

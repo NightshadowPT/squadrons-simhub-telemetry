@@ -122,13 +122,24 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(OutputGateStateLevel));
             OnPropertyChanged(nameof(OutputGatePillState));
             OnPropertyChanged(nameof(OutputGatePillText));
+            OnPropertyChanged(nameof(ShowWindowOverrideRow));
         }
 
-        if (e.PropertyName is nameof(MotionTuningSettings.ButtKickerLayout) or null)
+        if (e.PropertyName is
+            nameof(MotionTuningSettings.ButtKickerLayout) or
+            nameof(MotionTuningSettings.EnableEngineRpmVibration) or
+            nameof(MotionTuningSettings.EnableBoostGearKick) or
+            nameof(MotionTuningSettings.EnableWeaponAbsHaptics) or
+            nameof(MotionTuningSettings.EnableSuspensionHaptics) or
+            nameof(MotionTuningSettings.EnableSpeedRoadRumble) or null)
         {
+            if (!_suppressTuningAutosave)
+                Config.CaptureGlobalTactileHardwareFromTuning();
             OnPropertyChanged(nameof(IsSingleUnderSeatLayout));
             OnPropertyChanged(nameof(ButtKickerLayoutHintText));
         }
+
+        NotifyAllEffectMuteProperties();
 
         if (_suppressTuningAutosave)
             return;
@@ -146,6 +157,8 @@ public sealed partial class MainViewModel
         if (e.PropertyName is nameof(StickFfbSettings.DynamicGLoadGain) or null)
             OnPropertyChanged(nameof(FfbDynamicLoadLabel));
 
+        NotifyAllEffectMuteProperties();
+
         if (_suppressTuningAutosave)
             return;
 
@@ -155,6 +168,10 @@ public sealed partial class MainViewModel
     private void OnImpactPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         _audioImpactMonitor.SyncEnabled(Config.Impact.UsesAudio);
+        OnPropertyChanged(nameof(AudioThresholdMarkerPct));
+        OnPropertyChanged(nameof(ScreenFlashThresholdMarkerPct));
+        OnPropertyChanged(nameof(ShieldDropThresholdMarkerPct));
+        NotifyAllEffectMuteProperties();
 
         if (_suppressTuningAutosave)
             return;
@@ -165,49 +182,59 @@ public sealed partial class MainViewModel
     // ── Inline Per-Effect Test Burst Triggers ────────────────────────────────
     private void TriggerTestEngineSweep()
     {
-        if (!EnsureNotEmergencyParkedForTest()) return;
+        if (!EnsureNotEmergencyParkedForTest() || !EnsureTestTargetSelected()) return;
         _engine.TriggerTestEngineSweep();
         NotifyInlineTestBanner("Engine Sweep (2.0s)");
     }
 
     private void TriggerTestGunBurst()
     {
-        if (!EnsureNotEmergencyParkedForTest()) return;
+        if (!EnsureNotEmergencyParkedForTest() || !EnsureTestTargetSelected()) return;
         _engine.TriggerTestGunBurst();
-        NotifyInlineTestBanner("Gun Burst (1.5s)");
+        NotifyInlineTestBanner(IsGroundVehicleGenre ? "Gear Shift Kick (1.5s)" : "Gun Burst (1.5s)");
     }
 
     private void TriggerTestMissileLaunch()
     {
-        if (!EnsureNotEmergencyParkedForTest()) return;
+        if (!EnsureNotEmergencyParkedForTest() || !EnsureTestTargetSelected()) return;
         _engine.TriggerTestMissileLaunch();
-        NotifyInlineTestBanner("Missile Launch (1.4s)");
+        NotifyInlineTestBanner(IsGroundVehicleGenre ? "Curb / Brake Bump (1.4s)" : "Missile Launch (1.4s)");
     }
 
     private void TriggerTestAfterburnerBurst()
     {
-        if (!EnsureNotEmergencyParkedForTest()) return;
+        if (!EnsureNotEmergencyParkedForTest() || !EnsureTestTargetSelected()) return;
         _engine.TriggerTestAfterburnerBurst();
-        NotifyInlineTestBanner("Afterburner Burst (1.8s)");
+        NotifyInlineTestBanner(IsGroundVehicleGenre ? "Turbo Kick (1.8s)" : "Afterburner Burst (1.8s)");
     }
 
     private void TriggerTestDriftSkidBurst()
     {
-        if (!EnsureNotEmergencyParkedForTest()) return;
+        if (!EnsureNotEmergencyParkedForTest() || !EnsureTestTargetSelected()) return;
         _engine.TriggerTestDriftSkidBurst();
-        NotifyInlineTestBanner("Drift / Skid Buffet (1.6s)");
+        NotifyInlineTestBanner(IsGroundVehicleGenre ? "Tire Skid Buffet (1.6s)" : "Drift / High-G Buffet (1.6s)");
     }
 
     private void TestHitImpact()
     {
-        if (!EnsureNotEmergencyParkedForTest()) return;
+        if (!EnsureNotEmergencyParkedForTest() || !EnsureTestTargetSelected()) return;
         if (!Config.Impact.Enabled)
         {
-            SaveBanner = "Incoming Hit Detection is disabled — enable it below before testing Hit Impact.";
+            SaveBanner = "Incoming Hit Detection is disabled — enable it in Hit Detector Sensors before testing Hit Impact.";
             return;
         }
         _engine.TriggerTestHitImpact();
-        NotifyInlineTestBanner("Hit Impact (1.2s)");
+        NotifyInlineTestBanner(IsGroundVehicleGenre ? "Crash / Hit Impact (1.2s)" : "Hit Impact (1.2s)");
+    }
+
+    private bool EnsureTestTargetSelected()
+    {
+        if (_engine.TestTargetMask == TelemetryEngine.InlineTestTargetMask.None)
+        {
+            SaveBanner = "Select at least one test target ([Motion], [FFB], or [ButtKicker]) before running effect tests.";
+            return false;
+        }
+        return true;
     }
 
     private void CancelInlineTestBurst()
@@ -226,7 +253,7 @@ public sealed partial class MainViewModel
     {
         if (_engine.IsEmergencyParked)
         {
-            SaveBanner = "SOFT E-STOP ACTIVE — Click 'CLEAR E-STOP (STANDBY)' before running effect tests.";
+            SaveBanner = "SOFT E-STOP ACTIVE — Click 'Reset E-Stop to Standby' before running effect tests.";
             return false;
         }
         if (_engine.OutputState == TelemetryOutputState.StoppingToFlat)
@@ -241,9 +268,14 @@ public sealed partial class MainViewModel
     {
         OnPropertyChanged(nameof(IsInlineTestActive));
         OnPropertyChanged(nameof(ActiveTestBurstText));
+        var targets = new List<string>(3);
+        if (TestTargetMotion) targets.Add("Motion");
+        if (TestTargetFfb) targets.Add("FFB");
+        if (TestTargetButtKicker) targets.Add("ButtKicker");
+        string targetList = string.Join(" + ", targets);
         SaveBanner = OutputEnabled
-            ? $"Testing {label} across Motion Rig, Stick FFB & ButtKicker..."
-            : $"Testing {label} (Click START MOTION in top bar to preview on Motion Rig & ButtKicker)";
+            ? $"Testing {label} on {targetList}..."
+            : $"Standby — click START MOTION in top bar to preview {label} on {targetList}";
     }
 
     // ── Profile Export (.json), Import (.json) & 10s Diagnostic Trace ────────
@@ -411,7 +443,6 @@ public sealed partial class MainViewModel
             Config.Tuning.SoftStartSeconds = safe.SoftStartSeconds;
             Config.Tuning.PositionSpikeThresholdMeters = safe.PositionSpikeThresholdMeters;
             Config.Tuning.HapticsStrength = safe.HapticsStrength;
-            Config.Tuning.ButtKickerLayout = safe.ButtKickerLayout;
             Config.Tuning.EngineRpmIntensity = safe.EngineRpmIntensity;
             Config.Tuning.WeaponShakerIntensity = safe.WeaponShakerIntensity;
             Config.Tuning.MissileShakerIntensity = safe.MissileShakerIntensity;
@@ -419,7 +450,6 @@ public sealed partial class MainViewModel
             Config.Tuning.BoostSustainShakerIntensity = safe.BoostSustainShakerIntensity;
             Config.Tuning.DriftBuffetShakerIntensity = safe.DriftBuffetShakerIntensity;
             Config.Tuning.OffRoadAndCrashShakerIntensity = safe.OffRoadAndCrashShakerIntensity;
-            Config.Tuning.EnableSpeedRoadRumble = safe.EnableSpeedRoadRumble;
             Config.Tuning.RoadRumbleStrength = safe.RoadRumbleStrength;
             Config.Tuning.SkidMotionStrength = safe.SkidMotionStrength;
             Config.Tuning.EnableFlightAmbientRumble = safe.EnableFlightAmbientRumble;
@@ -432,6 +462,8 @@ public sealed partial class MainViewModel
             Config.Tuning.BoostMotionStrength = safe.BoostMotionStrength;
             Config.Tuning.BoostSustainMotionStrength = safe.BoostSustainMotionStrength;
             Config.Hotas.ShipInertia = new HotasBindingSettings().ShipInertia;
+            // Global physical ButtKicker hardware layout & ShakeIt channel routing are never wiped by per-game reset
+            Config.ApplyGlobalTactileHardwareToTuning();
 
             var safeFfb = new StickFfbSettings();
             Config.StickFfb.MasterGain = safeFfb.MasterGain;
@@ -453,6 +485,7 @@ public sealed partial class MainViewModel
             _suppressTuningAutosave = false;
         }
 
+        NotifyAllEffectMuteProperties();
         OnPropertyChanged(nameof(IsSingleUnderSeatLayout));
         OnPropertyChanged(nameof(ButtKickerLayoutHintText));
         OnPropertyChanged(nameof(Config));

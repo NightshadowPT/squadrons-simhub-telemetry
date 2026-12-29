@@ -10,7 +10,9 @@ namespace SquadronsTelemetry.App.Behaviors;
 /// 1. Prevents mouse-wheel scrolling over closed ComboBoxes or Sliders from silently altering
 ///    output gates, hardware layouts, or live motion/FFB gains — forwarding wheel scroll cleanly
 ///    to the parent ScrollViewer instead.
-/// 2. Provides safe numeric-pill double-click reset without touching the live slider track.
+/// 2. Provides safe numeric-pill double-click reset (<see cref="ResetTargetSliderProperty"/> +
+///    <see cref="DefaultValueProperty"/>) so users can reset any slider cleanly without ever
+///    clicking on the live slider track.
 /// </summary>
 public static class InputSafetyBehaviors
 {
@@ -27,6 +29,32 @@ public static class InputSafetyBehaviors
     public static void SetPreventWheelHijack(DependencyObject obj, bool value) =>
         obj.SetValue(PreventWheelHijackProperty, value);
 
+    public static readonly DependencyProperty ResetTargetSliderProperty =
+        DependencyProperty.RegisterAttached(
+            "ResetTargetSlider",
+            typeof(Slider),
+            typeof(InputSafetyBehaviors),
+            new PropertyMetadata(null, OnResetTargetSliderChanged));
+
+    public static Slider? GetResetTargetSlider(DependencyObject obj) =>
+        obj.GetValue(ResetTargetSliderProperty) as Slider;
+
+    public static void SetResetTargetSlider(DependencyObject obj, Slider? value) =>
+        obj.SetValue(ResetTargetSliderProperty, value);
+
+    public static readonly DependencyProperty DefaultValueProperty =
+        DependencyProperty.RegisterAttached(
+            "DefaultValue",
+            typeof(double),
+            typeof(InputSafetyBehaviors),
+            new PropertyMetadata(double.NaN));
+
+    public static double GetDefaultValue(DependencyObject obj) =>
+        (double)obj.GetValue(DefaultValueProperty);
+
+    public static void SetDefaultValue(DependencyObject obj, double value) =>
+        obj.SetValue(DefaultValueProperty, value);
+
     private static void OnPreventWheelHijackChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not UIElement element)
@@ -37,6 +65,37 @@ public static class InputSafetyBehaviors
         {
             element.PreviewMouseWheel += OnElementPreviewMouseWheel;
         }
+    }
+
+    private static void OnResetTargetSliderChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not UIElement element)
+            return;
+
+        element.MouseLeftButtonDown -= OnPillMouseLeftButtonDown;
+        if (e.NewValue is Slider)
+        {
+            element.MouseLeftButtonDown += OnPillMouseLeftButtonDown;
+        }
+    }
+
+    private static void OnPillMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2 || sender is not DependencyObject dep)
+            return;
+
+        var slider = GetResetTargetSlider(dep);
+        if (slider == null || !slider.IsEnabled)
+            return;
+
+        double targetVal = GetDefaultValue(dep);
+        if (double.IsNaN(targetVal))
+            targetVal = GetDefaultValue(slider);
+        if (!double.IsFinite(targetVal))
+            return;
+
+        slider.Value = System.Math.Clamp(targetVal, slider.Minimum, slider.Maximum);
+        e.Handled = true;
     }
 
     private static void OnElementPreviewMouseWheel(object sender, MouseWheelEventArgs e)

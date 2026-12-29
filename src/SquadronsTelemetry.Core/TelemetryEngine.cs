@@ -135,11 +135,22 @@ public sealed class TelemetryEngine : IDisposable
     private float _missileLaunchTimer;
     private float _missileCooldownTimer;
 
+    [Flags]
+    public enum InlineTestTargetMask
+    {
+        None = 0,
+        Motion = 1,
+        Ffb = 2,
+        ButtKicker = 4,
+        All = Motion | Ffb | ButtKicker
+    }
+
     // Inline per-effect test burst state (plays short safe previews through real Motion + ButtKicker + StickFfb pipeline)
     private InlineTestBurstKind _activeTestBurst = InlineTestBurstKind.None;
     private float _testBurstDurationSec;
     private float _testBurstElapsedSec;
     private bool _testBurstActionTriggered;
+    private volatile int _testTargetMask = (int)InlineTestTargetMask.All;
 
     private readonly Func<bool> _isGameFocused;
     private readonly Func<bool>? _isHardwareEmergencyStopPressed;
@@ -196,6 +207,11 @@ public sealed class TelemetryEngine : IDisposable
     public ImpactTelemetryState LatestImpactState { get { lock (_stateLock) return _latestImpactState; } }
     public InlineTestBurstKind ActiveTestBurst { get { lock (_stateLock) return _activeTestBurst; } }
     public bool IsInlineTestActive { get { lock (_stateLock) return _activeTestBurst != InlineTestBurstKind.None && _testBurstElapsedSec < _testBurstDurationSec; } }
+    public InlineTestTargetMask TestTargetMask
+    {
+        get => (InlineTestTargetMask)_testTargetMask;
+        set => _testTargetMask = (int)value;
+    }
     public int DiagnosticTraceCount { get { lock (_traceLock) return _traceCount; } }
 
     /// <summary>
@@ -1421,23 +1437,46 @@ public sealed class TelemetryEngine : IDisposable
             _lastActiveDisplayRpm = 0f;
         }
 
+        var testMask = TestTargetMask;
+        bool muteMotionForTest = testBurstActive && (testMask & InlineTestTargetMask.Motion) == 0;
+        bool muteButtKickerForTest = testBurstActive && (testMask & InlineTestTargetMask.ButtKicker) == 0;
+
         var tactileInput = new ButtKickerSynthesizerInput(
             Raw: raw,
-            Active: active,
+            Active: active && !muteButtKickerForTest,
             IsEmergencyParked: _emergencyParked,
             IsRacing: isRacing,
-            SmoothFade: smoothFade,
-            BaseEngineLevel: baseEngineLevel,
-            EngineRpmScale: engineRumbleScale,
-            EngineRumbleSmooth: rumbleSmooth,
-            BoostSustainSmooth: boostSustainSmooth,
-            CombinedHitEnv: hitEnv,
+            SmoothFade: muteButtKickerForTest ? 0f : smoothFade,
+            BaseEngineLevel: muteButtKickerForTest ? 0f : baseEngineLevel,
+            EngineRpmScale: muteButtKickerForTest ? 0f : engineRumbleScale,
+            EngineRumbleSmooth: muteButtKickerForTest ? 0f : rumbleSmooth,
+            BoostSustainSmooth: muteButtKickerForTest ? 0f : boostSustainSmooth,
+            CombinedHitEnv: muteButtKickerForTest ? 0f : hitEnv,
             CombinedHitDirX: combinedHitDirX,
-            DisplayRpm: displayRpm,
+            DisplayRpm: muteButtKickerForTest ? 0f : displayRpm,
             DisplayRpmMax: displayRpmMax);
 
         var tactile = _tactileSynthesizer.Step(tactileInput, tuning, Config.Impact, Config.Tactile, dt);
         activeEffects |= tactile.ActiveEffects;
+        if (muteMotionForTest)
+        {
+            pitchOut = 0f;
+            rollOut = 0f;
+            pitchRateOut = 0f;
+            rollRateOut = 0f;
+            yawRateOut = 0f;
+            surgeOut = 0f;
+            swayOut = 0f;
+            heaveOut = 0f;
+            activeEffects &= ~(
+                ActiveOutputEffects.MotionEngineRumble |
+                ActiveOutputEffects.MotionGunRecoil |
+                ActiveOutputEffects.MotionMissileKick |
+                ActiveOutputEffects.MotionBoostKick |
+                ActiveOutputEffects.MotionBoostSustain |
+                ActiveOutputEffects.MotionDriftSkidBuffet |
+                ActiveOutputEffects.MotionHitImpact);
+        }
 
         // Complete graceful StoppingToFlat once every motion axis (including Yaw, angular rates, micro-vibrations)
         // AND tactile/RPM channels have reached flat/silent 0.0 and settled.
@@ -1997,16 +2036,19 @@ public sealed class TelemetryEngine : IDisposable
                 }
 
                 bool motionEnabled = _outputState == TelemetryOutputState.Transmitting && !_emergencyParked;
-                ffbCmd = _stickFfbSynthesizer.Synthesize(
-                    effectiveRaw,
-                    processed,
-                    Config.StickFfb,
-                    _emergencyParked,
-                    dt,
-                    Config.Impact.StickFfbHitStrength,
-                    motionEnabled);
+                bool muteFfbForTest = IsInlineTestActive && (TestTargetMask & InlineTestTargetMask.Ffb) == 0;
+                ffbCmd = muteFfbForTest
+                    ? StickFfbCommand.Zero
+                    : _stickFfbSynthesizer.Synthesize(
+                        effectiveRaw,
+                        processed,
+                        Config.StickFfb,
+                        _emergencyParked,
+                        dt,
+                        Config.Impact.StickFfbHitStrength,
+                        motionEnabled);
 
-                DispatchStickFfbOutput(ffbCmd, motionEnabled, processed.IsOutputGatedPaused);
+                DispatchStickFfbOutput(ffbCmd, motionEnabled && !muteFfbForTest, processed.IsOutputGatedPaused);
             }
 
             UpdateLatestTraceStickFfb(ffbCmd);

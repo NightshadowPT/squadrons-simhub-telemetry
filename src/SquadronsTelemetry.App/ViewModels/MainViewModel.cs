@@ -176,6 +176,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
         // Load saved per-game controller role assignments (MOZA AB9+VKB STECS for flight; Simagic Wheel+Pedals+Shifter for driving)
         Config.SwitchGameControllersProfile(string.Empty, _selectedGameProfile.Id, saveOutgoing: false);
+        Config.ApplyGlobalTactileHardwareToTuning();
         _prevEffectiveGenre = _selectedGameProfile.Genre;
         _tuningAutosaveStatus = $"Per-Game Tuning Auto-Save: Active ({_selectedGameProfile.DisplayName})";
 
@@ -247,7 +248,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             },
             getShieldRegion: GetActiveGameShieldRegion);
 
-        // Navigation & Core Commands (5-Tab Workspace)
+        // Navigation & Core Commands (4-Section Collapsible Sidebar Rail + Zero-Scroll Sub-Tabs)
         ToggleOutputCommand = new RelayCommand(ToggleOutput);
         EmergencyParkCommand = new RelayCommand(TriggerGlobalEmergencyStop);
         EngageEmergencyParkCommand = new RelayCommand(TriggerGlobalEmergencyStop);
@@ -262,11 +263,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         PreviewVoiceActivatedCommand = new RelayCommand(() => PreviewVoiceCue(true));
         PreviewVoiceDeactivatedCommand = new RelayCommand(() => PreviewVoiceCue(false));
         OpenLiveHudTabCommand = new RelayCommand(() => SelectedTabIndex = 0);
-        OpenGameSetupTabCommand = new RelayCommand(() => SelectedTabIndex = 1);
-        OpenControllersTabCommand = new RelayCommand(() => SelectedTabIndex = 2);
+        OpenGameSetupTabCommand = new RelayCommand(() => { SelectedTabIndex = 1; SelectedGameSubTabIndex = 0; });
+        OpenControllersTabCommand = new RelayCommand(() => { SelectedTabIndex = 1; SelectedGameSubTabIndex = 1; });
         OpenControlsReadinessTargetCommand = new RelayCommand(OpenControlsReadinessTarget);
-        OpenTuningTabCommand = new RelayCommand(() => SelectedTabIndex = 3);
-        OpenSimHubTabCommand = new RelayCommand(() => SelectedTabIndex = 4);
+        OpenTuningTabCommand = new RelayCommand(() => { SelectedTabIndex = 2; SelectedTuningSubTabIndex = 0; });
+        OpenSimHubTabCommand = new RelayCommand(() => SelectedTabIndex = 3);
+        InitializeNavigationAndMatrixCommands();
 
         // Tuning, Inline Tests, Profile Export/Import & Diagnostics Commands
         RestoreSafeDefaultsCommand = new RelayCommand(RestoreSafeDefaults);
@@ -359,7 +361,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.6";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.7";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -375,17 +377,22 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         get => _selectedTabIndex;
         set
         {
-            if (_selectedTabIndex != value)
+            int clamped = System.Math.Clamp(value, 0, 3);
+            if (_selectedTabIndex != clamped)
             {
                 if (IsListeningForBind)
                     CancelBindListen();
-                _selectedTabIndex = value;
+                _selectedTabIndex = clamped;
                 OnPropertyChanged();
-                if (value == 2)
+                OnPropertyChanged(nameof(IsNavDashboard));
+                OnPropertyChanged(nameof(IsNavGameControllers));
+                OnPropertyChanged(nameof(IsNavTuning));
+                OnPropertyChanged(nameof(IsNavApps));
+                if (clamped == 1 && _selectedGameSubTabIndex == 1)
                 {
                     RefreshInputDevices();
                 }
-                else if (value == 4)
+                else if (clamped == 3)
                 {
                     RefreshSimHubHealthCheck();
                     RefreshMameHealthCheck();
@@ -420,14 +427,32 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private void OpenControlsReadinessTarget()
     {
-        SelectedTabIndex = _selectedConnectionOption.Mode switch
+        switch (_selectedConnectionOption.Mode)
         {
-            TelemetrySourceMode.MameTcpHook when !_mameSource.IsHookConnected => 1,
-            TelemetrySourceMode.MameHybridRacing when !_mameSource.IsHookConnected => 1,
-            TelemetrySourceMode.ExternalHookUdp when !_externalUdpSource.IsHookConnected => 1,
-            TelemetrySourceMode.MemoryReader when !_memorySource.AttachedProcessId.HasValue => 1,
-            _ => 2
-        };
+            case TelemetrySourceMode.MameTcpHook when !_mameSource.IsHookConnected:
+            case TelemetrySourceMode.MameHybridRacing when !_mameSource.IsHookConnected:
+                if (!_mameHealth.IsFullyConfigured)
+                {
+                    SelectedTabIndex = 3; // Apps & Settings -> 1-Click MAME setup
+                }
+                else
+                {
+                    SelectedTabIndex = 1;
+                    SelectedGameSubTabIndex = 0; // Game, Hook & Gate
+                }
+                break;
+
+            case TelemetrySourceMode.ExternalHookUdp when !_externalUdpSource.IsHookConnected:
+            case TelemetrySourceMode.MemoryReader when !_memorySource.AttachedProcessId.HasValue:
+                SelectedTabIndex = 1;
+                SelectedGameSubTabIndex = 0; // Game, Hook & Gate
+                break;
+
+            default:
+                SelectedTabIndex = 1;
+                SelectedGameSubTabIndex = 1; // Controllers & Bindings
+                break;
+        }
     }
 
     public string ControlsPillState
@@ -1414,13 +1439,24 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             }
         }
 
+        OnPropertyChanged(nameof(DashboardVehicleLabel));
+        OnPropertyChanged(nameof(IsHookMonitorAttentionState));
+        UpdateHookMonitorAutoExpansion();
+
         bool currentEmergencyParked = _engine.IsEmergencyParked;
         if (currentEmergencyParked != _prevEmergencyParked)
         {
             _prevEmergencyParked = currentEmergencyParked;
             NotifyEmergencyParkUiState();
             if (currentEmergencyParked)
+            {
+                if (Config.VoiceAlertEmergencyStop)
+                {
+                    _engine.SuppressAudioImpactForVoiceCue(1.5f);
+                    _voiceCuePlayer.PlayEmergencyStopCue(Config.Tuning.MotionHotkeyVoiceVolume);
+                }
                 SaveBanner = "SOFT E-STOP LATCHED [F12] — Click 'Reset E-Stop to Standby' in the hazard banner when safe.";
+            }
         }
 
         var latchedEffects = _engine.ConsumeLatchedActiveEffects();
@@ -1574,9 +1610,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     public void TriggerGlobalEmergencyStop()
     {
+        bool wasAlreadyParked = _engine.IsEmergencyParked;
         _engine.TriggerEmergencyPark();
         _prevEmergencyParked = _engine.IsEmergencyParked;
         NotifyEmergencyParkUiState();
+        if (!wasAlreadyParked && _engine.IsEmergencyParked && Config.VoiceAlertEmergencyStop)
+        {
+            _engine.SuppressAudioImpactForVoiceCue(1.5f);
+            _voiceCuePlayer.PlayEmergencyStopCue(Config.Tuning.MotionHotkeyVoiceVolume);
+        }
         SaveBanner = "SOFT E-STOP LATCHED [F12] — Click 'Reset E-Stop to Standby' in the hazard banner when safe.";
     }
 
@@ -1653,6 +1695,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                     : GameProfileCatalog.GetById(runningGameId, _gameProfiles);
 
                 SelectedGameProfile = targetProfile;
+                if (Config.VoiceAlertGameSwitched)
+                {
+                    _engine.SuppressAudioImpactForVoiceCue(1.2f);
+                    _voiceCuePlayer.PlayGameSwitchedCue(Config.Tuning.MotionHotkeyVoiceVolume);
+                }
                 SaveBanner = $"Auto-detected running game: {_selectedGameProfile.DisplayName} (motion safely stopped)";
             }
         }
@@ -1662,7 +1709,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         string tuningKey = GetActiveTuningProfileKey();
         string tuningName = GetActiveTuningProfileDisplayName();
-        Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+        Config.CaptureGlobalTactileHardwareFromTuning();
+        Config.SaveActiveGameHotasProfile(_selectedGameProfile.Id);
         Config.SaveActiveControllersProfile(_selectedGameProfile.Id);
         Config.SaveActiveGameTuningProfile(tuningKey, tuningName);
         Config.Save(_configPath);
@@ -1685,7 +1733,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _autosaveDeadlineUtc = DateTime.MaxValue;
         string tuningKey = GetActiveTuningProfileKey();
         string tuningName = GetActiveTuningProfileDisplayName();
-        Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+        Config.CaptureGlobalTactileHardwareFromTuning();
+        Config.SaveActiveGameHotasProfile(_selectedGameProfile.Id);
         Config.SaveActiveControllersProfile(_selectedGameProfile.Id);
         Config.SaveActiveGameTuningProfile(tuningKey, tuningName);
         Config.Save(_configPath);
@@ -1727,7 +1776,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _voiceCuePlayer.Dispose();
         _audioImpactMonitor.Dispose();
         _screenImpactCapture.Dispose();
-        Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+        Config.CaptureGlobalTactileHardwareFromTuning();
+        Config.SaveActiveGameHotasProfile(_selectedGameProfile.Id);
         Config.SaveActiveControllersProfile(_selectedGameProfile.Id);
         Config.SaveActiveGameTuningProfile(GetActiveTuningProfileKey(), GetActiveTuningProfileDisplayName());
         Config.Save(_configPath);

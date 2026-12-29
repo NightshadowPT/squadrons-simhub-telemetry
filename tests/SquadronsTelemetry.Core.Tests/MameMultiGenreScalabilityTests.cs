@@ -1167,11 +1167,12 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.Equal(512, height);
         Assert.Equal(height * 2, width);
 
-        // 2. Verify 5-tab workspace with Controllers (Tab 3), Motion/FFB/ButtKicker (Tab 4), and Configure Applications (Tab 5)
+        // 2. Verify 4-section Collapsible Sidebar Rail workspace (Dashboard & HUD, Game & Controllers, Tuning & Effects, Apps & Settings)
         string mainWindowXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "SquadronsTelemetry.App", "MainWindow.xaml"));
-        Assert.Contains("3. CONTROLLERS", mainWindowXaml);
-        Assert.Contains("4. MOTION, FFB &amp; BUTTKICKER", mainWindowXaml);
-        Assert.Contains("5. CONFIGURE APPLICATIONS", mainWindowXaml);
+        Assert.Contains("Nav: Dashboard &amp; HUD", mainWindowXaml);
+        Assert.Contains("Nav: Game &amp; Controllers", mainWindowXaml);
+        Assert.Contains("Nav: Tuning &amp; Effects", mainWindowXaml);
+        Assert.Contains("Nav: Apps &amp; Settings", mainWindowXaml);
         Assert.DoesNotContain("SIMHUB &amp; HEALTH CHECK", mainWindowXaml);
 
         // 3. Verify Configure Applications view has MAME directory browse + 1-click configuration + health checks + diagnostic logs

@@ -258,66 +258,80 @@ jobs:
 
               Write-Host "Found MainWindow HWND=$mainHwnd Title='$([WinCapture]::GetTitle($mainHwnd))'"
               [WinCapture]::ShowWindow($mainHwnd, 9) | Out-Null # SW_RESTORE
-              [WinCapture]::MoveWindow($mainHwnd, 20, 20, 1280, 920, $true) | Out-Null
+              [WinCapture]::MoveWindow($mainHwnd, 20, 20, 1320, 920, $true) | Out-Null
               [WinCapture]::SetForegroundWindow($mainHwnd) | Out-Null
               Start-Sleep -Milliseconds 1200
 
               $root = [System.Windows.Automation.AutomationElement]::FromHandle($mainHwnd)
-              $tabCond = New-Object System.Windows.Automation.PropertyCondition(
-                  [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-                  [System.Windows.Automation.ControlType]::TabItem
-              )
-              $tabs = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabCond)
-              Write-Host "Discovered $($tabs.Count) TabItems."
 
-              $slugs = @(
-                  "01_live_hud",
-                  "02_game_setup_and_controls",
-                  "03_controllers",
-                  "04_motion_ffb_and_buttkicker",
-                  "05_configure_applications"
-              )
-
-              for ($i = 0; $i -lt $tabs.Count; $i++) {
-                  $tab = $tabs.Item($i)
-                  $name = $tab.Current.Name
-                  $slug = if ($i -lt $slugs.Count) { $slugs[$i] } else { ("{0:D2}_tab" -f ($i + 1)) }
-                  Write-Host "Selecting Tab $($i + 1): '$name' -> $slug.png"
-
-                  $selPattern = $null
-                  if ($tab.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selPattern)) {
-                      $selPattern.Select()
+              function Invoke-UiButtonByName([string]$btnName) {
+                  $cond = New-Object System.Windows.Automation.PropertyCondition(
+                      [System.Windows.Automation.AutomationElement]::NameProperty,
+                      $btnName
+                  )
+                  $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+                  if ($null -eq $el) {
+                      Write-Warning "Button '$btnName' not found!"
+                      return $false
                   }
-                  [WinCapture]::SetForegroundWindow($mainHwnd) | Out-Null
-                  Start-Sleep -Milliseconds 900
+                  $inv = $null
+                  if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$inv)) {
+                      $inv.Invoke()
+                      return $true
+                  }
+                  Write-Warning "Button '$btnName' has no InvokePattern!"
+                  return $false
+              }
 
-                  $filePath = Join-Path $outDir "$slug.png"
-                  $info = [WinCapture]::CaptureWindow($mainHwnd, $filePath)
-                  Write-Host "  Captured $slug.png via $info"
-
-                  # If this tab contains a vertically scrollable ScrollViewer, also capture the scrolled bottom view
+              function Capture-ScrollBottom([string]$slug) {
                   $scrollCond = New-Object System.Windows.Automation.PropertyCondition(
                       [System.Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty,
                       $true
                   )
                   $scrollables = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $scrollCond)
-                  $didScroll = $false
                   foreach ($sc in $scrollables) {
                       $sp = $null
                       if ($sc.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern, [ref]$sp)) {
-                          if ($sp.Current.VerticallyScrollable -and $sp.Current.VerticalViewSize -lt 90.0) {
+                          if ($sp.Current.VerticallyScrollable -and $sp.Current.VerticalViewSize -lt 88.0 -and $sp.Current.VerticalViewSize -gt 10.0) {
                               Write-Host "  Scrolling pane (VerticalViewSize=$([Math]::Round($sp.Current.VerticalViewSize,1))%) to bottom..."
                               $sp.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, 100.0)
-                              Start-Sleep -Milliseconds 600
+                              Start-Sleep -Milliseconds 500
                               $bottomPath = Join-Path $outDir "${slug}_bottom.png"
                               $bInfo = [WinCapture]::CaptureWindow($mainHwnd, $bottomPath)
                               Write-Host "  Captured ${slug}_bottom.png via $bInfo"
                               $sp.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, 0.0)
                               Start-Sleep -Milliseconds 250
-                              $didScroll = $true
                               break
                           }
                       }
+                  }
+              }
+
+              $steps = @(
+                  @{ Nav = "Nav: Dashboard & HUD"; Sub = $null; Slug = "01_dashboard_hud"; ScrollBottom = $false },
+                  @{ Nav = "Nav: Game & Controllers"; Sub = "SubTab: Game, Hook & Gate"; Slug = "02a_game_hook_gate"; ScrollBottom = $false },
+                  @{ Nav = "Nav: Game & Controllers"; Sub = "SubTab: Controllers & Bindings"; Slug = "02b_controllers_bindings"; ScrollBottom = $true },
+                  @{ Nav = "Nav: Tuning & Effects"; Sub = "SubTab: Effect Matrix & Test Bench"; Slug = "03a_effect_matrix"; ScrollBottom = $true },
+                  @{ Nav = "Nav: Tuning & Effects"; Sub = "SubTab: 6DOF Axis & Safety"; Slug = "03b_6dof_axis_safety"; ScrollBottom = $false },
+                  @{ Nav = "Nav: Tuning & Effects"; Sub = "SubTab: Hit Detector Sensors"; Slug = "03c_hit_detector_sensors"; ScrollBottom = $false },
+                  @{ Nav = "Nav: Apps & Settings"; Sub = $null; Slug = "04_apps_settings"; ScrollBottom = $true }
+              )
+
+              foreach ($st in $steps) {
+                  Write-Host "Capturing $($st.Slug) (Nav='$($st.Nav)', Sub='$($st.Sub)')"
+                  Invoke-UiButtonByName $st.Nav | Out-Null
+                  Start-Sleep -Milliseconds 450
+                  if ($st.Sub) {
+                      Invoke-UiButtonByName $st.Sub | Out-Null
+                      Start-Sleep -Milliseconds 450
+                  }
+                  [WinCapture]::SetForegroundWindow($mainHwnd) | Out-Null
+                  Start-Sleep -Milliseconds 500
+                  $filePath = Join-Path $outDir "$($st.Slug).png"
+                  $info = [WinCapture]::CaptureWindow($mainHwnd, $filePath)
+                  Write-Host "  Captured $($st.Slug).png via $info"
+                  if ($st.ScrollBottom) {
+                      Capture-ScrollBottom $st.Slug
                   }
               }
 

@@ -2,9 +2,18 @@ using System.Runtime.InteropServices;
 
 namespace SquadronsTelemetry.Windows.SystemIntegration;
 
+public enum TrayIconVisualState
+{
+    Standby = 0,       // Slate #94A3B8
+    Live = 1,          // Emerald #22C55E
+    Attention = 2,     // Signal Gold #FACC15
+    EmergencyStop = 3  // Crimson #EF4444
+}
+
 /// <summary>
 /// Lightweight pure-Win32 System Tray (<c>Shell_NotifyIconW</c>) icon with native context menu,
-/// double-click / left-click restore, and automatic recovery if Windows Explorer restarts.
+/// double-click / left-click restore, live color-coded state badge (Standby / LIVE / Attention / E-STOP),
+/// and automatic recovery if Windows Explorer restarts.
 /// Avoids referencing System.Windows.Forms so WPF types remain unambiguous.
 /// </summary>
 public sealed class Win32SystemTrayIcon : IDisposable
@@ -34,8 +43,11 @@ public sealed class Win32SystemTrayIcon : IDisposable
     private const uint MenuCmdExit = 1003;
 
     private IntPtr _hwnd;
+    private IntPtr _baseIcon;
+    private bool _ownsBaseIcon;
     private IntPtr _hIcon;
-    private bool _ownsIcon;
+    private readonly Dictionary<TrayIconVisualState, IntPtr> _stateIcons = new();
+    private TrayIconVisualState _visualState = TrayIconVisualState.Standby;
     private uint _taskbarCreatedMsg;
     private string _tooltip = "Motion Forge";
     private bool _added;
@@ -47,6 +59,7 @@ public sealed class Win32SystemTrayIcon : IDisposable
     public Func<bool>? IsMotionRunningProvider { get; set; }
 
     public bool IsAttached => _added && !_disposed;
+    public TrayIconVisualState VisualState => _visualState;
 
     public bool Attach(IntPtr hwnd, string tooltip = "Motion Forge")
     {
@@ -57,9 +70,10 @@ public sealed class Win32SystemTrayIcon : IDisposable
         _tooltip = SanitizeTooltip(tooltip);
         _taskbarCreatedMsg = RegisterWindowMessageW("TaskbarCreated");
 
-        if (_hIcon == IntPtr.Zero)
-            (_hIcon, _ownsIcon) = LoadApplicationTrayIcon();
+        if (_baseIcon == IntPtr.Zero)
+            (_baseIcon, _ownsBaseIcon) = LoadApplicationTrayIcon();
 
+        _hIcon = ResolveStateIcon(_visualState);
         return AddOrUpdateIcon(NimAdd);
     }
 
@@ -73,6 +87,25 @@ public sealed class Win32SystemTrayIcon : IDisposable
             return;
 
         _tooltip = cleaned;
+        AddOrUpdateIcon(NimModify);
+    }
+
+    /// <summary>
+    /// Updates the live color-coded tray icon state badge (Standby / Live / Attention / E-Stop) and optional tooltip.
+    /// Zero allocations or shell calls when both state and tooltip are unchanged.
+    /// </summary>
+    public void SetVisualState(TrayIconVisualState state, string? tooltip = null)
+    {
+        if (_disposed || !_added || _hwnd == IntPtr.Zero)
+            return;
+
+        string nextTooltip = tooltip != null ? SanitizeTooltip(tooltip) : _tooltip;
+        if (state == _visualState && nextTooltip == _tooltip)
+            return;
+
+        _visualState = state;
+        _tooltip = nextTooltip;
+        _hIcon = ResolveStateIcon(state);
         AddOrUpdateIcon(NimModify);
     }
 
@@ -202,6 +235,129 @@ public sealed class Win32SystemTrayIcon : IDisposable
         return (LoadIconW(IntPtr.Zero, (IntPtr)32512), false);
     }
 
+    private IntPtr ResolveStateIcon(TrayIconVisualState state)
+    {
+        if (!OperatingSystem.IsWindows() || _baseIcon == IntPtr.Zero)
+            return _baseIcon;
+
+        if (_stateIcons.TryGetValue(state, out IntPtr cached) && cached != IntPtr.Zero)
+            return cached;
+
+        // Standby uses the clean forged anvil icon with a subtle slate dot; Live/Attention/E-Stop use bright dots
+        (byte r, byte g, byte b) = state switch
+        {
+            TrayIconVisualState.Live => ((byte)0x22, (byte)0xC5, (byte)0x5E),
+            TrayIconVisualState.Attention => ((byte)0xFA, (byte)0xCC, (byte)0x15),
+            TrayIconVisualState.EmergencyStop => ((byte)0xEF, (byte)0x44, (byte)0x44),
+            _ => ((byte)0x94, (byte)0xA3, (byte)0xB8)
+        };
+
+        IntPtr badged = CreateBadgedIcon(_baseIcon, r, g, b);
+        if (badged != IntPtr.Zero)
+        {
+            _stateIcons[state] = badged;
+            return badged;
+        }
+        return _baseIcon;
+    }
+
+    private static unsafe IntPtr CreateBadgedIcon(IntPtr baseIcon, byte dotR, byte dotG, byte dotB)
+    {
+        const int size = 32;
+        IntPtr screenDc = IntPtr.Zero;
+        IntPtr memDc = IntPtr.Zero;
+        IntPtr colorBmp = IntPtr.Zero;
+        IntPtr maskBmp = IntPtr.Zero;
+        IntPtr prevObj = IntPtr.Zero;
+        try
+        {
+            screenDc = GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero)
+                return IntPtr.Zero;
+
+            memDc = CreateCompatibleDC(screenDc);
+            if (memDc == IntPtr.Zero)
+                return IntPtr.Zero;
+
+            var bmi = new BITMAPINFO
+            {
+                bmiHeader = new BITMAPINFOHEADER
+                {
+                    biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                    biWidth = size,
+                    biHeight = -size, // top-down BGRA
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = 0 // BI_RGB
+                }
+            };
+
+            colorBmp = CreateDIBSection(screenDc, ref bmi, 0, out IntPtr bitsPtr, IntPtr.Zero, 0);
+            if (colorBmp == IntPtr.Zero || bitsPtr == IntPtr.Zero)
+                return IntPtr.Zero;
+
+            // Zero pixel buffer (fully transparent) then draw base forged anvil icon
+            new Span<byte>(bitsPtr.ToPointer(), size * size * 4).Clear();
+            prevObj = SelectObject(memDc, colorBmp);
+            DrawIconEx(memDc, 0, 0, baseIcon, size, size, 0, IntPtr.Zero, 0x0003 /* DI_NORMAL */);
+            SelectObject(memDc, prevObj);
+            prevObj = IntPtr.Zero;
+
+            // Composite crisp circular state badge in bottom-right corner (radius 6.2px + dark #0B0E13 border ring)
+            byte* px = (byte*)bitsPtr.ToPointer();
+            const double cx = 24.5;
+            const double cy = 24.5;
+            const double innerR = 5.2;
+            const double outerR = 7.0;
+            for (int y = 16; y < size; y++)
+            {
+                for (int x = 16; x < size; x++)
+                {
+                    double dist = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+                    if (dist <= outerR)
+                    {
+                        int offset = (y * size + x) * 4;
+                        if (dist <= innerR)
+                        {
+                            px[offset + 0] = dotB;
+                            px[offset + 1] = dotG;
+                            px[offset + 2] = dotR;
+                            px[offset + 3] = 255;
+                        }
+                        else
+                        {
+                            px[offset + 0] = 0x13;
+                            px[offset + 1] = 0x0E;
+                            px[offset + 2] = 0x0B;
+                            px[offset + 3] = 255;
+                        }
+                    }
+                }
+            }
+
+            maskBmp = CreateBitmap(size, size, 1, 1, IntPtr.Zero);
+            var iconInfo = new ICONINFO
+            {
+                fIcon = true,
+                hbmMask = maskBmp,
+                hbmColor = colorBmp
+            };
+            return CreateIconIndirect(ref iconInfo);
+        }
+        catch
+        {
+            return IntPtr.Zero;
+        }
+        finally
+        {
+            if (prevObj != IntPtr.Zero && memDc != IntPtr.Zero) SelectObject(memDc, prevObj);
+            if (maskBmp != IntPtr.Zero) DeleteObject(maskBmp);
+            if (colorBmp != IntPtr.Zero) DeleteObject(colorBmp);
+            if (memDc != IntPtr.Zero) DeleteDC(memDc);
+            if (screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
     private static string SanitizeTooltip(string? tooltip)
     {
         string text = string.IsNullOrWhiteSpace(tooltip) ? "Motion Forge" : tooltip.Trim();
@@ -233,15 +389,28 @@ public sealed class Win32SystemTrayIcon : IDisposable
             _added = false;
         }
 
-        if (_hIcon != IntPtr.Zero && OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
         {
-            if (_ownsIcon)
+            foreach (var h in _stateIcons.Values)
             {
-                try { DestroyIcon(_hIcon); } catch { }
+                if (h != IntPtr.Zero)
+                {
+                    try { DestroyIcon(h); } catch { }
+                }
             }
-            _hIcon = IntPtr.Zero;
-            _ownsIcon = false;
+            _stateIcons.Clear();
+
+            if (_baseIcon != IntPtr.Zero)
+            {
+                if (_ownsBaseIcon)
+                {
+                    try { DestroyIcon(_baseIcon); } catch { }
+                }
+                _baseIcon = IntPtr.Zero;
+                _ownsBaseIcon = false;
+            }
         }
+        _hIcon = IntPtr.Zero;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -249,6 +418,40 @@ public sealed class Win32SystemTrayIcon : IDisposable
     {
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ICONINFO
+    {
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFO
+    {
+        public BITMAPINFOHEADER bmiHeader;
+        public uint bmiColors;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -287,6 +490,37 @@ public sealed class Win32SystemTrayIcon : IDisposable
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DrawIconEx(IntPtr hdc, int xLeft, int yTop, IntPtr hIcon, int cxWidth, int cyWidth, uint istepIfAniCur, IntPtr hbrFlickerFreeDraw, uint diFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr ho);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint usage, out IntPtr ppvBits, IntPtr hSection, uint offset);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, IntPtr lpBits);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessageW(string lpString);

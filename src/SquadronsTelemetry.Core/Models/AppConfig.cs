@@ -1487,6 +1487,32 @@ public sealed class AppConfig
     public bool AutoSwitchRunningGame { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
     public AppStartupWindowMode StartupWindowMode { get; set; } = AppStartupWindowMode.Normal;
+    public bool MinimizeToSystemTray { get; set; } = true;
+    public bool IsSidebarCollapsed { get; set; } = false;
+
+    /// <summary>
+    /// Global physical ButtKicker / bass-shaker hardware layout &amp; SimHub ShakeIt channel routing,
+    /// persisted once across all games rather than per-game.
+    /// </summary>
+    public ButtKickerLayoutMode GlobalButtKickerLayout { get; set; } = ButtKickerLayoutMode.SingleUnderSeat;
+    public bool GlobalEnableEngineRpmVibration { get; set; } = true;
+    public bool GlobalEnableBoostGearKick { get; set; } = true;
+    public bool GlobalEnableWeaponAbsHaptics { get; set; } = true;
+    public bool GlobalEnableSuspensionHaptics { get; set; } = true;
+    public bool GlobalEnableSpeedRoadRumble { get; set; } = true;
+
+    /// <summary>
+    /// Optional eyes-free / VR cockpit audio notifications alongside Motion Activated / Deactivated.
+    /// </summary>
+    public bool VoiceAlertGameSwitched { get; set; } = false;
+    public bool VoiceAlertEmergencyStop { get; set; } = true;
+
+    /// <summary>
+    /// Pinned favorite and recently played game profile IDs for the grouped, searchable Game Picker.
+    /// </summary>
+    public List<string> FavoriteGameIds { get; set; } = new();
+    public List<string> RecentGameIds { get; set; } = new();
+
     public TelemetrySourceMode ActiveSource { get; set; } = TelemetrySourceMode.ControllerPhysics;
     public Dictionary<string, TelemetrySourceMode> PerGameConnectionModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -2002,6 +2028,127 @@ public sealed class AppConfig
         }
         SaveActiveShipHotasProfile(gameId);
         return false;
+    }
+
+    public const string FlattenedPerGameHotasSlot = "GameDefault";
+
+    /// <summary>
+    /// Flattened per-game HOTAS profile switcher that supersedes legacy per-ship presets while
+    /// seamlessly migrating any previously saved "{gameId}::&lt;ship&gt;" bindings so users never lose bindings.
+    /// </summary>
+    public bool SwitchGameHotasProfile(
+        string outgoingGameId,
+        string targetGameId,
+        bool saveOutgoing = true,
+        bool? defaultInvertPitch = null,
+        bool? defaultInvertRoll = null,
+        GameGenre? genreDefaults = null,
+        int? preferredJoystickIndex = null)
+    {
+        if (string.IsNullOrWhiteSpace(targetGameId))
+            return false;
+
+        if (saveOutgoing && !string.IsNullOrWhiteSpace(outgoingGameId))
+            SaveActiveGameHotasProfile(outgoingGameId);
+
+        string flatKey = BuildShipProfileKey(targetGameId, FlattenedPerGameHotasSlot);
+        if (PerShipHotasProfiles.TryGetValue(flatKey, out var savedFlat) && savedFlat != null)
+        {
+            var copy = savedFlat.Clone();
+            copy.ShipPresetName = FlattenedPerGameHotasSlot;
+            Hotas.CopyFrom(copy);
+            PerGameLastShipPreset[targetGameId] = FlattenedPerGameHotasSlot;
+            return true;
+        }
+
+        // Seamless migration: check if user had a previously saved per-ship profile for this game
+        HotasBindingSettings? migrated = null;
+        if (PerGameLastShipPreset.TryGetValue(targetGameId, out var lastShip) && !string.IsNullOrWhiteSpace(lastShip))
+        {
+            string legacyKey = BuildShipProfileKey(targetGameId, lastShip);
+            if (PerShipHotasProfiles.TryGetValue(legacyKey, out var legacySaved))
+                migrated = legacySaved;
+        }
+        if (migrated == null)
+        {
+            string prefix = targetGameId.Trim() + "::";
+            var firstLegacy = PerShipHotasProfiles.FirstOrDefault(kvp =>
+                kvp.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && kvp.Value != null);
+            migrated = firstLegacy.Value;
+        }
+
+        if (migrated != null)
+        {
+            var copy = migrated.Clone();
+            copy.ShipPresetName = FlattenedPerGameHotasSlot;
+            Hotas.CopyFrom(copy);
+            PerShipHotasProfiles[flatKey] = copy.Clone();
+            PerGameLastShipPreset[targetGameId] = FlattenedPerGameHotasSlot;
+            return true;
+        }
+
+        // Brand-new game profile: apply clean genre defaults
+        var fresh = new HotasBindingSettings { ShipPresetName = FlattenedPerGameHotasSlot };
+        if (genreDefaults.HasValue)
+        {
+            ApplyGenreControllerDefaults(fresh, stickFfb: null, genreDefaults.Value, defaultInvertPitch, defaultInvertRoll);
+            if (preferredJoystickIndex.HasValue && preferredJoystickIndex.Value >= 0)
+                fresh.JoystickIndex = preferredJoystickIndex.Value;
+        }
+        else
+        {
+            if (defaultInvertPitch.HasValue)
+                fresh.InvertPitchAxis = defaultInvertPitch.Value;
+            if (defaultInvertRoll.HasValue)
+                fresh.InvertRollAxis = defaultInvertRoll.Value;
+        }
+        Hotas.CopyFrom(fresh);
+        SaveActiveGameHotasProfile(targetGameId);
+        return false;
+    }
+
+    public void SaveActiveGameHotasProfile(string gameId)
+    {
+        if (string.IsNullOrWhiteSpace(gameId))
+            return;
+
+        Hotas.ShipPresetName = FlattenedPerGameHotasSlot;
+        string flatKey = BuildShipProfileKey(gameId, FlattenedPerGameHotasSlot);
+        PerShipHotasProfiles[flatKey] = Hotas.Clone();
+        PerGameLastShipPreset[gameId] = FlattenedPerGameHotasSlot;
+    }
+
+    /// <summary>
+    /// Applies the user's global physical ButtKicker hardware layout &amp; ShakeIt channel routing
+    /// onto the active MotionTuningSettings so physical rig wiring persists consistently across all games.
+    /// </summary>
+    public void ApplyGlobalTactileHardwareToTuning()
+    {
+        if (!Enum.IsDefined(GlobalButtKickerLayout))
+            GlobalButtKickerLayout = ButtKickerLayoutMode.SingleUnderSeat;
+
+        Tuning.ButtKickerLayout = GlobalButtKickerLayout;
+        Tuning.EnableEngineRpmVibration = GlobalEnableEngineRpmVibration;
+        Tuning.EnableBoostGearKick = GlobalEnableBoostGearKick;
+        Tuning.EnableWeaponAbsHaptics = GlobalEnableWeaponAbsHaptics;
+        Tuning.EnableSuspensionHaptics = GlobalEnableSuspensionHaptics;
+        Tuning.EnableSpeedRoadRumble = GlobalEnableSpeedRoadRumble;
+    }
+
+    /// <summary>
+    /// Captures the current ButtKicker hardware layout &amp; ShakeIt channel routing from active Tuning
+    /// into the global hardware properties.
+    /// </summary>
+    public void CaptureGlobalTactileHardwareFromTuning()
+    {
+        GlobalButtKickerLayout = Enum.IsDefined(Tuning.ButtKickerLayout)
+            ? Tuning.ButtKickerLayout
+            : ButtKickerLayoutMode.SingleUnderSeat;
+        GlobalEnableEngineRpmVibration = Tuning.EnableEngineRpmVibration;
+        GlobalEnableBoostGearKick = Tuning.EnableBoostGearKick;
+        GlobalEnableWeaponAbsHaptics = Tuning.EnableWeaponAbsHaptics;
+        GlobalEnableSuspensionHaptics = Tuning.EnableSuspensionHaptics;
+        GlobalEnableSpeedRoadRumble = Tuning.EnableSpeedRoadRumble;
     }
 
     /// <summary>

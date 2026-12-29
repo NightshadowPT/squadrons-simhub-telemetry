@@ -19,6 +19,10 @@ public sealed class ScreenImpactCaptureService : IDisposable
 
     private const int SM_CXSCREEN = 0;
     private const int SM_CYSCREEN = 1;
+    private const int SM_XVIRTUALSCREEN = 76;
+    private const int SM_YVIRTUALSCREEN = 77;
+    private const int SM_CXVIRTUALSCREEN = 78;
+    private const int SM_CYVIRTUALSCREEN = 79;
     private const int SRCCOPY = 0x00CC0020;
     private const int COLORONCOLOR = 3;
     private const uint DIB_RGB_COLORS = 0;
@@ -190,16 +194,28 @@ public sealed class ScreenImpactCaptureService : IDisposable
                         _analyzer.AnalyzeEdgeGrid(span, EdgeWidth, EdgeHeight);
                     }
 
-                    // 2. Capture optional user-selected Shield / Hull Bar region
+                    // 2. Capture optional user-selected Shield / Hull Bar region (supports multi-monitor virtual desktop)
                     NormalizedScreenRect? roi = null;
                     try { roi = _getShieldRegion(); } catch { }
 
                     if (roi is { IsValid: true } && shieldBmp != IntPtr.Zero && shieldBits != IntPtr.Zero)
                     {
-                        int rx = System.Math.Clamp((int)MathF.Round(roi.Left * screenW), 0, screenW - 4);
-                        int ry = System.Math.Clamp((int)MathF.Round(roi.Top * screenH), 0, screenH - 4);
-                        int rw = System.Math.Clamp((int)MathF.Round(roi.Width * screenW), 4, screenW - rx);
-                        int rh = System.Math.Clamp((int)MathF.Round(roi.Height * screenH), 2, screenH - ry);
+                        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+                        int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+                        int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+                        int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+                        if (vw < 64 || vh < 64)
+                        {
+                            vx = 0;
+                            vy = 0;
+                            vw = screenW;
+                            vh = screenH;
+                        }
+
+                        int rx = vx + System.Math.Clamp((int)MathF.Round(roi.Left * vw), 0, vw - 4);
+                        int ry = vy + System.Math.Clamp((int)MathF.Round(roi.Top * vh), 0, vh - 4);
+                        int rw = System.Math.Clamp((int)MathF.Round(roi.Width * vw), 4, (vx + vw) - rx);
+                        int rh = System.Math.Clamp((int)MathF.Round(roi.Height * vh), 2, (vy + vh) - ry);
 
                         IntPtr prevS = SelectObject(memDc, shieldBmp);
                         bool okShield = StretchBlt(memDc, 0, 0, ShieldWidth, ShieldHeight, screenDc, rx, ry, rw, rh, SRCCOPY);

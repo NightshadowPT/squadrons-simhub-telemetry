@@ -160,7 +160,7 @@ public partial class MainWindow : Window
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
         if (WindowState == WindowState.Minimized &&
-            _vm.Config.StartupWindowMode == AppStartupWindowMode.Minimized &&
+            _vm.Config.MinimizeToSystemTray &&
             _trayIcon.IsAttached)
         {
             ShowInTaskbar = false;
@@ -201,7 +201,8 @@ public partial class MainWindow : Window
         _globalHotkey.TryRegister(hwnd);
         _vm.SetGlobalHotkeyLabel(_globalHotkey.ActiveHotkeyLabel);
         _vm.SetEmergencyStopHotkeyStatus(_globalHotkey.ActiveEmergencyStopHotkeyLabel, _globalHotkey.IsEmergencyStopRegistered, _globalHotkey.IsEmergencyStopFallback);
-        _trayIcon.Attach(hwnd, $"Motion Forge ({_vm.AppVersionText}) — Click to open");
+        _trayIcon.Attach(hwnd, _vm.CurrentTrayTooltip);
+        _trayIcon.SetVisualState(_vm.CurrentTrayVisualState, _vm.CurrentTrayTooltip);
         AppDiagnosticsLogger.Info("WINDOW", $"MainWindow initialized (HWND=0x{hwnd.ToInt64():X}, Hotkey={_globalHotkey.ActiveHotkeyLabel}, EStop={_globalHotkey.ActiveEmergencyStopHotkeyLabel}, Tray={_trayIcon.IsAttached}).");
     }
 
@@ -238,6 +239,8 @@ public partial class MainWindow : Window
         {
             var history = _vm.RefreshLiveUi();
             LiveHudTabView.UpdateWaveforms(history);
+            if (_trayIcon.IsAttached)
+                _trayIcon.SetVisualState(_vm.CurrentTrayVisualState, _vm.CurrentTrayTooltip);
         }
         catch (Exception ex)
         {

@@ -4,7 +4,7 @@
         Title="Select Shield / Hull Bar Region"
         WindowStyle="None"
         AllowsTransparency="True"
-        Background="#55060A12"
+        Background="#440B0E13"
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
@@ -15,23 +15,65 @@
           MouseLeftButtonDown="OnMouseDown"
           MouseMove="OnMouseMove"
           MouseLeftButtonUp="OnMouseUp">
-        <Border HorizontalAlignment="Center"
+
+        <!-- 3-Second Alt-Tab Countdown Banner (lets user bring game window forward before selection) -->
+        <Border x:Name="CountdownBanner"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,34,0,0"
+                Background="#EC131820"
+                BorderBrush="#FACC15"
+                BorderThickness="1.5"
+                CornerRadius="8"
+                Padding="20,12">
+            <StackPanel HorizontalAlignment="Center">
+                <TextBlock x:Name="CountdownHeadline"
+                           Text="SWITCH TO YOUR GAME WINDOW — STARTING IN 3s"
+                           Foreground="#FACC15"
+                           FontSize="14"
+                           FontWeight="Bold"
+                           HorizontalAlignment="Center"/>
+                <TextBlock Text="Multi-monitor supported: bring your game or VR mirror to the front now, or click 'Pick Now'."
+                           Foreground="#E6EDF6"
+                           FontSize="12"
+                           Margin="0,4,0,8"
+                           HorizontalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Button Content="Pick Now"
+                            Click="OnPickNowClick"
+                            Background="#0F6A86"
+                            BorderBrush="#38BDF8"
+                            Foreground="#FFFFFF"
+                            FontWeight="Bold"
+                            Padding="14,5"
+                            Margin="0,0,8,0"/>
+                    <Button Content="Cancel (Esc)"
+                            Click="OnCancelClick"
+                            Padding="12,5"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Active Drag Instruction Banner (visible once countdown completes) -->
+        <Border x:Name="DragInstructionBanner"
+                Visibility="Collapsed"
+                HorizontalAlignment="Center"
                 VerticalAlignment="Top"
                 Margin="0,28,0,0"
-                Background="#DD0F172A"
+                Background="#EC131820"
                 BorderBrush="#38BDF8"
                 BorderThickness="1.5"
                 CornerRadius="8"
                 Padding="18,10"
                 IsHitTestVisible="False">
             <StackPanel>
-                <TextBlock Text="MOTION FORGE — SELECT SHIELD / HULL BAR"
+                <TextBlock Text="MOTION FORGE — SELECT SHIELD / HULL BAR (ALL MONITORS)"
                            Foreground="#38BDF8"
                            FontSize="13"
                            FontWeight="Bold"
                            HorizontalAlignment="Center"/>
-                <TextBlock Text="Click and drag a box tightly over your game's Shield or Hull Bar, then release. Press ESC to cancel."
-                           Foreground="#E2E8F0"
+                <TextBlock Text="Click and drag a box tightly over your game's Shield or Hull Bar on any monitor, then release. Press ESC to cancel."
+                           Foreground="#E6EDF6"
                            FontSize="12"
                            Margin="0,3,0,0"
                            HorizontalAlignment="Center"/>
