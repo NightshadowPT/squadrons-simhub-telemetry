@@ -1,8 +1,9 @@
 <UserControl x:Class="SquadronsTelemetry.App.Views.GameSetupView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:SquadronsTelemetry.App.Controls">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,8,0" Margin="0,10,0,0">
         <StackPanel>
             <!-- Active Game Connection Method Selector (ONLY shows valid options for THIS game + Support Tier Badges) -->
             <Border Style="{StaticResource HudCard}" Margin="0,0,0,12">
@@ -15,18 +16,18 @@
                     <StackPanel Grid.Column="0">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                             <TextBlock Text="{Binding SelectedGameProfile.DisplayName}" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
-                            <Border Background="#0E2A3A" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding ActiveEffectiveGenreDisplayName}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                            <Border Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding ActiveEffectiveGenreDisplayName}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
                             </Border>
                             <!-- Active Hook Support Tier Badge -->
                             <Border BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
                                 <Border.Style>
                                     <Style TargetType="Border">
-                                        <Setter Property="Background" Value="#14532D"/>
+                                        <Setter Property="Background" Value="{StaticResource StatusSafeFillBrush}"/>
                                         <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBrush}"/>
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding SelectedConnectionOption.TierBadge}" Value="MOD HOOK (SETUP REQUIRED)">
-                                                <Setter Property="Background" Value="#78350F"/>
+                                                <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                                 <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding SelectedConnectionOption.TierBadge}" Value="EXPERIMENTAL">
@@ -53,10 +54,10 @@
                                         <Border DockPanel.Dock="Right" CornerRadius="3" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
                                             <Border.Style>
                                                 <Style TargetType="Border">
-                                                    <Setter Property="Background" Value="#14532D"/>
+                                                    <Setter Property="Background" Value="{StaticResource StatusSafeFillBrush}"/>
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding TierBadge}" Value="MOD HOOK (SETUP REQUIRED)">
-                                                            <Setter Property="Background" Value="#78350F"/>
+                                                            <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                                         </DataTrigger>
                                                         <DataTrigger Binding="{Binding TierBadge}" Value="EXPERIMENTAL">
                                                             <Setter Property="Background" Value="#7C2D12"/>
@@ -83,19 +84,19 @@
                         <Border DockPanel.Dock="Right" BorderThickness="1" CornerRadius="4" Padding="9,3" Margin="12,0,0,0" VerticalAlignment="Center">
                             <Border.Style>
                                 <Style TargetType="Border">
-                                    <Setter Property="Background" Value="#0B1018"/>
+                                    <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
                                     <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Active">
-                                            <Setter Property="Background" Value="#14532D"/>
+                                            <Setter Property="Background" Value="{StaticResource StatusSafeFillBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBrush}"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Paused">
-                                            <Setter Property="Background" Value="#78350F"/>
+                                            <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Standby">
-                                            <Setter Property="Background" Value="#1E293B"/>
+                                            <Setter Property="Background" Value="{StaticResource BgElevatedBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="EStop">
@@ -114,10 +115,10 @@
                                                 <Setter Property="Foreground" Value="#4ADE80"/>
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Paused">
-                                                <Setter Property="Foreground" Value="#FBBF24"/>
+                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="Standby">
-                                                <Setter Property="Foreground" Value="#FBBF24"/>
+                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding ManualMotionStatusLevel}" Value="EStop">
                                                 <Setter Property="Foreground" Value="#F87171"/>
@@ -180,8 +181,8 @@
                                 <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsListeningMotionToggle}" Value="True">
-                                            <Setter Property="Background" Value="#B45309"/>
-                                            <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                            <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                            <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                             <Setter Property="Foreground" Value="#FFFFFF"/>
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -239,7 +240,7 @@
                     </Grid>
 
                     <!-- Row 3: Interactive Hint & Safety Note -->
-                    <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="9,6">
+                    <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="9,6">
                         <TextBlock Text="{Binding MotionToggleHintText}" FontSize="11" TextWrapping="Wrap">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
@@ -290,17 +291,17 @@
                         </Grid>
 
                         <!-- Live MAME TCP Bridge Diagnostics -->
-                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                        <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,6">
                                     <TextBlock Text="LIVE MAME TCP DIAGNOSTICS" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
                                     <Border DockPanel.Dock="Right" CornerRadius="4" Padding="6,1" HorizontalAlignment="Right">
                                         <Border.Style>
                                             <Style TargetType="Border">
-                                                <Setter Property="Background" Value="#78350F"/>
+                                                <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsMameHookConnected}" Value="True">
-                                                        <Setter Property="Background" Value="#14532D"/>
+                                                        <Setter Property="Background" Value="{StaticResource StatusSafeFillBrush}"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -357,7 +358,7 @@
                                 <TextBox Text="{Binding MameLatestRawJsonText, Mode=OneWay}"
                                          IsReadOnly="True"
                                          FontFamily="{StaticResource MonoFont}" FontSize="10"
-                                         Background="#070B11" Foreground="{StaticResource AccentCyanBrush}"
+                                         Background="{StaticResource BgDeepBrush}" Foreground="{StaticResource AccentCyanBrush}"
                                          BorderBrush="{StaticResource BorderBrushSubtle}" Padding="6,4"
                                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"/>
                             </StackPanel>
@@ -372,17 +373,17 @@
                         <TextBlock Text="{Binding MameInstallMessage}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"/>
                     </StackPanel>
 
-                    <Border Grid.Column="2" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                    <Border Grid.Column="2" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
                         <StackPanel>
                             <TextBlock Text="QUICK START &amp; SUPPORTED MAME GAMES" Style="{StaticResource SectionHeader}" Margin="0,0,0,6"/>
 
-                            <Border Background="#0A1815" BorderBrush="#15803D" BorderThickness="1" CornerRadius="4" Padding="8,4" Margin="0,0,0,10">
+                            <Border Background="#0D1F18" BorderBrush="#15803D" BorderThickness="1" CornerRadius="4" Padding="8,4" Margin="0,0,0,10">
                                 <TextBlock Text="{Binding MameBundledAdapterCountText}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#4ADE80" TextWrapping="Wrap"/>
                             </Border>
 
                             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" LineHeight="18" Margin="0,0,0,10">
                                 <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="1."/>
-                                <Run Text=" Set your MAME folder and click '1-Click Install MAME Plugin' (installs init.lua + all games/*.lua adapters and enables simhub_bridge in plugin.ini)."/>
+                                <Run Text=" Set your MAME folder and click '1-Click Configure MAME' (installs init.lua + all games/*.lua adapters and enables simhub_bridge in plugin.ini)."/>
                                 <LineBreak/>
                                 <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="2."/>
                                 <Run Text=" Launch any ROM normally or with:"/>
@@ -396,7 +397,7 @@
                             </TextBlock>
 
                             <TextBlock Text="MODULAR games/*.lua ADAPTER FAMILIES" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,0,6"/>
-                            <Border Background="#080D15" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="9,7">
+                            <Border Background="{StaticResource BgDeepBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="9,7">
                                 <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" LineHeight="18">
                                     <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="• OutRun / Turbo OutRun / OutRunners"/>
                                     <Run Foreground="{StaticResource TextMutedBrush}" Text=" (Racing — ADC pedals, Lo/Hi gear, Deluxe bank &amp; vibration motors)"/>
@@ -453,17 +454,17 @@
                         </DockPanel>
 
                         <!-- Live External UDP Hook Diagnostics -->
-                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                        <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,6">
                                     <TextBlock Text="LIVE UNREAL HOOK DIAGNOSTICS" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
                                     <Border DockPanel.Dock="Right" CornerRadius="4" Padding="6,1" HorizontalAlignment="Right">
                                         <Border.Style>
                                             <Style TargetType="Border">
-                                                <Setter Property="Background" Value="#78350F"/>
+                                                <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsExternalHookConnected}" Value="True">
-                                                        <Setter Property="Background" Value="#14532D"/>
+                                                        <Setter Property="Background" Value="{StaticResource StatusSafeFillBrush}"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -501,7 +502,7 @@
                                 <TextBox Text="{Binding ExternalHookLatestRawJsonText, Mode=OneWay}"
                                          IsReadOnly="True"
                                          FontFamily="{StaticResource MonoFont}" FontSize="10"
-                                         Background="#070B11" Foreground="{StaticResource AccentCyanBrush}"
+                                         Background="{StaticResource BgDeepBrush}" Foreground="{StaticResource AccentCyanBrush}"
                                          BorderBrush="{StaticResource BorderBrushSubtle}" Padding="6,4"
                                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"/>
                             </StackPanel>
@@ -513,7 +514,7 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <Border Grid.Column="2" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
+                    <Border Grid.Column="2" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12">
                         <StackPanel>
                             <TextBlock Text="ONLINE MULTIPLAYER / NO-MOD OPTION" Style="{StaticResource SectionHeader}"/>
                             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="20"
@@ -530,17 +531,17 @@
                     <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" LineHeight="21" Margin="0,0,0,12"
                                Text="1. Click 'Open Hooks Folder' below and open hooks\wingcommander\.&#x0a;2. Copy wc_telemetry-sct.tbm into &lt;Wing Commander Saga&gt;\data\tables\ (requires LuaSocket).&#x0a;3. Launch Wing Commander Saga — live 6DOF pitch, roll, yaw, velocity, and afterburner stream automatically over UDP 20791!"/>
 
-                    <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                    <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,6">
                                 <TextBlock Text="LIVE WING COMMANDER SAGA HOOK DIAGNOSTICS" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
                                 <Border DockPanel.Dock="Right" CornerRadius="4" Padding="6,1" HorizontalAlignment="Right">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#78350F"/>
+                                            <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsExternalHookConnected}" Value="True">
-                                                    <Setter Property="Background" Value="#14532D"/>
+                                                    <Setter Property="Background" Value="{StaticResource StatusSafeFillBrush}"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -578,7 +579,7 @@
                             <TextBox Text="{Binding ExternalHookLatestRawJsonText, Mode=OneWay}"
                                      IsReadOnly="True"
                                      FontFamily="{StaticResource MonoFont}" FontSize="10"
-                                     Background="#070B11" Foreground="{StaticResource AccentCyanBrush}"
+                                     Background="{StaticResource BgDeepBrush}" Foreground="{StaticResource AccentCyanBrush}"
                                      BorderBrush="{StaticResource BorderBrushSubtle}" Padding="6,4"
                                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"/>
                         </StackPanel>
@@ -637,7 +638,7 @@
                             <CheckBox Content="Invert Yaw" IsChecked="{Binding Config.MemoryProfile.InvertYaw}"/>
                         </UniformGrid>
 
-                        <Border Background="#0B1018" CornerRadius="5" Padding="8" Margin="0,8,0,10">
+                        <Border Background="{StaticResource BgInsetBrush}" CornerRadius="5" Padding="8" Margin="0,8,0,10">
                             <StackPanel>
                                 <TextBlock Text="LIVE ATTACHMENT" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
                                 <TextBlock Text="{Binding MemoryAttachedInfo}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}"/>
@@ -646,7 +647,7 @@
 
                         <StackPanel Orientation="Horizontal">
                             <Button Style="{StaticResource PrimaryButton}" Content="Force Re-Resolve" Command="{Binding ForceReResolveCommand}" Margin="0,0,8,0"/>
-                            <Button Content="Save Profile" Command="{Binding SaveConfigCommand}"/>
+                            <Button Content="Apply Profile" Command="{Binding SaveConfigCommand}"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -664,7 +665,7 @@
                         <TextBlock Grid.Row="0" Text="HANDS-FREE SHIP AUTO-DETECTOR (ZERO ALT-TABBING)" Style="{StaticResource SectionHeader}"/>
 
                         <!-- Hands-Free Instructions Box -->
-                        <Border Grid.Row="1" Background="#0C121C" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                        <Border Grid.Row="1" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
                             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11" LineHeight="18">
                                 <Run FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" Text="Zero Alt-Tab Workflow:"/>
                                 <Run Text=" 1) Launch your game into open space flight. 2) Press "/>
@@ -690,7 +691,7 @@
                         </StackPanel>
 
                         <ListBox Grid.Row="3"
-                                 Background="#0A0F18"
+                                 Background="{StaticResource BgInsetBrush}"
                                  Foreground="{StaticResource TextPrimaryBrush}"
                                  BorderBrush="{StaticResource BorderBrushSubtle}"
                                  FontFamily="{StaticResource MonoFont}"
@@ -716,7 +717,7 @@
                     <StackPanel>
                         <TextBlock Text="CONTROLLER AXIS MAPPING" Style="{StaticResource SectionHeader}"/>
 
-                        <Border Background="#0A1815" BorderBrush="#15803D" BorderThickness="1" CornerRadius="5" Padding="8,4" Margin="0,0,0,8">
+                        <Border Background="#0D1F18" BorderBrush="#15803D" BorderThickness="1" CornerRadius="5" Padding="8,4" Margin="0,0,0,8">
                             <DockPanel>
                                 <TextBlock Text="PER-GAME AUTO-SAVE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                 <TextBlock Text="{Binding PerShipAutosaveStatus}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#A7F3D0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
@@ -724,7 +725,7 @@
                         </Border>
 
                         <!-- Low-Latency Direct Stick Cueing + Ship Thruster Inertia Controls -->
-                        <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10"
+                        <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10"
                                 Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
                             <StackPanel>
                                 <CheckBox Content="Direct Stick Cueing (Recommended — holds tilt cleanly, zero 90°/180° flip)"
@@ -734,12 +735,12 @@
                                     <StackPanel Margin="0,0,8,0">
                                         <TextBlock Text="{Binding Config.Hotas.StickResponsiveness, StringFormat='Stick Responsiveness: {0:P0}'}"
                                                    Style="{StaticResource MutedLabel}"/>
-                                        <Slider Minimum="0.2" Maximum="1.0" Value="{Binding Config.Hotas.StickResponsiveness}" Margin="0,2,0,0"/>
+                                        <Slider Minimum="0.2" Maximum="1.0" SmallChange="0.05" LargeChange="0.10" Value="{Binding Config.Hotas.StickResponsiveness}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                     <StackPanel Margin="8,0,0,0">
                                         <TextBlock Text="{Binding Config.Hotas.ShipInertia, StringFormat='Ship Flight Inertia: {0:P0} (RGO ~55%)'}"
                                                    Style="{StaticResource MutedLabel}"/>
-                                        <Slider Minimum="0.0" Maximum="1.0" Value="{Binding Config.Hotas.ShipInertia}" Margin="0,2,0,0"/>
+                                        <Slider Minimum="0.0" Maximum="1.0" SmallChange="0.05" LargeChange="0.10" Value="{Binding Config.Hotas.ShipInertia}" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </UniformGrid>
                             </StackPanel>
@@ -752,7 +753,7 @@
                             </StackPanel>
                             <StackPanel Margin="10,0,0,8">
                                 <TextBlock Text="{Binding Config.Hotas.Deadzone, StringFormat='Stick / Wheel Deadzone: {0:P0}'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="0.0" Maximum="0.25" Value="{Binding Config.Hotas.Deadzone}" Margin="0,6,0,0"/>
+                                <Slider Minimum="0.0" Maximum="0.25" SmallChange="0.01" LargeChange="0.02" Value="{Binding Config.Hotas.Deadzone}" Margin="0,6,0,0"/>
                             </StackPanel>
 
                             <StackPanel Margin="0,0,10,8" Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
@@ -792,8 +793,8 @@
                                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsListeningThrottle}" Value="True">
-                                                        <Setter Property="Background" Value="#B45309"/>
-                                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                                         <Setter Property="Foreground" Value="#FFFFFF"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
@@ -815,7 +816,7 @@
                         </UniformGrid>
 
                         <!-- 1-Click Listen-to-Bind Action Buttons (HOTAS / MOZA AB9 Button OR Keyboard Key) -->
-                        <Border Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8">
+                        <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8">
                             <DockPanel>
                                 <Button DockPanel.Dock="Right"
                                         Content="Cancel"
@@ -857,8 +858,8 @@
                                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsListeningBtn1}" Value="True">
-                                                        <Setter Property="Background" Value="#B45309"/>
-                                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                                         <Setter Property="Foreground" Value="#FFFFFF"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
@@ -887,8 +888,8 @@
                                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsListeningBtn2}" Value="True">
-                                                        <Setter Property="Background" Value="#B45309"/>
-                                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                                         <Setter Property="Foreground" Value="#FFFFFF"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
@@ -917,8 +918,8 @@
                                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsListeningBtn3}" Value="True">
-                                                        <Setter Property="Background" Value="#B45309"/>
-                                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                                         <Setter Property="Foreground" Value="#FFFFFF"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
@@ -947,8 +948,8 @@
                                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsListeningBtn4}" Value="True">
-                                                        <Setter Property="Background" Value="#B45309"/>
-                                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                                         <Setter Property="Foreground" Value="#FFFFFF"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
@@ -980,7 +981,7 @@
                                 <TextBlock Text="DETECTED CONTROLLERS" Style="{StaticResource SectionHeader}" Margin="0"/>
                                 <Button Content="Refresh" Command="{Binding RefreshDevicesCommand}" Padding="8,2" FontSize="11" HorizontalAlignment="Right"/>
                             </DockPanel>
-                            <ListBox Height="100" Background="#0A0F18" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderBrushSubtle}"
+                            <ListBox Height="100" Background="{StaticResource BgInsetBrush}" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderBrushSubtle}"
                                      FontFamily="{StaticResource MonoFont}" FontSize="11"
                                      ItemsSource="{Binding DetectedDevices}"/>
                         </StackPanel>
@@ -989,19 +990,21 @@
                     <Border Style="{StaticResource HudCard}">
                         <StackPanel>
                             <TextBlock Text="LIVE RAW CONTROLLER INPUT &amp; BUTTON TEST" Style="{StaticResource SectionHeader}"/>
-                            <TextBlock Text="{Binding RawInputDeviceName, StringFormat='Active: {0}'}" Foreground="{StaticResource AccentCyanBrush}" FontSize="11" Margin="0,0,0,8"/>
+                            <TextBlock Text="{Binding RawInputDeviceName, StringFormat='Active: {0}'}" Foreground="{StaticResource AccentCyanBrush}" FontSize="12" Margin="0,0,0,8"/>
 
-                            <StackPanel Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="Pitch Input" Style="{StaticResource MutedLabel}"/>
-                                <ProgressBar Value="{Binding RawInputPitchBar, Mode=OneWay}" Maximum="100" Margin="0,2,0,7"/>
+                            <StackPanel Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}" Margin="0,0,0,7">
+                                <TextBlock Text="Pitch Input" Style="{StaticResource MutedLabel}" Margin="0,0,0,2"/>
+                                <controls:BipolarMeterControl Value="{Binding RawInputPitchSigned}" MaxAbsValue="1.0" FillBrush="{StaticResource AccentCyanBrush}" Height="10"/>
                             </StackPanel>
 
-                            <TextBlock Text="{Binding RollOrSteerAxisLabel}" Style="{StaticResource MutedLabel}"/>
-                            <ProgressBar Value="{Binding RawInputRollBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" Margin="0,2,0,7"/>
+                            <StackPanel Margin="0,0,0,7">
+                                <TextBlock Text="{Binding RollOrSteerAxisLabel}" Style="{StaticResource MutedLabel}" Margin="0,0,0,2"/>
+                                <controls:BipolarMeterControl Value="{Binding RawInputRollSigned}" MaxAbsValue="1.0" FillBrush="{StaticResource AccentAmberBrush}" Height="10"/>
+                            </StackPanel>
 
-                            <StackPanel Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}">
-                                <TextBlock Text="Yaw / Rudder Input" Style="{StaticResource MutedLabel}"/>
-                                <ProgressBar Value="{Binding RawInputYawBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" Margin="0,2,0,7"/>
+                            <StackPanel Visibility="{Binding ShowFlightAxes, Converter={StaticResource BoolToVis}}" Margin="0,0,0,7">
+                                <TextBlock Text="Yaw / Rudder Input" Style="{StaticResource MutedLabel}" Margin="0,0,0,2"/>
+                                <controls:BipolarMeterControl Value="{Binding RawInputYawSigned}" MaxAbsValue="1.0" FillBrush="{StaticResource AccentGreenBrightBrush}" Height="10"/>
                             </StackPanel>
 
                             <TextBlock Text="{Binding ThrottleOrGasAxisLabel}" Style="{StaticResource MutedLabel}"/>
@@ -1012,13 +1015,13 @@
                                 <ProgressBar Value="{Binding RawInputBrakePct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,2,0,8"/>
                             </StackPanel>
 
-                            <!-- Live Glowing Action Button Indicators -->
-                            <TextBlock Text="LIVE ACTION CONFIRMATION (PRESS FIRE / BOOST / DRIFT / AUX)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,6"/>
+                            <!-- Live Glowing Action Button Indicators (WCAG AA inactive contrast >= 5.77:1) -->
+                            <TextBlock Text="LIVE ACTION CONFIRMATION (PRESS FIRE / BOOST / DRIFT / AUX)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,6"/>
                             <UniformGrid Columns="2" Margin="0,0,0,8">
-                                <Border CornerRadius="5" Padding="8,5" Margin="0,0,4,4" BorderThickness="1">
+                                <Border CornerRadius="5" Padding="8,6" Margin="0,0,4,4" BorderThickness="1">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding RawPrimaryFireHeld}" Value="True">
@@ -1028,10 +1031,10 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="{Binding Btn1Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                    <TextBlock Text="{Binding Btn1Label}" HorizontalAlignment="Center" FontSize="12" FontWeight="Bold">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#64748B"/>
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding RawPrimaryFireHeld}" Value="True">
                                                         <Setter Property="Foreground" Value="#FFFFFF"/>
@@ -1042,10 +1045,10 @@
                                     </TextBlock>
                                 </Border>
 
-                                <Border CornerRadius="5" Padding="8,5" Margin="4,0,0,4" BorderThickness="1">
+                                <Border CornerRadius="5" Padding="8,6" Margin="4,0,0,4" BorderThickness="1">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding RawBoostHeld}" Value="True">
@@ -1055,10 +1058,10 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="{Binding Btn2Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                    <TextBlock Text="{Binding Btn2Label}" HorizontalAlignment="Center" FontSize="12" FontWeight="Bold">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#64748B"/>
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding RawBoostHeld}" Value="True">
                                                         <Setter Property="Foreground" Value="#FFFFFF"/>
@@ -1069,10 +1072,10 @@
                                     </TextBlock>
                                 </Border>
 
-                                <Border CornerRadius="5" Padding="8,5" Margin="0,4,4,0" BorderThickness="1">
+                                <Border CornerRadius="5" Padding="8,6" Margin="0,4,4,0" BorderThickness="1">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding RawDriftHeld}" Value="True">
@@ -1082,10 +1085,10 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="{Binding Btn3Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                    <TextBlock Text="{Binding Btn3Label}" HorizontalAlignment="Center" FontSize="12" FontWeight="Bold">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#64748B"/>
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding RawDriftHeld}" Value="True">
                                                         <Setter Property="Foreground" Value="#FFFFFF"/>
@@ -1096,23 +1099,23 @@
                                     </TextBlock>
                                 </Border>
 
-                                <Border CornerRadius="5" Padding="8,5" Margin="4,4,0,0" BorderThickness="1">
+                                <Border CornerRadius="5" Padding="8,6" Margin="4,4,0,0" BorderThickness="1">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding RawAuxFireHeld}" Value="True">
-                                                    <Setter Property="Background" Value="#92400E"/>
+                                                    <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                                     <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="{Binding Btn4Label}" HorizontalAlignment="Center" FontSize="11" FontWeight="Bold">
+                                    <TextBlock Text="{Binding Btn4Label}" HorizontalAlignment="Center" FontSize="12" FontWeight="Bold">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#64748B"/>
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding RawAuxFireHeld}" Value="True">
                                                         <Setter Property="Foreground" Value="#FFFFFF"/>
@@ -1125,10 +1128,10 @@
                             </UniformGrid>
 
                             <!-- Live Raw Button Number Detector -->
-                            <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="8,5">
+                            <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="9,6">
                                 <DockPanel>
-                                    <TextBlock Text="DETECTED BUTTONS: " FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding RawPressedButtonsText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="DETECTED BUTTONS: " FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding RawPressedButtonsText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
                                 </DockPanel>
                             </Border>
                         </StackPanel>

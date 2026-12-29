@@ -56,12 +56,34 @@ public sealed partial class MainViewModel
     public double StickFfbIntensityPct => System.Math.Clamp(_liveFfbCommand.VisualIntensity * 100.0, 0.0, 100.0);
 
     public Array ImpactDetectionModes { get; } = Enum.GetValues(typeof(ImpactDetectionMode));
+
+    public IReadOnlyList<EnumDisplayOption<ImpactDetectionMode>> ImpactDetectionModeOptions { get; } =
+    [
+        new(ImpactDetectionMode.HybridConfirmed, "Hybrid Confirmed (Audio + Screen)", "Requires audio + screen confirmation or shield drop (zero music false hits)."),
+        new(ImpactDetectionMode.HybridEither, "Either Sensor (Maximum Sensitivity)", "Triggers on either gated audio transient or screen damage flash."),
+        new(ImpactDetectionMode.AudioOnly, "Audio Transient Only (VR & MAME)", "WASAPI loopback transient detection with self-fire ducking."),
+        new(ImpactDetectionMode.ScreenOnly, "Screen Flash / Shield Bar Only", "100% immune to music and voice comms.")
+    ];
+
     public bool IsHitImpactActive => _liveFrame.HitImpactIntensity > 0.08f || _liveImpactState.HitEnvelope01 > 0.08f;
     public double ImpactAudioPct => _liveImpactState.AudioTransientPct;
     public double ImpactScreenFlashPct => _liveImpactState.ScreenFlashPct;
     public double ImpactShieldFillPct => _liveImpactState.HasShieldBar ? _liveImpactState.ShieldFillPct : 0.0;
     public bool IsImpactSelfFireSuppressed => _liveImpactState.IsSelfFireSuppressed;
-    public string ImpactAudioStatusText => _audioImpactMonitor.StatusText;
+    public string ImpactAudioStatusText => FormatFriendlyAudioStatus(_audioImpactMonitor.StatusText);
+
+    private static string FormatFriendlyAudioStatus(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return "Standby";
+        if (raw.Contains("0x80070490", StringComparison.OrdinalIgnoreCase) ||
+            raw.Contains("Element not found", StringComparison.OrdinalIgnoreCase))
+        {
+            return "No active Windows audio playback device detected";
+        }
+        return raw;
+    }
+
     public string ImpactScreenStatusText => _screenImpactCapture.StatusText;
     public string ImpactLastHitReason => string.IsNullOrWhiteSpace(_liveImpactState.LastHitReason)
         ? "Monitoring — no impacts yet"
@@ -180,7 +202,10 @@ public sealed partial class MainViewModel
     {
         if (!EnsureNotEmergencyParkedForTest()) return;
         if (!Config.Impact.Enabled)
-            Config.Impact.Enabled = true;
+        {
+            SaveBanner = "Incoming Hit Detection is disabled — enable it below before testing Hit Impact.";
+            return;
+        }
         _engine.TriggerTestHitImpact();
         NotifyInlineTestBanner("Hit Impact (1.2s)");
     }
@@ -343,6 +368,18 @@ public sealed partial class MainViewModel
 
     private void RestoreSafeDefaults()
     {
+        string profileName = GetActiveTuningProfileDisplayName();
+        var confirm = MessageBox.Show(
+            $"Restore conservative safe defaults for \"{profileName}\"?\n\n" +
+            "Only this game's Motion, FFB, ButtKicker, and Impact sliders will be reset (other games are unaffected).",
+            "Motion Forge — Restore Safe Defaults",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No);
+
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
         _suppressTuningAutosave = true;
         try
         {
@@ -478,13 +515,44 @@ public sealed partial class MainViewModel
 
         string current = Config.StickFfb.PreferredDeviceName;
 
-        DetectedFfbDevices.Clear();
+        var desired = new List<string>();
         foreach (string dev in _stickFfbService.EnumerateFfbDevices(isRacing))
-            DetectedFfbDevices.Add(dev);
+        {
+            if (!string.IsNullOrWhiteSpace(dev) &&
+                !desired.Contains(dev, StringComparer.OrdinalIgnoreCase))
+            {
+                desired.Add(dev);
+            }
+        }
 
-        if (!DetectedFfbDevices.Contains(current, StringComparer.OrdinalIgnoreCase))
-            DetectedFfbDevices.Add(current);
+        if (!desired.Contains(current, StringComparer.OrdinalIgnoreCase))
+            desired.Add(current);
 
+        // Sync in-place without Clear() so WPF ComboBox SelectedItem is NEVER wiped to null
+        for (int i = DetectedFfbDevices.Count - 1; i >= 0; i--)
+        {
+            if (!desired.Contains(DetectedFfbDevices[i], StringComparer.OrdinalIgnoreCase))
+                DetectedFfbDevices.RemoveAt(i);
+        }
+        for (int i = 0; i < desired.Count; i++)
+        {
+            string item = desired[i];
+            int existingIdx = -1;
+            for (int j = 0; j < DetectedFfbDevices.Count; j++)
+            {
+                if (string.Equals(DetectedFfbDevices[j], item, StringComparison.OrdinalIgnoreCase))
+                {
+                    existingIdx = j;
+                    break;
+                }
+            }
+            if (existingIdx < 0)
+                DetectedFfbDevices.Insert(Math.Min(i, DetectedFfbDevices.Count), item);
+            else if (existingIdx != i && i < DetectedFfbDevices.Count)
+                DetectedFfbDevices.Move(existingIdx, i);
+        }
+
+        Config.StickFfb.PreferredDeviceName = current;
         OnPropertyChanged(nameof(IsStickFfbConnected));
         OnPropertyChanged(nameof(StickFfbStatusText));
         OnPropertyChanged(nameof(SecondaryPedalsFfbStatusText));
@@ -495,7 +563,10 @@ public sealed partial class MainViewModel
     {
         if (!EnsureNotEmergencyParkedForTest()) return;
         if (!Config.StickFfb.Enabled)
-            Config.StickFfb.Enabled = true;
+        {
+            SaveBanner = "Force Feedback is disabled — enable Force Feedback above before running FFB tests.";
+            return;
+        }
         _stickFfbService.SetRacingMode(ActiveEffectiveGenre.IsGroundVehicle());
         _engine.TriggerTestStickGunBurst();
         SaveBanner = ActiveEffectiveGenre.IsGroundVehicle()
@@ -507,7 +578,10 @@ public sealed partial class MainViewModel
     {
         if (!EnsureNotEmergencyParkedForTest()) return;
         if (!Config.StickFfb.Enabled)
-            Config.StickFfb.Enabled = true;
+        {
+            SaveBanner = "Force Feedback is disabled — enable Force Feedback above before running FFB tests.";
+            return;
+        }
         _stickFfbService.SetRacingMode(ActiveEffectiveGenre.IsGroundVehicle());
         _engine.TriggerTestStickMissileKick();
         SaveBanner = ActiveEffectiveGenre.IsGroundVehicle()

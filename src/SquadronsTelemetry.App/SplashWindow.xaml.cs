@@ -32,7 +32,7 @@ public partial class SplashWindow : Window
         else
         {
             var v = asm.GetName().Version;
-            SplashVersionText.Text = v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.5";
+            SplashVersionText.Text = v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.6";
         }
 
         Loaded += (_, _) => StartLoadingAnimations();

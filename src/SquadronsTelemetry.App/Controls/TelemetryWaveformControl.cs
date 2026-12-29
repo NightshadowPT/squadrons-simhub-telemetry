@@ -23,13 +23,13 @@ public sealed class TelemetryWaveformControl : FrameworkElement
 
     private TelemetryFrame[] _frames = Array.Empty<TelemetryFrame>();
 
-    private static readonly Brush BgBrush = new SolidColorBrush(Color.FromRgb(10, 15, 22));
-    private static readonly Pen GridPen = new(new SolidColorBrush(Color.FromArgb(65, 96, 130, 170)), 1.0);
-    private static readonly Pen CenterPen = new(new SolidColorBrush(Color.FromArgb(130, 120, 160, 200)), 1.0);
-    private static readonly Pen TraceAPen = new(new SolidColorBrush(Color.FromRgb(56, 189, 248)), 1.7);  // Cyan
-    private static readonly Pen TraceBPen = new(new SolidColorBrush(Color.FromRgb(245, 158, 11)), 1.7);  // Amber
-    private static readonly Pen TraceCPen = new(new SolidColorBrush(Color.FromRgb(34, 197, 94)), 1.7);   // Emerald
-    private static readonly Brush LabelBrush = new SolidColorBrush(Color.FromRgb(150, 170, 195));
+    private static readonly Brush BgBrush = new SolidColorBrush(Color.FromRgb(14, 18, 25)); // #0E1219 BgInset
+    private static readonly Pen GridPen = new(new SolidColorBrush(Color.FromRgb(38, 48, 65)), 1.0); // #263041 BorderSubtle
+    private static readonly Pen CenterPen = new(new SolidColorBrush(Color.FromRgb(86, 105, 130)), 1.0); // #566982
+    private static readonly Pen TraceAPen = new(new SolidColorBrush(Color.FromRgb(56, 189, 248)), 1.8);   // Cyan
+    private static readonly Pen TraceBPen = new(new SolidColorBrush(Color.FromRgb(250, 204, 21)), 1.8);   // Signal Gold
+    private static readonly Pen TraceCPen = new(new SolidColorBrush(Color.FromRgb(74, 222, 128)), 1.8);   // Emerald
+    private static readonly Brush LabelBrush = new SolidColorBrush(Color.FromRgb(154, 168, 188)); // #9AA8BC TextSecondary
     private static readonly Typeface MonoTypeface = new("Consolas");
 
     static TelemetryWaveformControl()
@@ -58,37 +58,46 @@ public sealed class TelemetryWaveformControl : FrameworkElement
 
         dc.DrawRoundedRectangle(BgBrush, GridPen, new Rect(0, 0, w, h), 6, 6);
 
-        double midY = h * 0.5;
+        double topPad = 20.0;
+        double plotH = Math.Max(16.0, h - topPad - 4.0);
+        double midY = topPad + plotH * 0.5;
         dc.DrawLine(CenterPen, new Point(0, midY), new Point(w, midY));
-        dc.DrawLine(GridPen, new Point(0, h * 0.25), new Point(w, h * 0.25));
-        dc.DrawLine(GridPen, new Point(0, h * 0.75), new Point(w, h * 0.75));
+        dc.DrawLine(GridPen, new Point(0, topPad + plotH * 0.25), new Point(w, topPad + plotH * 0.25));
+        dc.DrawLine(GridPen, new Point(0, topPad + plotH * 0.75), new Point(w, topPad + plotH * 0.75));
 
         bool isAngles = string.Equals(Mode, "Angles", StringComparison.OrdinalIgnoreCase);
         double scaleMax = isAngles ? 90.0 : 3.0; // +/- 90 deg or +/- 3 G
 
         if (_frames.Length >= 2)
         {
-            DrawTrace(dc, w, h, scaleMax, TraceAPen, f => isAngles ? f.PitchDegrees : f.SurgeG);
-            DrawTrace(dc, w, h, scaleMax, TraceBPen, f => isAngles ? f.RollDegrees : f.SwayG);
-            DrawTrace(dc, w, h, scaleMax, TraceCPen, f => isAngles ? f.YawRateDegPerSec * 0.5f : f.HeaveG);
+            // Subtle ±1.5px visual separation at zero so all 3 channels stay visibly alive instead of hiding under Trace C
+            DrawTrace(dc, w, midY, plotH * 0.44, scaleMax, -1.5, TraceAPen, f => isAngles ? f.PitchDegrees : f.SurgeG);
+            DrawTrace(dc, w, midY, plotH * 0.44, scaleMax, 0.0, TraceBPen, f => isAngles ? f.RollDegrees : f.SwayG);
+            DrawTrace(dc, w, midY, plotH * 0.44, scaleMax, +1.5, TraceCPen, f => isAngles ? f.YawRateDegPerSec * 0.5f : f.HeaveG);
         }
 
-        // Legend overlay
+        // Crisp 12px legend overlay
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         string legend = isAngles
-            ? "PITCH (cyan)  ROLL (amber)  YAW RATE (green)   [±90°]"
-            : "SURGE G (cyan)  SWAY G (amber)  HEAVE G (green)   [±3.0 G]";
+            ? "PITCH (cyan)  ·  ROLL (gold)  ·  YAW RATE (green)   [±90°]"
+            : "SURGE G (cyan)  ·  SWAY G (gold)  ·  HEAVE G (green)   [±3.0 G]";
 
-        var ft = new FormattedText(legend, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 10, LabelBrush, dpi);
-        dc.DrawText(ft, new Point(8, 4));
+        var ft = new FormattedText(legend, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 12, LabelBrush, dpi);
+        dc.DrawText(ft, new Point(8, 3));
     }
 
-    private void DrawTrace(DrawingContext dc, double w, double h, double maxVal, Pen pen, Func<TelemetryFrame, float> selector)
+    private void DrawTrace(
+        DrawingContext dc,
+        double w,
+        double midY,
+        double halfH,
+        double maxVal,
+        double restingOffsetPx,
+        Pen pen,
+        Func<TelemetryFrame, float> selector)
     {
         int count = _frames.Length;
         double stepX = w / Math.Max(1, count - 1);
-        double midY = h * 0.5;
-        double halfH = h * 0.42;
 
         var geo = new StreamGeometry();
         using (var ctx = geo.Open())
@@ -97,7 +106,7 @@ public sealed class TelemetryWaveformControl : FrameworkElement
             {
                 double x = i * stepX;
                 double norm = Math.Clamp(selector(_frames[i]) / maxVal, -1.0, 1.0);
-                double y = midY - norm * halfH;
+                double y = midY - norm * halfH + restingOffsetPx;
                 if (i == 0)
                     ctx.BeginFigure(new Point(x, y), false, false);
                 else

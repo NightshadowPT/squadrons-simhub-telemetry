@@ -185,6 +185,11 @@ public sealed class TelemetryEngine : IDisposable
     public void TogglePauseSync() => _pauseSyncActive = !_pauseSyncActive;
     public bool ManualMotionActive => _manualMotionActive;
     public TelemetryOutputState OutputState => _outputState;
+    public float ActiveSoftStartProgress => Volatile.Read(ref _activeFade);
+    public bool IsSoftStartRamping =>
+        _outputState == TelemetryOutputState.Transmitting &&
+        !_emergencyParked &&
+        Volatile.Read(ref _activeFade) < 0.99f;
     public long SafetyInterventionCount => Interlocked.Read(ref _safetyInterventionCount);
     public StickFfbCommand LatestFfbCommand { get { lock (_stateLock) return _latestFfbCommand; } }
     public HybridImpactDetector ImpactDetector => _impactDetector;

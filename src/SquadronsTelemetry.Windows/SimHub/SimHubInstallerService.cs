@@ -427,7 +427,7 @@ public static class SimHubInstallerService
             hasSimHubInstall ? HealthCheckStatus.Pass : HealthCheckStatus.Fail,
             hasSimHubInstall
                 ? $"Found SimHub.Plugins.dll in {simHubDir}"
-                : $"SimHub.Plugins.dll not found in '{simHubDir}'. Set your SimHub install folder below."));
+                : $"SimHub.Plugins.dll not found in '{simHubDir}'. Set your SimHub install folder on the right."));
 
         string bundledPath = ResolveCurrentBundledSimDefPath(settings.DefinitionFilePath);
         var bundledInfo = SimHubDefReader.TryRead(bundledPath);

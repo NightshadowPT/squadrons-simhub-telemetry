@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Motion Forge"
         Icon="pack://application:,,,/Assets/AppIcon.ico"
-        Width="760" Height="428"
+        Width="792" Height="460"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -11,13 +11,14 @@
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         Topmost="True">
-    <Border CornerRadius="14"
-            BorderBrush="#334155"
+    <Border Margin="16"
+            CornerRadius="14"
+            BorderBrush="#263041"
             BorderThickness="1"
-            Background="#0C0F14"
+            Background="#0B0E13"
             ClipToBounds="True">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="26" ShadowDepth="0" Opacity="0.80" Color="#000000"/>
+            <DropShadowEffect BlurRadius="22" ShadowDepth="0" Opacity="0.72" Color="#000000"/>
         </Border.Effect>
         <Viewbox Stretch="Uniform">
             <Canvas Width="1600" Height="900">
@@ -75,7 +76,7 @@
                 <!-- Dynamic live application version aligned cleanly beneath the loading bar -->
                 <TextBlock x:Name="SplashVersionText"
                            Canvas.Left="458" Canvas.Top="835" Width="684"
-                           Text="v2.25.0-alpha.5"
+                           Text="v2.25.0-alpha.6"
                            FontFamily="Segoe UI Semibold"
                            FontSize="20"
                            Foreground="#94A3B8"

@@ -249,8 +249,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
         // Navigation & Core Commands (5-Tab Workspace)
         ToggleOutputCommand = new RelayCommand(ToggleOutput);
-        EmergencyParkCommand = new RelayCommand(ToggleEmergencyPark);
+        EmergencyParkCommand = new RelayCommand(TriggerGlobalEmergencyStop);
         EngageEmergencyParkCommand = new RelayCommand(TriggerGlobalEmergencyStop);
+        ResetEmergencyParkCommand = new RelayCommand(ResetEmergencyPark);
         ToggleTestRigModeCommand = new RelayCommand(() => IsTestRigMode = !IsTestRigMode);
         TogglePauseSyncCommand = new RelayCommand(TogglePauseSync);
         CaptureCurrentWindowCommand = new RelayCommand(ToggleCaptureCurrentWindow);
@@ -263,6 +264,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OpenLiveHudTabCommand = new RelayCommand(() => SelectedTabIndex = 0);
         OpenGameSetupTabCommand = new RelayCommand(() => SelectedTabIndex = 1);
         OpenControllersTabCommand = new RelayCommand(() => SelectedTabIndex = 2);
+        OpenControlsReadinessTargetCommand = new RelayCommand(OpenControlsReadinessTarget);
         OpenTuningTabCommand = new RelayCommand(() => SelectedTabIndex = 3);
         OpenSimHubTabCommand = new RelayCommand(() => SelectedTabIndex = 4);
 
@@ -357,7 +359,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var v = asm.GetName().Version;
-        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.5";
+        return v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.6";
     }
 
     public void AttachWindowHandle(IntPtr hwnd)
@@ -410,6 +412,24 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             ? "SimHub: Setup Needed"
             : "SimHub: Check Needed");
 
+    private bool HasRealUsbControllerDetected =>
+        DetectedDevices.Any(d =>
+            !string.IsNullOrWhiteSpace(d) &&
+            !d.Contains("No HOTAS", StringComparison.OrdinalIgnoreCase) &&
+            !d.Contains("Keyboard", StringComparison.OrdinalIgnoreCase));
+
+    private void OpenControlsReadinessTarget()
+    {
+        SelectedTabIndex = _selectedConnectionOption.Mode switch
+        {
+            TelemetrySourceMode.MameTcpHook when !_mameSource.IsHookConnected => 1,
+            TelemetrySourceMode.MameHybridRacing when !_mameSource.IsHookConnected => 1,
+            TelemetrySourceMode.ExternalHookUdp when !_externalUdpSource.IsHookConnected => 1,
+            TelemetrySourceMode.MemoryReader when !_memorySource.AttachedProcessId.HasValue => 1,
+            _ => 2
+        };
+    }
+
     public string ControlsPillState
     {
         get
@@ -423,10 +443,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 TelemetrySourceMode.MameHybridRacing => _mameSource.IsHookConnected ? "Green" : "Amber",
                 TelemetrySourceMode.ExternalHookUdp => _externalUdpSource.IsHookConnected ? "Green" : "Amber",
                 TelemetrySourceMode.MemoryReader => _memorySource.AttachedProcessId.HasValue ? "Green" : "Amber",
-                TelemetrySourceMode.ControllerPhysics =>
-                    (DetectedDevices.Count > 0 || !string.Equals(_liveInput.ActiveDeviceName, "None", StringComparison.OrdinalIgnoreCase))
-                        ? "Green"
-                        : "Amber",
+                TelemetrySourceMode.ControllerPhysics => HasRealUsbControllerDetected ? "Green" : "Amber",
                 _ => "Green"
             };
         }
@@ -453,10 +470,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 TelemetrySourceMode.MemoryReader => _memorySource.AttachedProcessId.HasValue
                     ? "Controls: Memory Locked"
                     : "Controls: Memory Waiting",
-                TelemetrySourceMode.ControllerPhysics =>
-                    !string.Equals(_liveInput.ActiveDeviceName, "None", StringComparison.OrdinalIgnoreCase)
-                        ? "Controls: Ready"
-                        : (DetectedDevices.Count > 0 ? $"Controls: {DetectedDevices.Count} Detected" : "Controls: Keyboard Only"),
+                TelemetrySourceMode.ControllerPhysics => HasRealUsbControllerDetected
+                    ? "Controls: USB Rig Ready"
+                    : "Controls: Keyboard Fallback",
                 _ => "Controls: Ready"
             };
         }
@@ -561,7 +577,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             if (!IsManualHotkeyMode)
-                return "OFF — Using Auto Focus Gate";
+            {
+                return Config.Tuning.OutputGateMode switch
+                {
+                    TelemetryOutputGateMode.AlwaysWhenStarted => "ALWAYS ON (HOTKEY OFF)",
+                    TelemetryOutputGateMode.GameFocusedAndPlaying => "AUTO FOCUS + IDLE GATE",
+                    _ => "AUTO FOCUS GATE ACTIVE"
+                };
+            }
             if (IsEmergencyParked)
                 return "E-STOP LATCHED";
             if (!OutputEnabled)
@@ -860,6 +883,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand ToggleOutputCommand { get; }
     public RelayCommand EmergencyParkCommand { get; }
     public RelayCommand EngageEmergencyParkCommand { get; }
+    public RelayCommand ResetEmergencyParkCommand { get; }
     public RelayCommand ToggleTestRigModeCommand { get; }
     public RelayCommand TogglePauseSyncCommand { get; }
     public RelayCommand CaptureCurrentWindowCommand { get; }
@@ -872,6 +896,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RelayCommand OpenLiveHudTabCommand { get; }
     public RelayCommand OpenGameSetupTabCommand { get; }
     public RelayCommand OpenControllersTabCommand { get; }
+    public RelayCommand OpenControlsReadinessTargetCommand { get; }
     public RelayCommand OpenTuningTabCommand { get; }
     public RelayCommand OpenSimHubTabCommand { get; }
     public RelayCommand RestoreSafeDefaultsCommand { get; }
@@ -964,6 +989,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public double ShakerFRPct => System.Math.Clamp(_liveFrame.SuspVelFR * 100.0, 0, 100);
     public double ShakerRLPct => System.Math.Clamp(_liveFrame.SuspVelRL * 100.0, 0, 100);
     public double ShakerRRPct => System.Math.Clamp(_liveFrame.SuspVelRR * 100.0, 0, 100);
+    public double ShakerMonoPeakPct => System.Math.Max(System.Math.Max(ShakerFLPct, ShakerFRPct), System.Math.Max(ShakerRLPct, ShakerRRPct));
+
+    // Scale bipolar 6DOF meters to the user's active safety clamps so normal maneuvers fill the full track clearly
+    public double ActiveMaxPitchDeg => Math.Max(5.0, Config.Tuning.MaxPitchAngleDeg);
+    public double ActiveMaxRollDeg => Math.Max(5.0, Config.Tuning.MaxRollAngleDeg);
+    public double ActiveMaxGForceClamp => Math.Max(0.5, Config.Tuning.MaxGForceClamp);
 
     public double PitchBar => ToCenterBar(_liveFrame.PitchDegrees, 90f);
     public double RollBar => ToCenterBar(_liveFrame.RollDegrees, 90f);
@@ -974,6 +1005,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public Array FlightRumbleGateModes { get; } = Enum.GetValues(typeof(FlightRumbleGateMode));
 
+    public double RawInputPitchSigned => Math.Clamp(_liveInput.Pitch, -1.0, 1.0);
+    public double RawInputRollSigned => Math.Clamp(_liveInput.Roll, -1.0, 1.0);
+    public double RawInputYawSigned => Math.Clamp(_liveInput.Yaw, -1.0, 1.0);
     public double RawInputPitchBar => ToCenterBar(_liveInput.Pitch, 1f);
     public double RawInputRollBar => ToCenterBar(_liveInput.Roll, 1f);
     public double RawInputYawBar => ToCenterBar(_liveInput.Yaw, 1f);
@@ -1065,18 +1099,41 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool OutputEnabled => _engine.OutputState != TelemetryOutputState.Standby;
     public bool IsOutputTransmitting => _engine.OutputState == TelemetryOutputState.Transmitting;
     public bool IsOutputStopping => _engine.OutputState == TelemetryOutputState.StoppingToFlat;
+    public bool CanToggleOutput => !IsEmergencyParked && !IsOutputStopping;
+    public bool IsSoftStartRamping => _engine.IsSoftStartRamping;
+    public double SoftStartProgressPct => _engine.ActiveSoftStartProgress * 100.0;
 
-    public string OutputButtonText => _engine.OutputState switch
+    public string OutputButtonText
     {
-        TelemetryOutputState.Transmitting => "STOP MOTION",
-        TelemetryOutputState.StoppingToFlat => "LEVELING RIG...",
-        _ => "START MOTION"
-    };
+        get
+        {
+            if (IsEmergencyParked)
+                return "LOCKED (E-STOP)";
+            if (_engine.OutputState == TelemetryOutputState.StoppingToFlat)
+                return "LEVELING RIG...";
+            if (_engine.OutputState == TelemetryOutputState.Transmitting)
+            {
+                return _engine.IsSoftStartRamping
+                    ? $"RAMPING IN ({_engine.ActiveSoftStartProgress * 100f:F0}%)..."
+                    : "STOP MOTION";
+            }
+            return "START MOTION";
+        }
+    }
+
     public bool IsEmergencyParked => _engine.IsEmergencyParked;
+    // Physical single-key F12 hardware polling is always active even if another app grabbed the Win32 hotkey slot
     public string EmergencyParkButtonText => IsEmergencyParked
-        ? "CLEAR E-STOP (STANDBY)"
-        : $"SOFT E-STOP [{_emergencyStopHotkeyLabel}]";
+        ? "E-STOP LATCHED"
+        : "SOFT E-STOP [F12]";
     public bool IsSafetyLimiterEngaged => _liveFrame.SafetyLimiterEngaged;
+
+    public string SafetyGuardStateLevel => IsEmergencyParked
+        ? "EStop"
+        : (_engine.OutputState == TelemetryOutputState.StoppingToFlat || IsSafetyLimiterEngaged
+            ? "Warn"
+            : "Ok");
+
     public string SafetyStatusText => IsEmergencyParked
         ? "PARKED (E-STOP)"
         : (_engine.OutputState == TelemetryOutputState.StoppingToFlat
@@ -1089,7 +1146,35 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public string UdpEndpointText => _udpStats.Endpoint;
 
     private string _saveBanner = string.Empty;
-    public string SaveBanner { get => _saveBanner; set { _saveBanner = value; OnPropertyChanged(); } }
+    public string SaveBanner
+    {
+        get => _saveBanner;
+        set
+        {
+            _saveBanner = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SaveBannerLevel));
+        }
+    }
+
+    public string SaveBannerLevel
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_saveBanner))
+                return "Info";
+            if (_saveBanner.Contains("E-STOP", StringComparison.OrdinalIgnoreCase) ||
+                _saveBanner.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+                _saveBanner.Contains("error", StringComparison.OrdinalIgnoreCase))
+                return "Danger";
+            if (_saveBanner.Contains("claimed by another app", StringComparison.OrdinalIgnoreCase) ||
+                _saveBanner.Contains("disabled", StringComparison.OrdinalIgnoreCase) ||
+                _saveBanner.Contains("Click START MOTION", StringComparison.OrdinalIgnoreCase) ||
+                _saveBanner.Contains("LEVELING", StringComparison.OrdinalIgnoreCase))
+                return "Warn";
+            return "Ok";
+        }
+    }
 
     /// <summary>
     /// Called at ~30 Hz from MainWindow's DispatcherTimer to refresh UI bindings smoothly.
@@ -1197,12 +1282,19 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(ShakerFRPct));
         OnPropertyChanged(nameof(ShakerRLPct));
         OnPropertyChanged(nameof(ShakerRRPct));
+        OnPropertyChanged(nameof(ShakerMonoPeakPct));
+        OnPropertyChanged(nameof(ActiveMaxPitchDeg));
+        OnPropertyChanged(nameof(ActiveMaxRollDeg));
+        OnPropertyChanged(nameof(ActiveMaxGForceClamp));
         OnPropertyChanged(nameof(PitchBar));
         OnPropertyChanged(nameof(RollBar));
         OnPropertyChanged(nameof(YawRateBar));
         OnPropertyChanged(nameof(SurgeBar));
         OnPropertyChanged(nameof(SwayBar));
         OnPropertyChanged(nameof(HeaveBar));
+        OnPropertyChanged(nameof(RawInputPitchSigned));
+        OnPropertyChanged(nameof(RawInputRollSigned));
+        OnPropertyChanged(nameof(RawInputYawSigned));
         OnPropertyChanged(nameof(RawInputPitchBar));
         OnPropertyChanged(nameof(RawInputRollBar));
         OnPropertyChanged(nameof(RawInputYawBar));
@@ -1299,10 +1391,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(UdpEndpointText));
         OnPropertyChanged(nameof(MemoryAttachedInfo));
         OnPropertyChanged(nameof(IsSafetyLimiterEngaged));
+        OnPropertyChanged(nameof(SafetyGuardStateLevel));
         OnPropertyChanged(nameof(SafetyStatusText));
         OnPropertyChanged(nameof(OutputEnabled));
         OnPropertyChanged(nameof(IsOutputTransmitting));
         OnPropertyChanged(nameof(IsOutputStopping));
+        OnPropertyChanged(nameof(CanToggleOutput));
+        OnPropertyChanged(nameof(IsSoftStartRamping));
+        OnPropertyChanged(nameof(SoftStartProgressPct));
         OnPropertyChanged(nameof(OutputButtonText));
 
         bool currentManualActive = _engine.ManualMotionActive;
@@ -1323,7 +1419,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             _prevEmergencyParked = currentEmergencyParked;
             NotifyEmergencyParkUiState();
             if (currentEmergencyParked)
-                SaveBanner = $"SOFT E-STOP ENGAGED ([{_emergencyStopHotkeyLabel}]) — Click 'CLEAR E-STOP (STANDBY)' when safe.";
+                SaveBanner = "SOFT E-STOP LATCHED [F12] — Click 'Reset E-Stop to Standby' in the hazard banner when safe.";
         }
 
         var latchedEffects = _engine.ConsumeLatchedActiveEffects();
@@ -1439,7 +1535,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             if (_engine.IsEmergencyParked)
             {
                 NotifyEmergencyParkUiState();
-                SaveBanner = "SOFT E-STOP ACTIVE — Click 'CLEAR E-STOP (STANDBY)' first before starting motion.";
+                SaveBanner = "SOFT E-STOP LATCHED — Click 'Reset E-Stop to Standby' in the hazard banner first.";
                 return;
             }
             _engine.EngageOutput();
@@ -1448,7 +1544,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(OutputEnabled));
         OnPropertyChanged(nameof(IsOutputTransmitting));
         OnPropertyChanged(nameof(IsOutputStopping));
+        OnPropertyChanged(nameof(CanToggleOutput));
+        OnPropertyChanged(nameof(IsSoftStartRamping));
+        OnPropertyChanged(nameof(SoftStartProgressPct));
         OnPropertyChanged(nameof(OutputButtonText));
+        OnPropertyChanged(nameof(SafetyGuardStateLevel));
         OnPropertyChanged(nameof(SafetyStatusText));
         OnPropertyChanged(nameof(OutputGatePillState));
         OnPropertyChanged(nameof(OutputGatePillText));
@@ -1468,32 +1568,38 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>
-    /// Global &amp; local hotkey E-Stop handler (works while any game is fullscreen/VR focused).
-    /// Strictly engages Soft E-Stop (never clears on frantic repeated presses; deliberate UI reset required per ISO 13850).
+    /// ISO 13850 latching Soft E-Stop handler (global hotkey, physical F12 polling, and UI E-STOP button).
+    /// Strictly engages Soft E-Stop (never clears on frantic double-clicks; deliberate Reset banner click required).
     /// </summary>
     public void TriggerGlobalEmergencyStop()
     {
         _engine.TriggerEmergencyPark();
         _prevEmergencyParked = _engine.IsEmergencyParked;
         NotifyEmergencyParkUiState();
-        SaveBanner = $"SOFT E-STOP ENGAGED ([{_emergencyStopHotkeyLabel}]) — Click 'CLEAR E-STOP (STANDBY)' when safe.";
+        SaveBanner = "SOFT E-STOP LATCHED [F12] — Click 'Reset E-Stop to Standby' in the hazard banner when safe.";
     }
 
-    private void ToggleEmergencyPark()
+    /// <summary>
+    /// Deliberate ISO 13850 E-Stop reset button action (returns rig to safe Standby without starting motion).
+    /// </summary>
+    private void ResetEmergencyPark()
     {
-        if (_engine.IsEmergencyParked)
-            _engine.ClearEmergencyPark();
-        else
-            _engine.TriggerEmergencyPark();
+        if (!_engine.IsEmergencyParked)
+            return;
 
+        _engine.ClearEmergencyPark();
         _prevEmergencyParked = _engine.IsEmergencyParked;
         NotifyEmergencyParkUiState();
+        SaveBanner = "Soft E-Stop cleared — Motion Forge is in Safe Standby (Flat). Click START MOTION when ready.";
     }
 
     private void NotifyEmergencyParkUiState()
     {
         OnPropertyChanged(nameof(IsEmergencyParked));
+        OnPropertyChanged(nameof(CanToggleOutput));
+        OnPropertyChanged(nameof(OutputButtonText));
         OnPropertyChanged(nameof(EmergencyParkButtonText));
+        OnPropertyChanged(nameof(SafetyGuardStateLevel));
         OnPropertyChanged(nameof(SafetyStatusText));
         OnPropertyChanged(nameof(OutputGatePillState));
         OnPropertyChanged(nameof(OutputGatePillText));

@@ -36,15 +36,15 @@ public sealed class ArtificialHorizonControl : FrameworkElement
     public double SwayG { get => (double)GetValue(SwayGProperty); set => SetValue(SwayGProperty, value); }
     public double HeaveG { get => (double)GetValue(HeaveGProperty); set => SetValue(HeaveGProperty, value); }
 
-    private static readonly Brush SkyBrush = new SolidColorBrush(Color.FromRgb(14, 34, 56));
+    private static readonly Brush SkyBrush = new SolidColorBrush(Color.FromRgb(18, 33, 48));
     private static readonly Brush GroundBrush = new SolidColorBrush(Color.FromRgb(30, 22, 18));
-    private static readonly Brush FrameBgBrush = new SolidColorBrush(Color.FromRgb(10, 15, 22));
+    private static readonly Brush FrameBgBrush = new SolidColorBrush(Color.FromRgb(14, 18, 25)); // #0E1219 BgInset
     private static readonly Pen HorizonPen = new(new SolidColorBrush(Color.FromRgb(56, 189, 248)), 2.0);
-    private static readonly Pen PitchLadderPen = new(new SolidColorBrush(Color.FromArgb(180, 148, 210, 250)), 1.2);
-    private static readonly Pen RingPen = new(new SolidColorBrush(Color.FromRgb(42, 65, 92)), 2.0);
-    private static readonly Pen ReticlePen = new(new SolidColorBrush(Color.FromRgb(245, 158, 11)), 2.4);
-    private static readonly Brush GDotBrush = new SolidColorBrush(Color.FromRgb(34, 197, 94));
-    private static readonly Brush TextBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225));
+    private static readonly Pen PitchLadderPen = new(new SolidColorBrush(Color.FromArgb(185, 154, 168, 188)), 1.2);
+    private static readonly Pen RingPen = new(new SolidColorBrush(Color.FromRgb(64, 80, 102)), 2.0);
+    private static readonly Pen ReticlePen = new(new SolidColorBrush(Color.FromRgb(249, 115, 22)), 2.4); // #F97316 BrandEmber
+    private static readonly Brush GDotBrush = new SolidColorBrush(Color.FromRgb(74, 222, 128)); // #4ADE80
+    private static readonly Brush TextBrush = new SolidColorBrush(Color.FromRgb(230, 237, 246)); // #E6EDF6
     private static readonly Typeface MonoTypeface = new("Consolas");
 
     static ArtificialHorizonControl()
@@ -64,14 +64,33 @@ public sealed class ArtificialHorizonControl : FrameworkElement
     {
         double w = ActualWidth;
         double h = ActualHeight;
-        if (w < 40 || h < 40)
+        if (w < 40 || h < 52)
             return;
 
-        double size = Math.Min(w, h) - 16;
+        // Reserve top 26 px cleanly for the HDG pill so the 0 deg bank tick on the bezel is NEVER obscured
+        const double headerReserve = 26.0;
+        double availH = Math.Max(40.0, h - headerReserve - 6.0);
+        double size = Math.Min(w - 16.0, availH);
         double radius = size * 0.5;
-        var center = new Point(w * 0.5, h * 0.5 + 4);
+        var center = new Point(w * 0.5, headerReserve + radius + 3.0);
 
-        dc.DrawRectangle(FrameBgBrush, null, new Rect(0, 0, w, h));
+        dc.DrawRoundedRectangle(FrameBgBrush, null, new Rect(0, 0, w, h), 6, 6);
+
+        // Heading pill centered cleanly above the circular bezel
+        string hdgText = $"HDG {YawDegrees:000.0}°";
+        var ft = new FormattedText(
+            hdgText,
+            CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight,
+            MonoTypeface,
+            12,
+            TextBrush,
+            VisualTreeHelper.GetDpi(this).PixelsPerDip);
+
+        double pillW = ft.Width + 16;
+        var pillRect = new Rect(center.X - pillW * 0.5, 2, pillW, 20);
+        dc.DrawRoundedRectangle(FrameBgBrush, RingPen, pillRect, 4, 4);
+        dc.DrawText(ft, new Point(pillRect.X + 8, pillRect.Y + 2));
 
         // Clip inside circular instrument bezel
         var clipGeo = new EllipseGeometry(center, radius, radius);
@@ -104,9 +123,9 @@ public sealed class ArtificialHorizonControl : FrameworkElement
         double gy = Math.Clamp(-HeaveG / 3.0, -1.0, 1.0) * (radius * 0.65);
         dc.DrawEllipse(GDotBrush, null, new Point(center.X + gx, center.Y + gy), 5, 5);
 
-        // Fixed starfighter center wings reticle
-        dc.DrawLine(ReticlePen, new Point(center.X - 30, center.Y), new Point(center.X - 9, center.Y));
-        dc.DrawLine(ReticlePen, new Point(center.X + 9, center.Y), new Point(center.X + 30, center.Y));
+        // Fixed center wings reticle
+        dc.DrawLine(ReticlePen, new Point(center.X - 28, center.Y), new Point(center.X - 9, center.Y));
+        dc.DrawLine(ReticlePen, new Point(center.X + 9, center.Y), new Point(center.X + 28, center.Y));
         dc.DrawLine(ReticlePen, new Point(center.X - 9, center.Y), new Point(center.X - 9, center.Y + 7));
         dc.DrawLine(ReticlePen, new Point(center.X + 9, center.Y), new Point(center.X + 9, center.Y + 7));
         dc.DrawEllipse(null, ReticlePen, center, 3.5, 3.5);
@@ -126,21 +145,5 @@ public sealed class ArtificialHorizonControl : FrameworkElement
                 new Point(center.X + Math.Cos(rad) * rIn, center.Y + Math.Sin(rad) * rIn),
                 new Point(center.X + Math.Cos(rad) * rOut, center.Y + Math.Sin(rad) * rOut));
         }
-
-        // Heading pill at top
-        string hdgText = $"HDG {YawDegrees:000.0}°";
-        var ft = new FormattedText(
-            hdgText,
-            CultureInfo.InvariantCulture,
-            FlowDirection.LeftToRight,
-            MonoTypeface,
-            11,
-            TextBrush,
-            VisualTreeHelper.GetDpi(this).PixelsPerDip);
-
-        double pillW = ft.Width + 14;
-        var pillRect = new Rect(center.X - pillW * 0.5, 2, pillW, 18);
-        dc.DrawRoundedRectangle(FrameBgBrush, RingPen, pillRect, 4, 4);
-        dc.DrawText(ft, new Point(pillRect.X + 7, pillRect.Y + 2));
     }
 }

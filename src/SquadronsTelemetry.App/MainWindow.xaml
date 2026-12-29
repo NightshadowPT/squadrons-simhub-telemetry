@@ -8,14 +8,17 @@
         Background="{StaticResource BgDeepBrush}"
         Foreground="{StaticResource TextPrimaryBrush}"
         FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display"
         WindowStartupLocation="CenterScreen">
 
     <Window.InputBindings>
         <KeyBinding Key="F12" Command="{Binding EngageEmergencyParkCommand}"/>
     </Window.InputBindings>
 
-    <Grid Margin="14">
+    <Grid Margin="14,12,14,12">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
@@ -24,7 +27,7 @@
         <!-- ═══ TOP COMMAND BAR ══════════════════════════════════════════════════ -->
         <Border Grid.Row="0" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="14,10">
             <StackPanel>
-                <!-- Row 1: Brand, UDP/Safety Metrics, Engage & E-STOP -->
+                <!-- Row 1: Two-Tone Forged Brand, UDP/Safety Metrics, LIVE Pill, Start/Stop & Latching E-STOP -->
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -33,82 +36,112 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- Title + Version Badge + Live Status -->
+                    <!-- Two-Tone Forged Wordmark + Version Badge + Live Status -->
                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="MOTION FORGE" FontSize="18" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center"/>
-                            <Border Background="#102033" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="8,0,6,0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding AppVersionText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                            <TextBlock Text="MOTION" FontSize="19" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text=" FORGE" FontSize="19" FontWeight="Bold" Foreground="{StaticResource BrandEmberBrush}" VerticalAlignment="Center"/>
+                            <Border Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource BorderBrushInteractive}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="10,0,8,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding AppVersionText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
                             </Border>
-                            <TextBlock Text="// PERIPHERALS TO MOTION ENGINE" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                            <!-- Pulsing Emerald LIVE Pill (visible ONLY while actively transmitting) -->
+                            <Border Background="#14532D" BorderBrush="{StaticResource AccentGreenBrush}" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center"
+                                    Visibility="{Binding IsOutputTransmitting, Converter={StaticResource BoolToVis}}">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="{StaticResource AccentGreenBrightBrush}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="LIVE" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrightBrush}"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
-                        <TextBlock Text="{Binding SourceStatusText}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding SourceStatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
 
-                    <!-- UDP Rate & Safety Guard -->
-                    <Border Grid.Column="1" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="10,0" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal">
-                            <StackPanel Margin="0,0,12,0">
-                                <TextBlock Text="UDP RATE" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
-                                <TextBlock Text="{Binding UdpRateText}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}"/>
+                    <!-- UDP Rate & Semantic Safety Guard -->
+                    <Border Grid.Column="1" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="6" Padding="12,6" Margin="12,0,14,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <StackPanel Margin="0,0,14,0">
+                                <TextBlock Text="UDP RATE" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock Text="{Binding UdpRateText}" FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
                             </StackPanel>
                             <StackPanel>
-                                <TextBlock Text="SAFETY GUARD" FontSize="9" Foreground="{StaticResource TextMutedBrush}"/>
-                                <TextBlock Text="{Binding SafetyStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold"
-                                           Foreground="{StaticResource AccentGreenBrush}"/>
+                                <TextBlock Text="SAFETY GUARD" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
+                                <TextBlock Text="{Binding SafetyStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="Bold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding SafetyGuardStateLevel}" Value="Warn">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding SafetyGuardStateLevel}" Value="EStop">
+                                                    <Setter Property="Foreground" Value="#F87171"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </StackPanel>
                         </StackPanel>
                     </Border>
 
-                    <!-- Start / Stop Motion Button (Green when ready to start, Amber while live) -->
+                    <!-- Start / Stop Motion Button (Emerald Start -> Cobalt/Slate Stop; Locked when E-STOP Latched; >=42px tall, >=20px gap) -->
                     <Button Grid.Column="2"
                             Content="{Binding OutputButtonText}"
                             Command="{Binding ToggleOutputCommand}"
+                            IsEnabled="{Binding CanToggleOutput}"
                             ToolTip="Starts sending 100 Hz telemetry to SimHub from a flat, level rig (Safe Start). Click again to smoothly level and stop."
+                            FontSize="13"
                             FontWeight="Bold"
-                            MinWidth="165"
-                            Margin="0,0,8,0">
+                            MinWidth="172"
+                            MinHeight="42"
+                            Padding="16,8"
+                            Margin="0,0,20,0">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                <Setter Property="Background" Value="#15803D"/>
-                                <Setter Property="BorderBrush" Value="#22C55E"/>
+                                <Setter Property="Background" Value="{StaticResource StatusSafeFillBrush}"/>
+                                <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBrush}"/>
                                 <Setter Property="Foreground" Value="#FFFFFF"/>
                                 <Style.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter Property="Background" Value="#16A34A"/>
-                                        <Setter Property="BorderBrush" Value="#4ADE80"/>
-                                    </Trigger>
                                     <DataTrigger Binding="{Binding IsOutputTransmitting}" Value="True">
-                                        <Setter Property="Background" Value="#B45309"/>
-                                        <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                        <Setter Property="Background" Value="{StaticResource LiveStopBrush}"/>
+                                        <Setter Property="BorderBrush" Value="{StaticResource LiveStopBorderBrush}"/>
                                         <Setter Property="Foreground" Value="#FFFFFF"/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding IsOutputStopping}" Value="True">
-                                        <Setter Property="Background" Value="#0369A1"/>
-                                        <Setter Property="BorderBrush" Value="#38BDF8"/>
+                                        <Setter Property="Background" Value="#1E3A5F"/>
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                         <Setter Property="Foreground" Value="#FFFFFF"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsEmergencyParked}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource BgElevatedBrush}"/>
+                                        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+                                        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Button.Style>
                     </Button>
 
-                    <!-- Soft E-STOP / Park Rig Button (visually distinct when latched per ISO 13850) -->
+                    <!-- ISO 13850 Strictly Latching SOFT E-STOP [F12] (>=42px tall; double-click NEVER clears!) -->
                     <Button Grid.Column="3"
                             Content="{Binding EmergencyParkButtonText}"
-                            Command="{Binding EmergencyParkCommand}"
+                            Command="{Binding EngageEmergencyParkCommand}"
+                            ToolTip="ISO 13850 Latching Soft E-STOP (F12). Immediately zeroes all 6DOF, FFB, and ButtKicker outputs. Use the Reset banner below to clear when safe."
+                            FontSize="13"
                             FontWeight="Bold"
-                            MinWidth="155">
+                            MinWidth="166"
+                            MinHeight="42"
+                            Padding="16,8">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                <Setter Property="Background" Value="#991B1B"/>
-                                <Setter Property="BorderBrush" Value="#EF4444"/>
+                                <Setter Property="Background" Value="{StaticResource StatusDangerFillBrush}"/>
+                                <Setter Property="BorderBrush" Value="{StaticResource AccentRedBrush}"/>
                                 <Setter Property="Foreground" Value="#FFFFFF"/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsEmergencyParked}" Value="True">
-                                        <Setter Property="Background" Value="#D97706"/>
-                                        <Setter Property="BorderBrush" Value="#FDE68A"/>
-                                        <Setter Property="Foreground" Value="#111827"/>
+                                        <Setter Property="Background" Value="#7F1D1D"/>
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                        <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -119,7 +152,7 @@
                 <!-- Row 2: 3-Pill Readiness Bar (Clickable Traffic-Light Pills: SimHub · Controls · Output Gate / Focus) -->
                 <DockPanel Margin="0,8,0,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="READINESS:" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock Text="READINESS:" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
 
                         <!-- Pill 1: SimHub -> Tab 5 (index 4) -->
                         <Button Style="{StaticResource ReadinessPillButton}"
@@ -142,15 +175,15 @@
                                         </Style>
                                     </Ellipse.Style>
                                 </Ellipse>
-                                <TextBlock Text="{Binding SimHubPillText}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding SimHubPillText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
                             </StackPanel>
                         </Button>
 
-                        <!-- Pill 2: Controls -> Tab 3 (index 2) -->
+                        <!-- Pill 2: Controls / Hook -> Smart route to Tab 2 (Hook waiting) or Tab 3 (USB Controllers) -->
                         <Button Style="{StaticResource ReadinessPillButton}"
-                                Command="{Binding OpenControllersTabCommand}"
+                                Command="{Binding OpenControlsReadinessTargetCommand}"
                                 Margin="0,0,8,0"
-                                ToolTip="Click to open Tab 3: Controllers (Flight Stick/Throttle &amp; Wheel/Pedals/Shifter)">
+                                ToolTip="Click to open Controllers or Active Hook Setup">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center">
                                     <Ellipse.Style>
@@ -167,7 +200,7 @@
                                         </Style>
                                     </Ellipse.Style>
                                 </Ellipse>
-                                <TextBlock Text="{Binding ControlsPillText}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding ControlsPillText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
                             </StackPanel>
                         </Button>
 
@@ -191,7 +224,7 @@
                                         </Style>
                                     </Ellipse.Style>
                                 </Ellipse>
-                                <TextBlock Text="{Binding OutputGatePillText}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                <TextBlock Text="{Binding OutputGatePillText}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -200,7 +233,7 @@
                                HorizontalAlignment="Right"
                                VerticalAlignment="Center"
                                FontFamily="{StaticResource MonoFont}"
-                               FontSize="10"
+                               FontSize="12"
                                Foreground="{StaticResource TextMutedBrush}"
                                TextTrimming="CharacterEllipsis"
                                Margin="12,0,0,0"/>
@@ -214,9 +247,9 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
                         <TextBlock Text="GAME:" Style="{StaticResource MutedLabel}" FontWeight="Bold" Margin="0,0,8,0"/>
-                        <ComboBox Width="300"
+                        <ComboBox Width="310"
                                   ItemsSource="{Binding GameProfiles}"
                                   DisplayMemberPath="DisplayName"
                                   SelectedItem="{Binding SelectedGameProfile}"/>
@@ -230,11 +263,11 @@
                               Margin="0,0,14,0"/>
 
                     <!-- Active 1:1 Hook Summary -->
-                    <Border Grid.Column="2" Background="#0C121C" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="10,4" VerticalAlignment="Center">
+                    <Border Grid.Column="2" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="10,5" VerticalAlignment="Center">
                         <TextBlock Text="{Binding ActiveConnectionSummary}"
                                    Foreground="{StaticResource AccentCyanBrush}"
                                    FontFamily="{StaticResource MonoFont}"
-                                   FontSize="11"
+                                   FontSize="12"
                                    TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center"/>
                     </Border>
@@ -242,8 +275,38 @@
             </StackPanel>
         </Border>
 
+        <!-- ═══ ISO 13850 FULL-WIDTH LATCHING E-STOP HAZARD BANNER ═══════════════ -->
+        <Border Grid.Row="1"
+                Visibility="{Binding IsEmergencyParked, Converter={StaticResource BoolToVis}}"
+                Background="#450A0A"
+                BorderBrush="{StaticResource AccentAmberBrush}"
+                BorderThickness="2"
+                CornerRadius="8"
+                Padding="14,10"
+                Margin="0,0,0,10">
+            <DockPanel>
+                <Button DockPanel.Dock="Right"
+                        Content="Reset E-Stop to Standby"
+                        Command="{Binding ResetEmergencyParkCommand}"
+                        Background="{StaticResource AccentAmberBrush}"
+                        BorderBrush="#FEF08A"
+                        Foreground="#0B0E13"
+                        FontWeight="Bold"
+                        FontSize="13"
+                        MinHeight="36"
+                        Padding="16,6"
+                        Margin="16,0,0,0"/>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="SOFT E-STOP LATCHED [F12] — ALL 6DOF MOTION, FFB &amp; BUTTKICKER OUTPUTS ZEROED"
+                               FontSize="13" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}"/>
+                    <TextBlock Text="Accidental double-clicks or Start Motion presses will NOT re-energize the rig. Verify the rig area is clear, then click 'Reset E-Stop to Standby'."
+                               FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
         <!-- ═══ MODULAR 5-TAB WORKSPACE ══════════════════════════════════════════ -->
-        <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex}">
+        <TabControl Grid.Row="2" SelectedIndex="{Binding SelectedTabIndex}">
             <TabItem Header="1. LIVE HUD">
                 <views:LiveHudView x:Name="LiveHudTabView"/>
             </TabItem>
@@ -266,10 +329,27 @@
         </TabControl>
 
         <!-- ═══ FOOTER STATUS BAR ════════════════════════════════════════════════ -->
-        <DockPanel Grid.Row="2" Margin="2,8,2,0">
+        <DockPanel Grid.Row="3" Margin="2,8,2,0">
             <TextBlock Text="{Binding UdpEndpointText, StringFormat='Motion Forge  |  Target: udp://{0}  |  Packet Layout: 568 bytes (SimHub External Sim v3)'}"
                        Style="{StaticResource MutedLabel}" FontFamily="{StaticResource MonoFont}"/>
-            <TextBlock Text="{Binding SaveBanner}" HorizontalAlignment="Right" Foreground="{StaticResource AccentGreenBrush}" FontFamily="{StaticResource MonoFont}" FontSize="11"/>
+            <TextBlock Text="{Binding SaveBanner}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="12,0,0,0" TextTrimming="CharacterEllipsis">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding SaveBannerLevel}" Value="Ok">
+                                <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding SaveBannerLevel}" Value="Warn">
+                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding SaveBannerLevel}" Value="Danger">
+                                <Setter Property="Foreground" Value="#F87171"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
         </DockPanel>
     </Grid>
 </Window>

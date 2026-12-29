@@ -13,7 +13,7 @@
         <!-- SimHub Health Attention Banner (auto-hidden once verified) -->
         <Border Grid.Row="0"
                 Visibility="{Binding ShowSimHubAttentionBanner, Converter={StaticResource BoolToVis}}"
-                Background="#2A1D0A"
+                Background="#261E09"
                 BorderBrush="{StaticResource AccentAmberBrush}"
                 BorderThickness="1"
                 CornerRadius="6"
@@ -24,17 +24,17 @@
                         Style="{StaticResource PrimaryButton}"
                         Content="Open Configure Applications"
                         Command="{Binding OpenSimHubTabCommand}"
-                        Padding="12,4"
-                        FontSize="11"
+                        Padding="12,5"
+                        FontSize="12"
                         Margin="12,0,0,0"/>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="{Binding SimHubHealthBadgeText, StringFormat='SIMHUB ACTION NEEDED: {0}'}"
                                Foreground="{StaticResource AccentAmberBrush}"
                                FontWeight="Bold"
-                               FontSize="11"/>
+                               FontSize="12"/>
                     <TextBlock Text="{Binding SimHubHealthSummaryDetail}"
                                Foreground="{StaticResource TextPrimaryBrush}"
-                               FontSize="11"
+                               FontSize="12"
                                TextWrapping="Wrap"/>
                 </StackPanel>
             </DockPanel>
@@ -58,8 +58,8 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                        <TextBlock Text="OUTPUT GATE:" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <ComboBox Width="248"
+                        <TextBlock Text="OUTPUT GATE:" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox Width="254"
                                   ItemsSource="{Binding OutputGateModeOptions}"
                                   DisplayMemberPath="DisplayName"
                                   SelectedValuePath="Value"
@@ -70,20 +70,20 @@
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"
                                 IsEnabled="{Binding IsIdleStandbyEnabled}">
                         <TextBlock Text="{Binding Config.Tuning.IdleStandbySeconds, StringFormat='Idle Standby: {0:F0} s'}"
-                                   Style="{StaticResource MutedLabel}" Width="98" Margin="0,0,6,0"/>
-                        <Slider Minimum="5" Maximum="60" Width="105" IsSnapToTickEnabled="True" TickFrequency="1"
+                                   Style="{StaticResource MutedLabel}" Width="106" Margin="0,0,6,0"/>
+                        <Slider Minimum="5" Maximum="60" Width="105" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" LargeChange="5"
                                 Value="{Binding Config.Tuning.IdleStandbySeconds}" VerticalAlignment="Center"
                                 ToolTip="Seconds of zero input before ControllerPhysics smoothly levels flat (Game Focused + Playing mode)."/>
                     </StackPanel>
 
                     <!-- Live Foreground Window / Gate Readout -->
-                    <Border Grid.Column="2" Background="#0B1018" BorderThickness="1" CornerRadius="5" Padding="9,4" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <Border Grid.Column="2" Background="{StaticResource BgInsetBrush}" BorderThickness="1" CornerRadius="5" Padding="10,5" Margin="0,0,10,0" VerticalAlignment="Center">
                         <Border.Style>
                             <Style TargetType="Border">
                                 <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding OutputGateStateLevel}" Value="Active">
-                                        <Setter Property="BorderBrush" Value="#15803D"/>
+                                        <Setter Property="BorderBrush" Value="{StaticResource AccentGreenBrush}"/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding OutputGateStateLevel}" Value="Paused">
                                         <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
@@ -94,14 +94,14 @@
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
-                        <TextBlock Text="{Binding OutputGateLiveReadout}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="SemiBold"
+                        <TextBlock Text="{Binding OutputGateLiveReadout}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
-                                    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding OutputGateStateLevel}" Value="Active">
-                                            <Setter Property="Foreground" Value="#4ADE80"/>
+                                            <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding OutputGateStateLevel}" Value="Paused">
                                             <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
@@ -119,13 +119,13 @@
                     <Button Grid.Column="3"
                             Content="{Binding PauseSyncButtonText}"
                             Command="{Binding TogglePauseSyncCommand}"
-                            Padding="11,5" FontSize="11" FontWeight="Bold" VerticalAlignment="Center"
+                            Padding="12,5" FontSize="12" FontWeight="Bold" VerticalAlignment="Center"
                             ToolTip="Smoothly levels the platform and silences ButtKicker &amp; Stick FFB without turning off START MOTION.">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding PauseSyncActive}" Value="True">
-                                        <Setter Property="Background" Value="#B45309"/>
+                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                         <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                         <Setter Property="Foreground" Value="#FFFFFF"/>
                                     </DataTrigger>
@@ -145,22 +145,22 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
-                    <TextBlock Grid.Column="0" Text="GAME WINDOW OVERRIDE:" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBlock Grid.Column="0" Text="GAME WINDOW OVERRIDE:" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <TextBox Grid.Column="1"
                              Text="{Binding Config.Tuning.CustomGameWindowOverride, UpdateSourceTrigger=PropertyChanged}"
-                             FontSize="11" Padding="6,3" VerticalAlignment="Center"
+                             FontSize="12" Padding="6,3" VerticalAlignment="Center"
                              ToolTip="Optional process name (e.g. RebelGalaxyOutlaw.exe) or window title keyword. Leave blank to use built-in matching."/>
 
                     <Button Grid.Column="2"
                             Content="{Binding CaptureWindowButtonText}"
                             Command="{Binding CaptureCurrentWindowCommand}"
-                            Padding="10,4" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
+                            Padding="10,4" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"
                             ToolTip="Click, then click or Alt-Tab to your game window within 10 seconds to capture its process name automatically.">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsCapturingGameWindow}" Value="True">
-                                        <Setter Property="Background" Value="#B45309"/>
+                                        <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                         <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                         <Setter Property="Foreground" Value="#FFFFFF"/>
                                     </DataTrigger>
@@ -172,11 +172,11 @@
                     <Button Grid.Column="3"
                             Content="Clear"
                             Command="{Binding ClearWindowOverrideCommand}"
-                            Padding="8,4" FontSize="11" Margin="4,0,10,0" VerticalAlignment="Center"/>
+                            Padding="9,4" FontSize="12" Margin="6,0,10,0" VerticalAlignment="Center"/>
 
                     <TextBlock Grid.Column="4"
                                Text="{Binding ForegroundWindowDisplayText, StringFormat='Foreground: {0}'}"
-                               FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"
+                               FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextMutedBrush}"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                 </Grid>
             </Grid>
@@ -184,79 +184,79 @@
 
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="350"/>
+                <ColumnDefinition Width="364"/>
                 <ColumnDefinition Width="12"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
             <!-- LEFT COLUMN: Artificial Horizon + Instruments + ButtKicker Haptics -->
-            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
                 <StackPanel>
-                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,10">
+                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="12,10">
                         <StackPanel>
                             <DockPanel>
                                 <TextBlock Text="ATTITUDE INDICATOR &amp; G-BALL" Style="{StaticResource SectionHeader}"/>
-                                <TextBlock Text="{Binding VehicleName}" HorizontalAlignment="Right" Foreground="{StaticResource AccentAmberBrush}" FontFamily="{StaticResource MonoFont}" FontSize="11"/>
+                                <TextBlock Text="{Binding VehicleName}" HorizontalAlignment="Right" Foreground="{StaticResource AccentAmberBrush}" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
                             </DockPanel>
                             <controls:ArtificialHorizonControl x:Name="HorizonControl"
-                                                               Height="205"
+                                                               Height="180"
                                                                PitchDegrees="{Binding PitchDeg}"
                                                                RollDegrees="{Binding RollDeg}"
                                                                YawDegrees="{Binding YawDeg}"
                                                                SwayG="{Binding SwayG}"
                                                                HeaveG="{Binding HeaveG}"/>
-                            <UniformGrid Columns="3" Margin="0,8,0,0">
+                            <UniformGrid Columns="3" Margin="0,6,0,0">
                                 <StackPanel HorizontalAlignment="Center">
-                                    <TextBlock Text="PITCH" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="PITCH" Style="{StaticResource MutedLabel}" FontSize="11" HorizontalAlignment="Center"/>
                                     <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" HorizontalAlignment="Center"/>
                                 </StackPanel>
                                 <StackPanel HorizontalAlignment="Center">
-                                    <TextBlock Text="ROLL" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="ROLL" Style="{StaticResource MutedLabel}" FontSize="11" HorizontalAlignment="Center"/>
                                     <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentAmberBrush}" HorizontalAlignment="Center"/>
                                 </StackPanel>
                                 <StackPanel HorizontalAlignment="Center">
-                                    <TextBlock Text="YAW" Style="{StaticResource MutedLabel}" HorizontalAlignment="Center"/>
-                                    <TextBlock Text="{Binding YawDeg, StringFormat='{}{0:000.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentGreenBrush}" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="YAW" Style="{StaticResource MutedLabel}" FontSize="11" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding YawDeg, StringFormat='{}{0:000.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentGreenBrightBrush}" HorizontalAlignment="Center"/>
                                 </StackPanel>
                             </UniformGrid>
                         </StackPanel>
                     </Border>
 
                     <!-- Speed / Throttle / Boost or Skid / RPM -->
-                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,10">
+                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="12,10">
                         <StackPanel>
                             <TextBlock Text="PROPULSION, SPEED &amp; WIND SIM" Style="{StaticResource SectionHeader}"/>
-                            <UniformGrid Columns="2" Margin="0,0,0,8">
+                            <UniformGrid Columns="2" Margin="0,0,0,6">
                                 <StackPanel>
-                                    <TextBlock Text="SPEED (KM/H)" Style="{StaticResource MutedLabel}"/>
-                                    <TextBlock Text="{Binding SpeedKmh, StringFormat='{}{0:F1}'}" FontFamily="{StaticResource MonoFont}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                                    <TextBlock Text="SPEED (KM/H)" Style="{StaticResource MutedLabel}" FontSize="11"/>
+                                    <TextBlock Text="{Binding SpeedKmh, StringFormat='{}{0:F1}'}" FontFamily="{StaticResource MonoFont}" FontSize="20" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
                                 </StackPanel>
                                 <StackPanel>
-                                    <TextBlock Text="ENGINE RPM / GEAR" Style="{StaticResource MutedLabel}"/>
+                                    <TextBlock Text="ENGINE RPM / GEAR" Style="{StaticResource MutedLabel}" FontSize="11"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="{Binding EngineRpm, StringFormat='{}{0:F0}'}" FontFamily="{StaticResource MonoFont}" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
-                                        <TextBlock Text="{Binding GearText, StringFormat=' [G{0}]'}" FontFamily="{StaticResource MonoFont}" FontSize="14" VerticalAlignment="Bottom" Margin="4,0,0,3" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding EngineRpm, StringFormat='{}{0:F0}'}" FontFamily="{StaticResource MonoFont}" FontSize="20" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
+                                        <TextBlock Text="{Binding GearText, StringFormat=' [G{0}]'}" FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalAlignment="Bottom" Margin="4,0,0,2" Foreground="{StaticResource TextSecondaryBrush}"/>
                                     </StackPanel>
                                 </StackPanel>
                             </UniformGrid>
 
                             <DockPanel Margin="0,2">
-                                <TextBlock Text="THROTTLE" Style="{StaticResource MutedLabel}" Width="84"/>
-                                <TextBlock Text="{Binding ThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
+                                <TextBlock Text="THROTTLE" Style="{StaticResource MutedLabel}" FontSize="11" Width="84"/>
+                                <TextBlock Text="{Binding ThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="12" DockPanel.Dock="Right" Width="44" TextAlignment="Right"/>
                                 <ProgressBar Value="{Binding ThrottlePct, Mode=OneWay}" Maximum="100" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
 
                             <DockPanel Margin="0,4">
-                                <TextBlock Text="{Binding BoostBarLabel}" Style="{StaticResource MutedLabel}" Width="84"/>
-                                <TextBlock Text="{Binding BoostOrSkidPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
+                                <TextBlock Text="{Binding BoostBarLabel}" Style="{StaticResource MutedLabel}" FontSize="11" Width="84"/>
+                                <TextBlock Text="{Binding BoostOrSkidPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="12" DockPanel.Dock="Right" Width="44" TextAlignment="Right"/>
                                 <ProgressBar Value="{Binding BoostOrSkidPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
 
                             <UniformGrid Columns="5" Margin="0,8,0,0">
-                                <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="0,0,2,0">
+                                <Border BorderThickness="1" CornerRadius="4" Padding="2,4" Margin="0,0,2,0">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsBoostActive}" Value="True">
@@ -266,25 +266,23 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <Viewbox StretchDirection="DownOnly">
-                                        <TextBlock Text="{Binding BoostOrNitroLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="#475569"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsBoostActive}" Value="True">
-                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Viewbox>
+                                    <TextBlock Text="{Binding BoostOrNitroLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsBoostActive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </Border>
-                                <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0">
+                                <Border BorderThickness="1" CornerRadius="4" Padding="2,4" Margin="2,0">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsDriftOrSkidActive}" Value="True">
@@ -294,25 +292,23 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <Viewbox StretchDirection="DownOnly">
-                                        <TextBlock Text="{Binding DriftOrSkidLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="#475569"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsDriftOrSkidActive}" Value="True">
-                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Viewbox>
+                                    <TextBlock Text="{Binding DriftOrSkidLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsDriftOrSkidActive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </Border>
-                                <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0">
+                                <Border BorderThickness="1" CornerRadius="4" Padding="2,4" Margin="2,0">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsWeaponOrOffRoadActive}" Value="True">
@@ -322,53 +318,49 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <Viewbox StretchDirection="DownOnly">
-                                        <TextBlock Text="{Binding WeaponOrOffRoadLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="#475569"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsWeaponOrOffRoadActive}" Value="True">
-                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Viewbox>
+                                    <TextBlock Text="{Binding WeaponOrOffRoadLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsWeaponOrOffRoadActive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </Border>
-                                <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0">
+                                <Border BorderThickness="1" CornerRadius="4" Padding="2,4" Margin="2,0">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsMissileOrAbsActive}" Value="True">
-                                                    <Setter Property="Background" Value="#92400E"/>
+                                                    <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                                     <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <Viewbox StretchDirection="DownOnly">
-                                        <TextBlock Text="{Binding MissileOrShiftLabel}" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="#475569"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsMissileOrAbsActive}" Value="True">
-                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Viewbox>
+                                    <TextBlock Text="{Binding MissileOrShiftLabel}" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMissileOrAbsActive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </Border>
-                                <Border BorderThickness="1" CornerRadius="4" Padding="3,4" Margin="2,0,0,0">
+                                <Border BorderThickness="1" CornerRadius="4" Padding="2,4" Margin="2,0,0,0">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="#0B1018"/>
+                                            <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
                                             <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsHitImpactActive}" Value="True">
@@ -378,44 +370,77 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <Viewbox StretchDirection="DownOnly">
-                                        <TextBlock Text="HIT!" HorizontalAlignment="Center" FontSize="9" FontWeight="Bold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="#475569"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsHitImpactActive}" Value="True">
-                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Viewbox>
+                                    <TextBlock Text="HIT!" HorizontalAlignment="Center" FontSize="10" FontWeight="Bold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsHitImpactActive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </Border>
                             </UniformGrid>
                         </StackPanel>
                     </Border>
 
-                    <!-- Cockpit / ButtKicker ShakeIt Haptics -->
-                    <Border Style="{StaticResource HudCard}">
+                    <!-- Hardware-Matched ButtKicker / ShakeIt Output (Single Under-Seat Mono vs 4-Corner) -->
+                    <Border Style="{StaticResource HudCard}" Padding="12,10">
                         <StackPanel>
-                            <TextBlock Text="BUTTKICKER / SHAKEIT 4-CORNER OUTPUT" Style="{StaticResource SectionHeader}"/>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="BUTTKICKER / SHAKEIT OUTPUT" Style="{StaticResource SectionHeader}" Foreground="{StaticResource AccentOrangeBrush}" Margin="0" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding ButtKickerLiveMixText}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsButtKickerAnyLive}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DockPanel>
+
+                            <!-- Single Under-Seat Mono Meter (Default Hardware Layout) -->
+                            <StackPanel Visibility="{Binding IsSingleUnderSeatLayout, Converter={StaticResource BoolToVis}}">
+                                <DockPanel Margin="0,0,0,4">
+                                    <TextBlock Text="UNDER-SEAT MONO OUTPUT (25–55 Hz)" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    <TextBlock Text="{Binding ShakerMonoPeakPct, StringFormat='{}{0:F0}%'}" DockPanel.Dock="Right" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
+                                </DockPanel>
+                                <ProgressBar Value="{Binding ShakerMonoPeakPct, Mode=OneWay}" Maximum="100" Height="10" Foreground="{StaticResource AccentOrangeBrush}"/>
+                            </StackPanel>
+
+                            <!-- 4-Corner Meters (Visible ONLY when 4-Corner Layout is selected) -->
                             <UniformGrid Columns="2">
+                                <UniformGrid.Style>
+                                    <Style TargetType="UniformGrid">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSingleUnderSeatLayout}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </UniformGrid.Style>
                                 <StackPanel Margin="0,0,6,6">
-                                    <TextBlock Text="{Binding ShakerFLLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                    <TextBlock Text="{Binding ShakerFLLabel}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ShakerFLLabel}"/>
                                     <ProgressBar Value="{Binding ShakerFLPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <StackPanel Margin="6,0,0,6">
-                                    <TextBlock Text="{Binding ShakerFRLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                    <TextBlock Text="{Binding ShakerFRLabel}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ShakerFRLabel}"/>
                                     <ProgressBar Value="{Binding ShakerFRPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentRedBrush}" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <StackPanel Margin="0,0,6,0">
-                                    <TextBlock Text="{Binding ShakerRLLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                    <TextBlock Text="{Binding ShakerRLLabel}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ShakerRLLabel}"/>
                                     <ProgressBar Value="{Binding ShakerRLPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <StackPanel Margin="6,0,0,0">
-                                    <TextBlock Text="{Binding ShakerRRLabel}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                    <TextBlock Text="{Binding ShakerRRLabel}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ShakerRRLabel}"/>
                                     <ProgressBar Value="{Binding ShakerRRPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" Margin="0,3,0,0"/>
                                 </StackPanel>
                             </UniformGrid>
@@ -424,7 +449,7 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- RIGHT COLUMN: 6DOF Readouts + Waveforms + Incoming Hook Monitor + Test Rig Panel -->
+            <!-- RIGHT COLUMN: Scale-Aware Bipolar 6DOF Readouts + Waveforms + Incoming Hook Monitor + Test Rig Panel -->
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -434,7 +459,7 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- 6DOF Telemetry Bars -->
+                <!-- 6DOF Telemetry Bars (Center-Zero Bipolar Meters scaled to active safety limits) -->
                 <Border Grid.Row="0" Style="{StaticResource HudCard}" Margin="0,0,0,10">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -446,19 +471,19 @@
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="ROTATIONAL DOF (ATTITUDE &amp; RATES)" Style="{StaticResource SectionHeader}"/>
                             <DockPanel Margin="0,3">
-                                <TextBlock Text="PITCH" Width="62" Style="{StaticResource MutedLabel}"/>
-                                <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+00.0;-00.0; 00.0}°'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                <ProgressBar Value="{Binding PitchBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                <TextBlock Text="PITCH" Width="74" Style="{StaticResource MutedLabel}"/>
+                                <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Width="64" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                <controls:BipolarMeterControl Value="{Binding PitchDeg}" MaxAbsValue="{Binding ActiveMaxPitchDeg}" FillBrush="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
                             <DockPanel Margin="0,3">
-                                <TextBlock Text="ROLL" Width="62" Style="{StaticResource MutedLabel}"/>
-                                <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+00.0;-00.0; 00.0}°'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                <ProgressBar Value="{Binding RollBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                <TextBlock Text="ROLL" Width="74" Style="{StaticResource MutedLabel}"/>
+                                <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Width="64" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                <controls:BipolarMeterControl Value="{Binding RollDeg}" MaxAbsValue="{Binding ActiveMaxRollDeg}" FillBrush="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
                             <DockPanel Margin="0,3">
-                                <TextBlock Text="YAW RATE" Width="62" Style="{StaticResource MutedLabel}"/>
-                                <TextBlock Text="{Binding YawRate, StringFormat='{}{0:+000;-000; 000}°/s'}" Width="66" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                <ProgressBar Value="{Binding YawRateBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                <TextBlock Text="YAW RATE" Width="74" Style="{StaticResource MutedLabel}"/>
+                                <TextBlock Text="{Binding YawRate, StringFormat='{}{0:+0;-0;0}°/s'}" Width="64" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                <controls:BipolarMeterControl Value="{Binding YawRate}" MaxAbsValue="150" FillBrush="{StaticResource AccentGreenBrightBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
                         </StackPanel>
 
@@ -466,18 +491,18 @@
                             <TextBlock Text="LINEAR G-FORCES (LOCAL ACCELERATION)" Style="{StaticResource SectionHeader}"/>
                             <DockPanel Margin="0,3">
                                 <TextBlock Text="SURGE" Width="62" Style="{StaticResource MutedLabel}"/>
-                                <TextBlock Text="{Binding SurgeG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                <ProgressBar Value="{Binding SurgeBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                <TextBlock Text="{Binding SurgeG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Width="74" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                <controls:BipolarMeterControl Value="{Binding SurgeG}" MaxAbsValue="{Binding ActiveMaxGForceClamp}" FillBrush="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
                             <DockPanel Margin="0,3">
                                 <TextBlock Text="SWAY" Width="62" Style="{StaticResource MutedLabel}"/>
-                                <TextBlock Text="{Binding SwayG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                <ProgressBar Value="{Binding SwayBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                <TextBlock Text="{Binding SwayG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Width="74" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                <controls:BipolarMeterControl Value="{Binding SwayG}" MaxAbsValue="{Binding ActiveMaxGForceClamp}" FillBrush="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
                             <DockPanel Margin="0,3">
                                 <TextBlock Text="HEAVE" Width="62" Style="{StaticResource MutedLabel}"/>
-                                <TextBlock Text="{Binding HeaveG, StringFormat='{}{0:+0.00;-0.00; 0.00} G'}" Width="72" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
-                                <ProgressBar Value="{Binding HeaveBar, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentGreenBrush}" VerticalAlignment="Center" Margin="6,0"/>
+                                <TextBlock Text="{Binding HeaveG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Width="74" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
+                                <controls:BipolarMeterControl Value="{Binding HeaveG}" MaxAbsValue="{Binding ActiveMaxGForceClamp}" FillBrush="{StaticResource AccentGreenBrightBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
                         </StackPanel>
                     </Grid>
@@ -491,7 +516,7 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" Text="LIVE G-FORCE TELEMETRY STREAM (SURGE / SWAY / HEAVE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
-                        <controls:TelemetryWaveformControl x:Name="ForcesWaveform" Grid.Row="1" Mode="Forces" MinHeight="85"/>
+                        <controls:TelemetryWaveformControl x:Name="ForcesWaveform" Grid.Row="1" Mode="Forces" MinHeight="82"/>
                     </Grid>
                 </Border>
 
@@ -503,7 +528,7 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" Text="LIVE ORIENTATION TELEMETRY STREAM (PITCH / ROLL / YAW RATE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
-                        <controls:TelemetryWaveformControl x:Name="AnglesWaveform" Grid.Row="1" Mode="Angles" MinHeight="85"/>
+                        <controls:TelemetryWaveformControl x:Name="AnglesWaveform" Grid.Row="1" Mode="Angles" MinHeight="82"/>
                     </Grid>
                 </Border>
 
@@ -512,35 +537,35 @@
                     <StackPanel>
                         <DockPanel Margin="0,0,0,6">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="INCOMING HOOK MONITOR (RAW ENGINE INPUT)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center"/>
-                                <Border CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="INCOMING HOOK MONITOR (RAW ENGINE INPUT)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" VerticalAlignment="Center"/>
+                                <Border CornerRadius="4" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center">
                                     <Border.Style>
                                         <Style TargetType="Border">
                                             <Setter Property="Background" Value="#7C2D12"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding HookRxStateLevel}" Value="Receiving">
-                                                    <Setter Property="Background" Value="#14532D"/>
+                                                    <Setter Property="Background" Value="{StaticResource StatusSafeFillBrush}"/>
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding HookRxStateLevel}" Value="Paused">
-                                                    <Setter Property="Background" Value="#78350F"/>
+                                                    <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="{Binding HookRxBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                    <TextBlock Text="{Binding HookRxBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF"/>
                                 </Border>
                             </StackPanel>
 
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                                 <Button Content="{Binding HookMonitorFreezeButtonText}"
                                         Command="{Binding ToggleHookMonitorFreezeCommand}"
-                                        Padding="8,2" FontSize="10" Margin="0,0,6,0"
+                                        Padding="9,3" MinHeight="26" FontSize="11" Margin="0,0,6,0"
                                         ToolTip="Pause live updates on this monitor so you can read or copy raw incoming packets.">
                                     <Button.Style>
                                         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsHookMonitorFrozen}" Value="True">
-                                                    <Setter Property="Background" Value="#B45309"/>
+                                                    <Setter Property="Background" Value="{StaticResource StatusWarnFillBrush}"/>
                                                     <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                                     <Setter Property="Foreground" Value="#FFFFFF"/>
                                                 </DataTrigger>
@@ -550,78 +575,78 @@
                                 </Button>
                                 <Button Content="Copy Raw"
                                         Command="{Binding CopyHookRawPayloadCommand}"
-                                        Padding="8,2" FontSize="10"
+                                        Padding="9,3" MinHeight="26" FontSize="11"
                                         ToolTip="Copy the latest raw incoming hook packet/sample to the clipboard."/>
                             </StackPanel>
                         </DockPanel>
 
                         <DockPanel Margin="0,0,0,6">
                             <TextBlock Text="{Binding HookRxTransportSummary}"
-                                       FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentAmberBrush}"
+                                       FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"
                                        TextTrimming="CharacterEllipsis"/>
                             <TextBlock DockPanel.Dock="Right"
                                        Text="{Binding RawSessionFlagsText}"
-                                       FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource TextMutedBrush}"
+                                       FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
                                        Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
                         </DockPanel>
 
                         <!-- Raw Pre-Filter Channels Grid -->
-                        <Border Background="#0B1018" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="4" Padding="8,5" Margin="0,0,0,6">
+                        <Border Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="0,0,0,6">
                             <StackPanel>
                                 <UniformGrid Columns="6">
                                     <StackPanel>
-                                        <TextBlock Text="RAW PITCH" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding RawPitchDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
+                                        <TextBlock Text="RAW PITCH" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawPitchDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentCyanBrush}"/>
                                     </StackPanel>
                                     <StackPanel>
-                                        <TextBlock Text="RAW ROLL" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding RawRollDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"/>
+                                        <TextBlock Text="RAW ROLL" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawRollDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentAmberBrush}"/>
                                     </StackPanel>
                                     <StackPanel>
-                                        <TextBlock Text="RAW YAW" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding RawYawDeg, StringFormat='{}{0:000.0}°'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentGreenBrush}"/>
+                                        <TextBlock Text="RAW YAW" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawYawDeg, StringFormat='{}{0:000.0}°'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentGreenBrightBrush}"/>
                                     </StackPanel>
                                     <StackPanel>
-                                        <TextBlock Text="RAW SURGE" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding RawSurgeG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}"/>
+                                        <TextBlock Text="RAW SURGE" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawSurgeG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentCyanBrush}"/>
                                     </StackPanel>
                                     <StackPanel>
-                                        <TextBlock Text="RAW SWAY" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding RawSwayG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}"/>
+                                        <TextBlock Text="RAW SWAY" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawSwayG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentAmberBrush}"/>
                                     </StackPanel>
                                     <StackPanel>
-                                        <TextBlock Text="RAW HEAVE" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding RawHeaveG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentGreenBrush}"/>
+                                        <TextBlock Text="RAW HEAVE" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawHeaveG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentGreenBrightBrush}"/>
                                     </StackPanel>
                                 </UniformGrid>
 
                                 <UniformGrid Columns="5" Margin="0,5,0,0">
                                     <StackPanel>
-                                        <TextBlock Text="RAW SPEED" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding RawSpeedKmh, StringFormat='{}{0:F1} km/h'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="RAW SPEED" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawSpeedKmh, StringFormat='{}{0:F1} km/h'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}"/>
                                     </StackPanel>
                                     <StackPanel>
-                                        <TextBlock Text="THR / BRK" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="THR / BRK" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding RawThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentGreenBrush}"/>
-                                            <TextBlock Text=" / " Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
-                                            <TextBlock Text="{Binding RawBrakePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentRedBrush}"/>
+                                            <TextBlock Text="{Binding RawThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentGreenBrightBrush}"/>
+                                            <TextBlock Text=" / " Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource TextMutedBrush}"/>
+                                            <TextBlock Text="{Binding RawBrakePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="#F87171"/>
                                         </StackPanel>
                                     </StackPanel>
                                     <StackPanel>
-                                        <TextBlock Text="RAW RPM / GEAR" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="RAW RPM / GEAR" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding RawEngineRpm, StringFormat='{}{0:F0}'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentOrangeBrush}"/>
-                                            <TextBlock Text="{Binding RawGearText, StringFormat=' [G{0}]'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
+                                            <TextBlock Text="{Binding RawEngineRpm, StringFormat='{}{0:F0}'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource AccentOrangeBrush}"/>
+                                            <TextBlock Text="{Binding RawGearText, StringFormat=' [G{0}]'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
                                         </StackPanel>
                                     </StackPanel>
                                     <StackPanel>
-                                        <TextBlock Text="RAW YAW RATE" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding RawYawRate, StringFormat='{}{0:+0.0;-0.0;0.0} °/s'}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="RAW YAW RATE" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawYawRate, StringFormat='{}{0:+0.0;-0.0;0.0} °/s'}" Style="{StaticResource MonoValue}" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}"/>
                                     </StackPanel>
                                     <StackPanel>
-                                        <TextBlock Text="RAW EVENTS" FontSize="8" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding RawEventsSummaryText}" Style="{StaticResource MonoValue}" FontSize="10" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="RAW EVENTS" FontSize="10" Foreground="{StaticResource TextMutedBrush}"/>
+                                        <TextBlock Text="{Binding RawEventsSummaryText}" Style="{StaticResource MonoValue}" FontSize="11" Foreground="{StaticResource AccentAmberBrush}" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                 </UniformGrid>
                             </StackPanel>
@@ -631,11 +656,12 @@
                         <TextBox Text="{Binding HookRawPayloadText, Mode=OneWay}"
                                  IsReadOnly="True"
                                  FontFamily="{StaticResource MonoFont}"
-                                 FontSize="10"
-                                 Background="#070B11"
+                                 FontSize="11"
+                                 MinHeight="28"
+                                 Background="{StaticResource BgDeepBrush}"
                                  Foreground="{StaticResource AccentCyanBrush}"
                                  BorderBrush="{StaticResource BorderBrushSubtle}"
-                                 Padding="6,4"
+                                 Padding="6,3"
                                  HorizontalScrollBarVisibility="Auto"
                                  VerticalScrollBarVisibility="Disabled"
                                  ToolTip="Exact raw incoming JSON line (MAME/UDP) or raw sampled hook state arriving at TelemetryEngine before filters/standby."/>
@@ -646,9 +672,9 @@
                 <Border Grid.Row="4" Style="{StaticResource HudCard}" BorderBrush="{StaticResource AccentAmberBrush}" Visibility="{Binding IsTestRigMode, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,6">
-                            <TextBlock Text="TEST RIG MODE MANEUVER" Foreground="{StaticResource AccentAmberBrush}" FontWeight="Bold" FontSize="11" VerticalAlignment="Center"/>
-                            <ComboBox Width="195" Margin="14,0,0,0" ItemsSource="{Binding SimulatorManeuvers}" SelectedItem="{Binding ActiveManeuver}"/>
-                            <Button DockPanel.Dock="Right" Content="Exit Test Rig Mode" Command="{Binding ToggleTestRigModeCommand}" Padding="10,4" FontSize="11" Margin="10,0,0,0"/>
+                            <TextBlock Text="TEST RIG MODE MANEUVER" Foreground="{StaticResource AccentAmberBrush}" FontWeight="Bold" FontSize="12" VerticalAlignment="Center"/>
+                            <ComboBox Width="205" Margin="14,0,0,0" ItemsSource="{Binding SimulatorManeuvers}" SelectedItem="{Binding ActiveManeuver}"/>
+                            <Button DockPanel.Dock="Right" Content="Exit Test Rig Mode" Command="{Binding ToggleTestRigModeCommand}" Padding="10,4" FontSize="12" Margin="10,0,0,0"/>
                             <TextBlock Text="Starts strictly flat and crossfades smoothly between maneuvers."
                                        Style="{StaticResource MutedLabel}" HorizontalAlignment="Right"/>
                         </DockPanel>
@@ -656,23 +682,23 @@
                         <UniformGrid Columns="3" Visibility="{Binding IsManualSimMode, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
                             <StackPanel Margin="0,0,10,4">
                                 <TextBlock Text="{Binding ManualPitch, StringFormat='Pitch: {0:+0;-0;0}°'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="-60" Maximum="60" Value="{Binding ManualPitch}"/>
+                                <Slider Minimum="-60" Maximum="60" SmallChange="1" LargeChange="5" Value="{Binding ManualPitch}"/>
                             </StackPanel>
                             <StackPanel Margin="0,0,10,4">
                                 <TextBlock Text="{Binding ManualRoll, StringFormat='Roll: {0:+0;-0;0}°'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="-80" Maximum="80" Value="{Binding ManualRoll}"/>
+                                <Slider Minimum="-80" Maximum="80" SmallChange="1" LargeChange="5" Value="{Binding ManualRoll}"/>
                             </StackPanel>
                             <StackPanel Margin="0,0,0,4">
                                 <TextBlock Text="{Binding ManualSurgeG, StringFormat='Surge: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualSurgeG}"/>
+                                <Slider Minimum="-2.5" Maximum="2.5" SmallChange="0.1" LargeChange="0.25" Value="{Binding ManualSurgeG}"/>
                             </StackPanel>
                             <StackPanel Margin="0,0,10,0">
                                 <TextBlock Text="{Binding ManualSwayG, StringFormat='Sway: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualSwayG}"/>
+                                <Slider Minimum="-2.5" Maximum="2.5" SmallChange="0.1" LargeChange="0.25" Value="{Binding ManualSwayG}"/>
                             </StackPanel>
                             <StackPanel Margin="0,0,10,0">
                                 <TextBlock Text="{Binding ManualHeaveG, StringFormat='Heave: {0:+0.0;-0.0;0.0} G'}" Style="{StaticResource MutedLabel}"/>
-                                <Slider Minimum="-2.5" Maximum="2.5" Value="{Binding ManualHeaveG}"/>
+                                <Slider Minimum="-2.5" Maximum="2.5" SmallChange="0.1" LargeChange="0.25" Value="{Binding ManualHeaveG}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <CheckBox Content="Boost" IsChecked="{Binding ManualBoost}" Margin="0,0,14,0"/>

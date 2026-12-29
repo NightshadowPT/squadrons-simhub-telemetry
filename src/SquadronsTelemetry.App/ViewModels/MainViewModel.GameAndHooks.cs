@@ -230,6 +230,8 @@ public sealed partial class MainViewModel
                 SyncActiveMameRomTuningIfChanged();
             }
 
+            ScheduleDebouncedAutosave();
+
             OnPropertyChanged();
             OnPropertyChanged(nameof(ControlsPillState));
             OnPropertyChanged(nameof(ControlsPillText));

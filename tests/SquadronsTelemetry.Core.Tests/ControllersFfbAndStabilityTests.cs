@@ -801,6 +801,106 @@ public sealed class ControllersFfbAndStabilityTests
         Assert.Contains("x:Name=\"LoadingBarFill\"", splashXaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"ShimmerTranslate\"", splashXaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"SplashVersionText\"", splashXaml, StringComparison.Ordinal);
+        Assert.Contains("Margin=\"16\"", splashXaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TelemetryEngine_SoftStartProgress_RampsSmoothlyAndReportsIsSoftStartRamping()
+    {
+        var cfg = new AppConfig();
+        cfg.SimHub.OutputEnabled = false;
+        cfg.Tuning.SoftStartSeconds = 1.0f;
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+
+        using var engine = new TelemetryEngine(cfg);
+        Assert.Equal(0f, engine.ActiveSoftStartProgress, 3);
+        Assert.False(engine.IsSoftStartRamping);
+
+        engine.EngageOutput();
+        var raw = new TelemetryFrame
+        {
+            IsDataValid = true,
+            IsSessionRunning = true,
+            IsSessionPaused = false,
+            PitchDegrees = 10f
+        };
+
+        // Step 0.25s into 1.0s Soft-Start -> clearly ramping
+        for (int i = 0; i < 25; i++)
+            engine.ProcessFrame(raw, 0.01f);
+
+        Assert.True(engine.IsSoftStartRamping, $"Expected IsSoftStartRamping=true at ~25%, fade={engine.ActiveSoftStartProgress:F2}");
+        Assert.InRange(engine.ActiveSoftStartProgress, 0.15f, 0.45f);
+
+        // Complete the ramp -> no longer ramping
+        for (int i = 0; i < 100; i++)
+            engine.ProcessFrame(raw, 0.01f);
+
+        Assert.False(engine.IsSoftStartRamping);
+        Assert.True(engine.ActiveSoftStartProgress >= 0.99f);
+    }
+
+    [Fact]
+    public void Phase1A_SafetyThemeAndXamlIntegrity_BindingsSlidersAndNoLegacyNavyHexes()
+    {
+        string dir = AppContext.BaseDirectory;
+        string? repoRoot = null;
+        for (int i = 0; i < 7 && dir != null; i++)
+        {
+            if (File.Exists(Path.Combine(dir, "SquadronsSimHubTelemetry.sln")))
+            {
+                repoRoot = dir;
+                break;
+            }
+            dir = Directory.GetParent(dir)?.FullName!;
+        }
+        Assert.NotNull(repoRoot);
+
+        string appRoot = Path.Combine(repoRoot!, "src", "SquadronsTelemetry.App");
+        string themeXaml = File.ReadAllText(Path.Combine(appRoot, "Themes", "CockpitTheme.xaml"));
+        string mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        string tuningXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "TuningOutputsView.xaml"));
+
+        // 1. Forged Graphite palette + Button StateLayer hover fix + safe Slider & Wheel-Lock guards
+        Assert.Contains("#0B0E13", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#F97316", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#0F6A86", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#FACC15", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"stateLayer\"", themeXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Value=\"#253A55\"", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("Property=\"LargeChange\" Value=\"0.10\"", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("Property=\"IsMoveToPointEnabled\" Value=\"False\"", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("PreventWheelHijack", themeXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("EffectFlashStoryboard", themeXaml, StringComparison.Ordinal);
+
+        // 2. ISO 13850 latching E-STOP banner, Start Motion interlock, Cobalt Stop, and Display layout rounding
+        Assert.Contains("UseLayoutRounding=\"True\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("Command=\"{Binding EngageEmergencyParkCommand}\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("Command=\"{Binding ResetEmergencyParkCommand}\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("IsEnabled=\"{Binding CanToggleOutput}\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("LiveStopBrush", mainXaml, StringComparison.Ordinal);
+
+        // 3. Friendly Hit Detector options + steady live LED dots in TuningOutputsView
+        Assert.Contains("ImpactDetectionModeOptions", tuningXaml, StringComparison.Ordinal);
+        Assert.Contains("LiveEffectLed", tuningXaml, StringComparison.Ordinal);
+
+        // 4. Zero legacy navy / amber-collision hardcoded hexes across MainWindow and all 5 Views
+        string[] viewFiles =
+        [
+            Path.Combine(appRoot, "MainWindow.xaml"),
+            Path.Combine(appRoot, "Views", "LiveHudView.xaml"),
+            Path.Combine(appRoot, "Views", "GameSetupView.xaml"),
+            Path.Combine(appRoot, "Views", "ControllersView.xaml"),
+            Path.Combine(appRoot, "Views", "TuningOutputsView.xaml"),
+            Path.Combine(appRoot, "Views", "SimHubHealthView.xaml")
+        ];
+        string[] forbiddenHexes = ["#0B1018", "#0C121C", "#070B11", "#080D15", "#0A0F18", "#475569", "#64748B", "#B45309", "#F59E0B"];
+        foreach (string vf in viewFiles)
+        {
+            string content = File.ReadAllText(vf);
+            foreach (string hex in forbiddenHexes)
+                Assert.DoesNotContain(hex, content, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     private sealed class StubInputProvider : IFlightInputProvider

@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private bool _inUiTick;
     private bool _hwndInitialized;
     private bool _resourcesDisposed;
+    private bool _confirmedLiveExit;
     private long _lastUiHeartbeatTicks = Stopwatch.GetTimestamp();
 
     public bool ShouldStartMinimized => _vm.Config.StartupWindowMode == AppStartupWindowMode.Minimized;
@@ -43,6 +44,7 @@ public partial class MainWindow : Window
         });
         _trayIcon.ExitRequested += () => Dispatcher.BeginInvoke(() =>
         {
+            _confirmedLiveExit = true;
             try { Close(); } catch { }
             ShutdownResources();
             Application.Current?.Shutdown();
@@ -67,12 +69,45 @@ public partial class MainWindow : Window
         SourceInitialized += OnSourceInitialized;
         StateChanged += OnWindowStateChanged;
         PreviewKeyDown += OnWindowPreviewKeyDown;
+        Closing += OnWindowClosing;
 
         Closed += (_, _) =>
         {
             ShutdownResources();
             Application.Current?.Shutdown();
         };
+    }
+
+    private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_confirmedLiveExit || !_vm.IsOutputTransmitting)
+            return;
+
+        var result = MessageBox.Show(
+            "Motion Forge is currently transmitting LIVE telemetry to your motion rig.\n\n" +
+            "• Yes: Park rig flat and exit Motion Forge\n" +
+            "• No: Keep motion running and hide to the System Tray\n" +
+            "• Cancel: Return to Motion Forge",
+            "Motion Forge — Motion Is Live",
+            MessageBoxButton.YesNoCancel,
+            MessageBoxImage.Warning,
+            MessageBoxResult.Cancel);
+
+        if (result == MessageBoxResult.Cancel)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        if (result == MessageBoxResult.No)
+        {
+            e.Cancel = true;
+            ShowInTaskbar = false;
+            Hide();
+            return;
+        }
+
+        _confirmedLiveExit = true;
     }
 
     private void ShutdownResources()
@@ -114,6 +149,8 @@ public partial class MainWindow : Window
             Show();
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        DwmDarkTitleBar.RefreshFrame(hwnd);
         Activate();
         Topmost = true;
         Topmost = false;
@@ -157,6 +194,7 @@ public partial class MainWindow : Window
             return;
         _hwndInitialized = true;
 
+        DwmDarkTitleBar.Apply(hwnd);
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(WndProc);
         _vm.AttachWindowHandle(hwnd);

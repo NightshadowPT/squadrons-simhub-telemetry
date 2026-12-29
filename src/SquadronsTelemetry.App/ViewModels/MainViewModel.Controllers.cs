@@ -19,7 +19,22 @@ public sealed partial class MainViewModel
     public ObservableCollection<string> SelectableRacingPedalsDevices { get; } = new();
     public ObservableCollection<string> SelectableRacingShifterDevices { get; } = new();
 
-    // ── Live Resolved Hardware Status Labels ──────────────────────────────────
+    // ── Live Resolved Hardware Status Labels & Semantic Flags ─────────────────
+    public bool IsFlightStickResolved =>
+        _inputReader.ResolveControllerName(Config.Controllers.FlightStickDevice, DirectInputButtonHub.ControllerHardwareRole.FlightStick) != null;
+
+    public bool IsFlightThrottleResolved =>
+        _inputReader.ResolveControllerName(Config.Controllers.FlightThrottleDevice, DirectInputButtonHub.ControllerHardwareRole.FlightThrottle) != null;
+
+    public bool IsRacingWheelResolved =>
+        _inputReader.ResolveControllerName(Config.Controllers.RacingWheelDevice, DirectInputButtonHub.ControllerHardwareRole.RacingWheel) != null;
+
+    public bool IsRacingPedalsResolved =>
+        _inputReader.ResolveControllerName(Config.Controllers.RacingPedalsDevice, DirectInputButtonHub.ControllerHardwareRole.RacingPedals) != null;
+
+    public bool IsRacingShifterResolved =>
+        _inputReader.ResolveControllerName(Config.Controllers.RacingShifterDevice, DirectInputButtonHub.ControllerHardwareRole.RacingShifter) != null;
+
     public string ResolvedFlightStickText =>
         _inputReader.ResolveControllerName(Config.Controllers.FlightStickDevice, DirectInputButtonHub.ControllerHardwareRole.FlightStick)
         ?? (ControllerAssignmentSettings.IsDisabledSelection(Config.Controllers.FlightStickDevice) ? "Disabled" : "Not detected (Connect USB controller)");
@@ -104,35 +119,42 @@ public sealed partial class MainViewModel
     {
         var names = _inputReader.EnumerateSelectableControllerNames();
 
-        PopulateRoleCollection(
-            SelectableFlightStickDevices,
-            ControllerAssignmentSettings.DefaultFlightStickLabel,
-            Config.Controllers.FlightStickDevice,
-            names);
+        _suppressControllersAutosave = true;
+        try
+        {
+            string stick = string.IsNullOrWhiteSpace(Config.Controllers.FlightStickDevice)
+                ? ControllerAssignmentSettings.DefaultFlightStickLabel
+                : Config.Controllers.FlightStickDevice;
+            string throttle = string.IsNullOrWhiteSpace(Config.Controllers.FlightThrottleDevice)
+                ? ControllerAssignmentSettings.DefaultFlightThrottleLabel
+                : Config.Controllers.FlightThrottleDevice;
+            string wheel = string.IsNullOrWhiteSpace(Config.Controllers.RacingWheelDevice)
+                ? ControllerAssignmentSettings.DefaultRacingWheelLabel
+                : Config.Controllers.RacingWheelDevice;
+            string pedals = string.IsNullOrWhiteSpace(Config.Controllers.RacingPedalsDevice)
+                ? ControllerAssignmentSettings.DefaultRacingPedalsLabel
+                : Config.Controllers.RacingPedalsDevice;
+            string shifter = string.IsNullOrWhiteSpace(Config.Controllers.RacingShifterDevice)
+                ? ControllerAssignmentSettings.DefaultRacingShifterLabel
+                : Config.Controllers.RacingShifterDevice;
 
-        PopulateRoleCollection(
-            SelectableFlightThrottleDevices,
-            ControllerAssignmentSettings.DefaultFlightThrottleLabel,
-            Config.Controllers.FlightThrottleDevice,
-            names);
+            PopulateRoleCollection(SelectableFlightStickDevices, ControllerAssignmentSettings.DefaultFlightStickLabel, stick, names);
+            PopulateRoleCollection(SelectableFlightThrottleDevices, ControllerAssignmentSettings.DefaultFlightThrottleLabel, throttle, names);
+            PopulateRoleCollection(SelectableRacingWheelDevices, ControllerAssignmentSettings.DefaultRacingWheelLabel, wheel, names);
+            PopulateRoleCollection(SelectableRacingPedalsDevices, ControllerAssignmentSettings.DefaultRacingPedalsLabel, pedals, names);
+            PopulateRoleCollection(SelectableRacingShifterDevices, ControllerAssignmentSettings.DefaultRacingShifterLabel, shifter, names);
 
-        PopulateRoleCollection(
-            SelectableRacingWheelDevices,
-            ControllerAssignmentSettings.DefaultRacingWheelLabel,
-            Config.Controllers.RacingWheelDevice,
-            names);
-
-        PopulateRoleCollection(
-            SelectableRacingPedalsDevices,
-            ControllerAssignmentSettings.DefaultRacingPedalsLabel,
-            Config.Controllers.RacingPedalsDevice,
-            names);
-
-        PopulateRoleCollection(
-            SelectableRacingShifterDevices,
-            ControllerAssignmentSettings.DefaultRacingShifterLabel,
-            Config.Controllers.RacingShifterDevice,
-            names);
+            // Re-assert bound values so WPF ComboBox never displays blank after collection updates
+            Config.Controllers.FlightStickDevice = stick;
+            Config.Controllers.FlightThrottleDevice = throttle;
+            Config.Controllers.RacingWheelDevice = wheel;
+            Config.Controllers.RacingPedalsDevice = pedals;
+            Config.Controllers.RacingShifterDevice = shifter;
+        }
+        finally
+        {
+            _suppressControllersAutosave = false;
+        }
 
         NotifyResolvedControllerStatus();
     }
@@ -143,28 +165,54 @@ public sealed partial class MainViewModel
         string currentSelection,
         IReadOnlyList<string> detectedNames)
     {
-        target.Clear();
-        target.Add(autoLabel);
-        target.Add(ControllerAssignmentSettings.NoneLabel);
-
+        var desired = new List<string> { autoLabel, ControllerAssignmentSettings.NoneLabel };
         foreach (string name in detectedNames)
         {
             if (!string.IsNullOrWhiteSpace(name) &&
-                !target.Contains(name, StringComparer.OrdinalIgnoreCase))
+                !desired.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
-                target.Add(name);
+                desired.Add(name);
             }
         }
 
         if (!string.IsNullOrWhiteSpace(currentSelection) &&
-            !target.Contains(currentSelection, StringComparer.OrdinalIgnoreCase))
+            !desired.Contains(currentSelection, StringComparer.OrdinalIgnoreCase))
         {
-            target.Add(currentSelection);
+            desired.Add(currentSelection);
+        }
+
+        // Sync in-place without calling Clear() so WPF ComboBox SelectedItem is NEVER wiped to null
+        for (int i = target.Count - 1; i >= 0; i--)
+        {
+            if (!desired.Contains(target[i], StringComparer.OrdinalIgnoreCase))
+                target.RemoveAt(i);
+        }
+        for (int i = 0; i < desired.Count; i++)
+        {
+            string item = desired[i];
+            int existingIdx = -1;
+            for (int j = 0; j < target.Count; j++)
+            {
+                if (string.Equals(target[j], item, StringComparison.OrdinalIgnoreCase))
+                {
+                    existingIdx = j;
+                    break;
+                }
+            }
+            if (existingIdx < 0)
+                target.Insert(Math.Min(i, target.Count), item);
+            else if (existingIdx != i && i < target.Count)
+                target.Move(existingIdx, i);
         }
     }
 
     private void NotifyResolvedControllerStatus()
     {
+        OnPropertyChanged(nameof(IsFlightStickResolved));
+        OnPropertyChanged(nameof(IsFlightThrottleResolved));
+        OnPropertyChanged(nameof(IsRacingWheelResolved));
+        OnPropertyChanged(nameof(IsRacingPedalsResolved));
+        OnPropertyChanged(nameof(IsRacingShifterResolved));
         OnPropertyChanged(nameof(ResolvedFlightStickText));
         OnPropertyChanged(nameof(ResolvedFlightThrottleText));
         OnPropertyChanged(nameof(ResolvedRacingWheelText));
