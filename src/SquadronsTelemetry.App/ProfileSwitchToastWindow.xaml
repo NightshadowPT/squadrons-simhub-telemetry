@@ -48,6 +48,7 @@
                 <!-- Left Brand Accent Stripe -->
                 <Border x:Name="AccentStripe"
                         Grid.Column="0"
+                        CornerRadius="9,0,0,0"
                         Background="#F97316"/>
 
                 <!-- Motion Forge Anvil Logo Badge -->
@@ -168,10 +169,11 @@
             </Grid>
 
             <!-- Auto-Dismiss Progress Bar -->
-            <Border Grid.Row="1" Background="#1E293B">
+            <Border Grid.Row="1" Background="#1E293B" CornerRadius="0,0,9,9">
                 <Border x:Name="CountdownBar"
                         HorizontalAlignment="Left"
                         Width="388"
+                        CornerRadius="0,0,0,9"
                         Background="#F97316"/>
             </Border>
         </Grid>
