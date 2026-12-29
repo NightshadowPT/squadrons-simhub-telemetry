@@ -887,20 +887,27 @@
                             CornerRadius="6">
                         <StackPanel>
                             <ToggleButton IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
-                                          Background="Transparent" BorderThickness="0" Cursor="Hand" HorizontalContentAlignment="Stretch">
+                                          Background="Transparent" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" FontWeight="SemiBold"
+                                          BorderThickness="0" Cursor="Hand" HorizontalContentAlignment="Stretch">
                                 <ToggleButton.Template>
                                     <ControlTemplate TargetType="ToggleButton">
-                                        <Border Background="Transparent" Padding="10,7">
+                                        <Border x:Name="expHeader" Background="Transparent" Padding="10,7" CornerRadius="5">
                                             <DockPanel>
                                                 <TextBlock x:Name="arrow" DockPanel.Dock="Right" Text="▸" FontSize="12" FontWeight="Bold"
                                                            Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                                <ContentPresenter VerticalAlignment="Center"/>
+                                                <ContentPresenter VerticalAlignment="Center"
+                                                                  TextElement.Foreground="{TemplateBinding Foreground}"/>
                                             </DockPanel>
                                         </Border>
                                         <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="expHeader" Property="Background" Value="{StaticResource BgElevatedBrush}"/>
+                                                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+                                            </Trigger>
                                             <Trigger Property="IsChecked" Value="True">
                                                 <Setter TargetName="arrow" Property="Text" Value="▾"/>
                                                 <Setter TargetName="arrow" Property="Foreground" Value="{StaticResource AccentCyanBrush}"/>
+                                                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>

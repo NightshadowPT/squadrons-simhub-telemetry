@@ -346,7 +346,7 @@
                         <TextBlock Text="WINDOWS BOOT &amp; SYSTEM TRAY BEHAVIOR" Style="{StaticResource SectionHeader}"/>
 
                         <CheckBox Content="Load Motion Forge automatically when Windows boots" IsChecked="{Binding StartWithWindows}" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                        <CheckBox Content="Minimize to System Tray when clicking Minimize (_)" IsChecked="{Binding MinimizeToSystemTray}" FontWeight="SemiBold" Margin="0,0,0,10"
+                        <CheckBox Content="Minimize to System Tray when window is minimized" IsChecked="{Binding MinimizeToSystemTray}" FontWeight="SemiBold" Margin="0,0,0,10"
                                   ToolTip="Independent of startup mode: tucks Motion Forge cleanly into the Windows System Tray near the clock when minimized."/>
 
                         <TextBlock Text="Window State on Launch" Style="{StaticResource MutedLabel}" Margin="0,0,0,4"/>

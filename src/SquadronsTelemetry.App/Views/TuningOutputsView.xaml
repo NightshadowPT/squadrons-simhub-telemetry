@@ -429,7 +429,7 @@
                                 <CheckBox Content="{Binding FfbInvertDirectionLabel}" IsChecked="{Binding Config.StickFfb.InvertPitchForce}" FontSize="11" Margin="0,0,0,5"/>
                                 <DockPanel>
                                     <TextBlock Text="FORCE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Width="44" VerticalAlignment="Center"/>
-                                    <ProgressBar Value="{Binding StickFfbIntensityPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentVioletBrush}" Height="7"/>
+                                    <ProgressBar Value="{Binding StickFfbIntensityPct, Mode=OneWay}" Maximum="100" Background="{StaticResource BgElevatedBrush}" Foreground="{StaticResource AccentVioletBrush}" Height="7"/>
                                 </DockPanel>
                             </StackPanel>
                         </Border>
