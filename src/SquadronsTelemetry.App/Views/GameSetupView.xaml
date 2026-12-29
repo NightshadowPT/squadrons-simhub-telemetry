@@ -981,9 +981,16 @@
                                 <TextBlock Text="DETECTED CONTROLLERS" Style="{StaticResource SectionHeader}" Margin="0"/>
                                 <Button Content="Refresh" Command="{Binding RefreshDevicesCommand}" Padding="8,2" FontSize="11" HorizontalAlignment="Right"/>
                             </DockPanel>
-                            <ListBox Height="100" Background="{StaticResource BgInsetBrush}" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderBrushSubtle}"
+                            <ListBox Height="96" Background="{StaticResource BgInsetBrush}" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderBrushSubtle}"
                                      FontFamily="{StaticResource MonoFont}" FontSize="11"
-                                     ItemsSource="{Binding DetectedDevices}"/>
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ItemsSource="{Binding DetectedDevices}">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
                         </StackPanel>
                     </Border>
 

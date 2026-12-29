@@ -192,20 +192,20 @@
             <!-- LEFT COLUMN: Artificial Horizon + Instruments + ButtKicker Haptics -->
             <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
                 <StackPanel>
-                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="12,10">
+                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,8" Padding="10,8">
                         <StackPanel>
                             <DockPanel>
-                                <TextBlock Text="ATTITUDE INDICATOR &amp; G-BALL" Style="{StaticResource SectionHeader}"/>
+                                <TextBlock Text="ATTITUDE INDICATOR &amp; G-BALL" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
                                 <TextBlock Text="{Binding VehicleName}" HorizontalAlignment="Right" Foreground="{StaticResource AccentAmberBrush}" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
                             </DockPanel>
                             <controls:ArtificialHorizonControl x:Name="HorizonControl"
-                                                               Height="180"
+                                                               Height="158"
                                                                PitchDegrees="{Binding PitchDeg}"
                                                                RollDegrees="{Binding RollDeg}"
                                                                YawDegrees="{Binding YawDeg}"
                                                                SwayG="{Binding SwayG}"
                                                                HeaveG="{Binding HeaveG}"/>
-                            <UniformGrid Columns="3" Margin="0,6,0,0">
+                            <UniformGrid Columns="3" Margin="0,4,0,0">
                                 <StackPanel HorizontalAlignment="Center">
                                     <TextBlock Text="PITCH" Style="{StaticResource MutedLabel}" FontSize="11" HorizontalAlignment="Center"/>
                                     <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Style="{StaticResource MonoValue}" Foreground="{StaticResource AccentCyanBrush}" HorizontalAlignment="Center"/>
@@ -223,19 +223,19 @@
                     </Border>
 
                     <!-- Speed / Throttle / Boost or Skid / RPM -->
-                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="12,10">
+                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,8" Padding="10,8">
                         <StackPanel>
-                            <TextBlock Text="PROPULSION, SPEED &amp; WIND SIM" Style="{StaticResource SectionHeader}"/>
-                            <UniformGrid Columns="2" Margin="0,0,0,6">
+                            <TextBlock Text="PROPULSION, SPEED &amp; WIND SIM" Style="{StaticResource SectionHeader}" Margin="0,0,0,5"/>
+                            <UniformGrid Columns="2" Margin="0,0,0,4">
                                 <StackPanel>
                                     <TextBlock Text="SPEED (KM/H)" Style="{StaticResource MutedLabel}" FontSize="11"/>
-                                    <TextBlock Text="{Binding SpeedKmh, StringFormat='{}{0:F1}'}" FontFamily="{StaticResource MonoFont}" FontSize="20" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                                    <TextBlock Text="{Binding SpeedKmh, StringFormat='{}{0:F1}'}" FontFamily="{StaticResource MonoFont}" FontSize="19" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
                                 </StackPanel>
                                 <StackPanel>
                                     <TextBlock Text="ENGINE RPM / GEAR" Style="{StaticResource MutedLabel}" FontSize="11"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="{Binding EngineRpm, StringFormat='{}{0:F0}'}" FontFamily="{StaticResource MonoFont}" FontSize="20" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
-                                        <TextBlock Text="{Binding GearText, StringFormat=' [G{0}]'}" FontFamily="{StaticResource MonoFont}" FontSize="13" VerticalAlignment="Bottom" Margin="4,0,0,2" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        <TextBlock Text="{Binding EngineRpm, StringFormat='{}{0:F0}'}" FontFamily="{StaticResource MonoFont}" FontSize="19" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
+                                        <TextBlock Text="{Binding GearText, StringFormat=' [G{0}]'}" FontFamily="{StaticResource MonoFont}" FontSize="12" VerticalAlignment="Bottom" Margin="4,0,0,2" Foreground="{StaticResource TextSecondaryBrush}"/>
                                     </StackPanel>
                                 </StackPanel>
                             </UniformGrid>
@@ -246,13 +246,13 @@
                                 <ProgressBar Value="{Binding ThrottlePct, Mode=OneWay}" Maximum="100" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
 
-                            <DockPanel Margin="0,4">
+                            <DockPanel Margin="0,3">
                                 <TextBlock Text="{Binding BoostBarLabel}" Style="{StaticResource MutedLabel}" FontSize="11" Width="84"/>
                                 <TextBlock Text="{Binding BoostOrSkidPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="12" DockPanel.Dock="Right" Width="44" TextAlignment="Right"/>
                                 <ProgressBar Value="{Binding BoostOrSkidPct, Mode=OneWay}" Maximum="100" Foreground="{StaticResource AccentOrangeBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
 
-                            <UniformGrid Columns="5" Margin="0,8,0,0">
+                            <UniformGrid Columns="5" Margin="0,6,0,0">
                                 <Border BorderThickness="1" CornerRadius="4" Padding="2,4" Margin="0,0,2,0">
                                     <Border.Style>
                                         <Style TargetType="Border">
@@ -388,11 +388,10 @@
                     </Border>
 
                     <!-- Hardware-Matched ButtKicker / ShakeIt Output (Single Under-Seat Mono vs 4-Corner) -->
-                    <Border Style="{StaticResource HudCard}" Padding="12,10">
+                    <Border Style="{StaticResource HudCard}" Padding="10,8">
                         <StackPanel>
-                            <DockPanel Margin="0,0,0,6">
-                                <TextBlock Text="BUTTKICKER / SHAKEIT OUTPUT" Style="{StaticResource SectionHeader}" Foreground="{StaticResource AccentOrangeBrush}" Margin="0" VerticalAlignment="Center"/>
-                                <TextBlock Text="{Binding ButtKickerLiveMixText}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                            <DockPanel Margin="0,0,0,5">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding ButtKickerLiveMixText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="6,0,0,0">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
@@ -404,15 +403,16 @@
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
+                                <TextBlock Text="BUTTKICKER / SHAKEIT OUTPUT" Style="{StaticResource SectionHeader}" Foreground="{StaticResource AccentOrangeBrush}" Margin="0" VerticalAlignment="Center"/>
                             </DockPanel>
 
                             <!-- Single Under-Seat Mono Meter (Default Hardware Layout) -->
                             <StackPanel Visibility="{Binding IsSingleUnderSeatLayout, Converter={StaticResource BoolToVis}}">
                                 <DockPanel Margin="0,0,0,4">
-                                    <TextBlock Text="UNDER-SEAT MONO OUTPUT (25–55 Hz)" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
-                                    <TextBlock Text="{Binding ShakerMonoPeakPct, StringFormat='{}{0:F0}%'}" DockPanel.Dock="Right" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding ShakerMonoPeakPct, StringFormat='{}{0:F0}%'}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}" Margin="8,0,0,0"/>
+                                    <TextBlock Text="UNDER-SEAT MONO (25–55 Hz)" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <ProgressBar Value="{Binding ShakerMonoPeakPct, Mode=OneWay}" Maximum="100" Height="10" Foreground="{StaticResource AccentOrangeBrush}"/>
+                                <ProgressBar Value="{Binding ShakerMonoPeakPct, Mode=OneWay}" Maximum="100" Height="9" Foreground="{StaticResource AccentOrangeBrush}"/>
                             </StackPanel>
 
                             <!-- 4-Corner Meters (Visible ONLY when 4-Corner Layout is selected) -->
@@ -460,7 +460,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- 6DOF Telemetry Bars (Center-Zero Bipolar Meters scaled to active safety limits) -->
-                <Border Grid.Row="0" Style="{StaticResource HudCard}" Margin="0,0,0,10">
+                <Border Grid.Row="0" Style="{StaticResource HudCard}" Margin="0,0,0,8" Padding="12,8">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -469,18 +469,18 @@
                         </Grid.ColumnDefinitions>
 
                         <StackPanel Grid.Column="0">
-                            <TextBlock Text="ROTATIONAL DOF (ATTITUDE &amp; RATES)" Style="{StaticResource SectionHeader}"/>
-                            <DockPanel Margin="0,3">
+                            <TextBlock Text="ROTATIONAL DOF (ATTITUDE &amp; RATES)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
+                            <DockPanel Margin="0,2">
                                 <TextBlock Text="PITCH" Width="74" Style="{StaticResource MutedLabel}"/>
                                 <TextBlock Text="{Binding PitchDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Width="64" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                 <controls:BipolarMeterControl Value="{Binding PitchDeg}" MaxAbsValue="{Binding ActiveMaxPitchDeg}" FillBrush="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
-                            <DockPanel Margin="0,3">
+                            <DockPanel Margin="0,2">
                                 <TextBlock Text="ROLL" Width="74" Style="{StaticResource MutedLabel}"/>
                                 <TextBlock Text="{Binding RollDeg, StringFormat='{}{0:+0.0;-0.0;0.0}°'}" Width="64" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                 <controls:BipolarMeterControl Value="{Binding RollDeg}" MaxAbsValue="{Binding ActiveMaxRollDeg}" FillBrush="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
-                            <DockPanel Margin="0,3">
+                            <DockPanel Margin="0,2">
                                 <TextBlock Text="YAW RATE" Width="74" Style="{StaticResource MutedLabel}"/>
                                 <TextBlock Text="{Binding YawRate, StringFormat='{}{0:+0;-0;0}°/s'}" Width="64" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                 <controls:BipolarMeterControl Value="{Binding YawRate}" MaxAbsValue="150" FillBrush="{StaticResource AccentGreenBrightBrush}" VerticalAlignment="Center" Margin="6,0"/>
@@ -488,18 +488,18 @@
                         </StackPanel>
 
                         <StackPanel Grid.Column="2">
-                            <TextBlock Text="LINEAR G-FORCES (LOCAL ACCELERATION)" Style="{StaticResource SectionHeader}"/>
-                            <DockPanel Margin="0,3">
+                            <TextBlock Text="LINEAR G-FORCES (LOCAL ACCELERATION)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
+                            <DockPanel Margin="0,2">
                                 <TextBlock Text="SURGE" Width="62" Style="{StaticResource MutedLabel}"/>
                                 <TextBlock Text="{Binding SurgeG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Width="74" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                 <controls:BipolarMeterControl Value="{Binding SurgeG}" MaxAbsValue="{Binding ActiveMaxGForceClamp}" FillBrush="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
-                            <DockPanel Margin="0,3">
+                            <DockPanel Margin="0,2">
                                 <TextBlock Text="SWAY" Width="62" Style="{StaticResource MutedLabel}"/>
                                 <TextBlock Text="{Binding SwayG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Width="74" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                 <controls:BipolarMeterControl Value="{Binding SwayG}" MaxAbsValue="{Binding ActiveMaxGForceClamp}" FillBrush="{StaticResource AccentAmberBrush}" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
-                            <DockPanel Margin="0,3">
+                            <DockPanel Margin="0,2">
                                 <TextBlock Text="HEAVE" Width="62" Style="{StaticResource MutedLabel}"/>
                                 <TextBlock Text="{Binding HeaveG, StringFormat='{}{0:+0.00;-0.00;0.00} G'}" Width="74" TextAlignment="Right" Style="{StaticResource MonoValue}" DockPanel.Dock="Right"/>
                                 <controls:BipolarMeterControl Value="{Binding HeaveG}" MaxAbsValue="{Binding ActiveMaxGForceClamp}" FillBrush="{StaticResource AccentGreenBrightBrush}" VerticalAlignment="Center" Margin="6,0"/>
@@ -509,26 +509,26 @@
                 </Border>
 
                 <!-- Waveform 1: Linear Forces -->
-                <Border Grid.Row="1" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="10">
+                <Border Grid.Row="1" Style="{StaticResource HudCard}" Margin="0,0,0,8" Padding="10,7">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" Text="LIVE G-FORCE TELEMETRY STREAM (SURGE / SWAY / HEAVE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
-                        <controls:TelemetryWaveformControl x:Name="ForcesWaveform" Grid.Row="1" Mode="Forces" MinHeight="82"/>
+                        <controls:TelemetryWaveformControl x:Name="ForcesWaveform" Grid.Row="1" Mode="Forces" MinHeight="48"/>
                     </Grid>
                 </Border>
 
                 <!-- Waveform 2: Angles -->
-                <Border Grid.Row="2" Style="{StaticResource HudCard}" Margin="0,0,0,10" Padding="10">
+                <Border Grid.Row="2" Style="{StaticResource HudCard}" Margin="0,0,0,8" Padding="10,7">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" Text="LIVE ORIENTATION TELEMETRY STREAM (PITCH / ROLL / YAW RATE)" Style="{StaticResource SectionHeader}" Margin="0,0,0,4"/>
-                        <controls:TelemetryWaveformControl x:Name="AnglesWaveform" Grid.Row="1" Mode="Angles" MinHeight="82"/>
+                        <controls:TelemetryWaveformControl x:Name="AnglesWaveform" Grid.Row="1" Mode="Angles" MinHeight="48"/>
                     </Grid>
                 </Border>
 

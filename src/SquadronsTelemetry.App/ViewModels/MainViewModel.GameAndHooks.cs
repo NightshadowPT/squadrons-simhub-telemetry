@@ -642,26 +642,26 @@ public sealed partial class MainViewModel
 
     public string BoostOrNitroLabel => ActiveEffectiveGenre switch
     {
-        GameGenre.ArcadeRacing => "TURBO / NITRO",
-        GameGenre.ArcadeMotorcycle => "TURBO / BOOST",
-        GameGenre.CombatJet => "AFTERBURNER",
+        GameGenre.ArcadeRacing => "TURBO",
+        GameGenre.ArcadeMotorcycle => "TURBO",
+        GameGenre.CombatJet => "AFTERBURN",
         _ => "BOOST"
     };
 
     public string DriftOrSkidLabel => ActiveEffectiveGenre switch
     {
-        GameGenre.ArcadeRacing => "SKID / DRIFT",
-        GameGenre.ArcadeMotorcycle => "LEAN / SKID",
+        GameGenre.ArcadeRacing => "SKID",
+        GameGenre.ArcadeMotorcycle => "LEAN",
         GameGenre.CombatJet => "HIGH-G",
-        _ => "DRIFT / HIGH-G"
+        _ => "DRIFT"
     };
 
     public string WeaponOrOffRoadLabel => ActiveEffectiveGenre.IsGroundVehicle() ? "OFF-ROAD" : "GUNS";
 
     public string MissileOrShiftLabel => ActiveEffectiveGenre switch
     {
-        GameGenre.ArcadeRacing => "SHIFT / ABS",
-        GameGenre.ArcadeMotorcycle => "SHIFT / WHEELIE",
+        GameGenre.ArcadeRacing => "SHIFT",
+        GameGenre.ArcadeMotorcycle => "SHIFT",
         _ => "MISSILE"
     };
 

@@ -1163,15 +1163,16 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             if (string.IsNullOrWhiteSpace(_saveBanner))
                 return "Info";
-            if (_saveBanner.Contains("E-STOP", StringComparison.OrdinalIgnoreCase) ||
-                _saveBanner.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
-                _saveBanner.Contains("error", StringComparison.OrdinalIgnoreCase))
-                return "Danger";
-            if (_saveBanner.Contains("claimed by another app", StringComparison.OrdinalIgnoreCase) ||
+            if (_saveBanner.Contains("hotkey shared", StringComparison.OrdinalIgnoreCase) ||
+                _saveBanner.Contains("claimed by another app", StringComparison.OrdinalIgnoreCase) ||
                 _saveBanner.Contains("disabled", StringComparison.OrdinalIgnoreCase) ||
                 _saveBanner.Contains("Click START MOTION", StringComparison.OrdinalIgnoreCase) ||
                 _saveBanner.Contains("LEVELING", StringComparison.OrdinalIgnoreCase))
                 return "Warn";
+            if (_saveBanner.Contains("E-STOP", StringComparison.OrdinalIgnoreCase) ||
+                _saveBanner.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+                _saveBanner.Contains("error", StringComparison.OrdinalIgnoreCase))
+                return "Danger";
             return "Ok";
         }
     }
@@ -1563,7 +1564,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(EmergencyParkButtonText));
         if (isFallback || !registered)
         {
-            SaveBanner = $"Global F12 was claimed by another app — hardware F12 E-Stop monitor + [{_emergencyStopHotkeyLabel}] are active.";
+            SaveBanner = $"F12 hotkey shared — hardware F12 E-Stop + [{_emergencyStopHotkeyLabel}] active.";
         }
     }
 
