@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _uiTimer;
     private readonly GlobalHotkeyRegistration _globalHotkey = new();
     private readonly Win32SystemTrayIcon _trayIcon = new();
+    private ProfileSwitchToastWindow? _profileSwitchToast;
     private readonly CancellationTokenSource _watchdogCts = new();
     private readonly Thread _watchdogThread;
     private HwndSource? _hwndSource;
@@ -34,6 +35,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _vm = new MainViewModel();
         DataContext = _vm;
+        _vm.AutoProfileSwitched += OnAutoProfileSwitched;
 
         _trayIcon.IsMotionRunningProvider = () => _vm.OutputEnabled;
         _trayIcon.OpenRequested += () => Dispatcher.BeginInvoke(ShowFromTray);
@@ -78,6 +80,25 @@ public partial class MainWindow : Window
         };
     }
 
+    private void OnAutoProfileSwitched(AutoProfileSwitchNotification notification)
+    {
+        if (_resourcesDisposed)
+            return;
+
+        void ShowToast()
+        {
+            if (_resourcesDisposed)
+                return;
+            _profileSwitchToast ??= new ProfileSwitchToastWindow();
+            _profileSwitchToast.ShowNotification(notification);
+        }
+
+        if (Dispatcher.CheckAccess())
+            ShowToast();
+        else
+            Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(ShowToast));
+    }
+
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (_confirmedLiveExit || !_vm.IsOutputTransmitting)
@@ -118,6 +139,9 @@ public partial class MainWindow : Window
 
         try { _watchdogCts.Cancel(); } catch { }
         _uiTimer.Stop();
+        _vm.AutoProfileSwitched -= OnAutoProfileSwitched;
+        _profileSwitchToast?.ForceClose();
+        _profileSwitchToast = null;
         _hwndSource?.RemoveHook(WndProc);
         _trayIcon.Dispose();
         _globalHotkey.Dispose();

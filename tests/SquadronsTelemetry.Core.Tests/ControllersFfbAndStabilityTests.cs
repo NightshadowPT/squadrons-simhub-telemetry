@@ -1061,6 +1061,81 @@ public sealed class ControllersFfbAndStabilityTests
         Assert.DoesNotContain("#475569", splashXaml, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void AutoProfileSwitchPopup_ConfigPayloadAndWindowWiring_Verified()
+    {
+        // 1. ShowProfileSwitchPopup defaults to true and persists across Save/Load
+        var cfg = new AppConfig();
+        Assert.True(cfg.ShowProfileSwitchPopup);
+
+        string tempFile = Path.Combine(Path.GetTempPath(), $"mf_popup_cfg_{Guid.NewGuid():N}.json");
+        try
+        {
+            cfg.ShowProfileSwitchPopup = false;
+            cfg.Save(tempFile);
+            var loaded = AppConfig.Load(tempFile);
+            Assert.False(loaded.ShowProfileSwitchPopup);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+
+        // 2. Notification payload formats clear profile-change message for both direct game and MAME ROM switches
+        var direct = new AutoProfileSwitchNotification(
+            ProfileId: "rebel_galaxy_outlaw",
+            ProfileName: "Rebel Galaxy Outlaw",
+            SourceSummary: "HOTAS / Gamepad Physics",
+            IsMameDetection: false);
+        Assert.Equal("AUTO-DETECT", direct.BadgeText);
+        Assert.Equal("Motion Forge has been changed to profile: Rebel Galaxy Outlaw", direct.FullMessage);
+        Assert.Contains("Detected running game", direct.DetailLine, StringComparison.Ordinal);
+
+        var mame = new AutoProfileSwitchNotification(
+            ProfileId: "mame_outrun",
+            ProfileName: "OutRun",
+            SourceSummary: "MAME Hybrid Racing",
+            IsMameDetection: true,
+            MameRomName: "outrun");
+        Assert.Equal("MAME DETECTED", mame.BadgeText);
+        Assert.Equal("Motion Forge has been changed to profile: OutRun", mame.FullMessage);
+        Assert.Contains("MAME ROM: outrun", mame.DetailLine, StringComparison.Ordinal);
+
+        // 3. Verify non-focus-stealing WPF toast window + logo asset + both direct & MAME auto-switch hooks
+        string dir = AppContext.BaseDirectory;
+        string? repoRoot = null;
+        for (int i = 0; i < 7 && dir != null; i++)
+        {
+            if (File.Exists(Path.Combine(dir, "SquadronsSimHubTelemetry.sln")))
+            {
+                repoRoot = dir;
+                break;
+            }
+            dir = Directory.GetParent(dir)?.FullName!;
+        }
+        Assert.NotNull(repoRoot);
+
+        string appRoot = Path.Combine(repoRoot!, "src", "SquadronsTelemetry.App");
+        string toastXaml = File.ReadAllText(Path.Combine(appRoot, "ProfileSwitchToastWindow.xaml"));
+        string toastCs = File.ReadAllText(Path.Combine(appRoot, "ProfileSwitchToastWindow.xaml.cs"));
+        string mainVmCs = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        string hooksVmCs = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.GameAndHooks.cs"));
+        string mainWindowCs = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        string appsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SimHubHealthView.xaml"));
+
+        Assert.Contains("ShowActivated=\"False\"", toastXaml, StringComparison.Ordinal);
+        Assert.Contains("Topmost=\"True\"", toastXaml, StringComparison.Ordinal);
+        Assert.Contains("WsExNoActivate", toastCs, StringComparison.Ordinal);
+        Assert.Contains("WmMouseActivate", toastCs, StringComparison.Ordinal);
+        Assert.Contains("Assets/AppIcon.ico", toastCs, StringComparison.Ordinal);
+        Assert.Contains("NotifyAutoProfileSwitched(", mainVmCs, StringComparison.Ordinal);
+        Assert.Contains("NotifyAutoProfileSwitched(", hooksVmCs, StringComparison.Ordinal);
+        Assert.Contains("AutoProfileSwitched += OnAutoProfileSwitched", mainWindowCs, StringComparison.Ordinal);
+        Assert.Contains("ShowProfileSwitchPopup", appsXaml, StringComparison.Ordinal);
+        Assert.Contains("TestProfileSwitchPopupCommand", appsXaml, StringComparison.Ordinal);
+    }
+
     private sealed class StubInputProvider : IFlightInputProvider
     {
         public FlightControlInput Current { get; set; } = new();

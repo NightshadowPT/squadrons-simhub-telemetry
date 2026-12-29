@@ -502,6 +502,10 @@ public sealed partial class MainViewModel
                 !string.Equals(_selectedGameProfile.Id, targetProfile.Id, StringComparison.OrdinalIgnoreCase))
             {
                 SelectedGameProfile = targetProfile;
+                NotifyAutoProfileSwitched(
+                    _selectedGameProfile,
+                    isMameDetection: true,
+                    mameRomName: activeRom);
                 string reportedTitle = !string.IsNullOrWhiteSpace(_mameSource.ActiveGameName)
                     ? _mameSource.ActiveGameName
                     : targetProfile.DisplayName;

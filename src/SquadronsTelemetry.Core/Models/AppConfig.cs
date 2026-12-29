@@ -1508,6 +1508,12 @@ public sealed class AppConfig
     public bool VoiceAlertEmergencyStop { get; set; } = true;
 
     /// <summary>
+    /// Shows a branded non-focus-stealing bottom-right desktop popup whenever Motion Forge
+    /// automatically switches profiles (via running game detection or MAME ROM detection).
+    /// </summary>
+    public bool ShowProfileSwitchPopup { get; set; } = true;
+
+    /// <summary>
     /// Pinned favorite and recently played game profile IDs for the grouped, searchable Game Picker.
     /// </summary>
     public List<string> FavoriteGameIds { get; set; } = new();

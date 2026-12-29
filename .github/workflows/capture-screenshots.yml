@@ -335,6 +335,31 @@ jobs:
                   }
               }
 
+              # Capture the bottom-right auto-switch notification popup live on Windows!
+              Write-Host "Triggering TestPopupNotificationButton to capture live ProfileSwitchToastWindow..."
+              if (Invoke-UiButtonByName "TestPopupNotificationButton") {
+                  Start-Sleep -Milliseconds 550
+                  $wins = [WinCapture]::GetProcessVisibleWindows([uint32]$proc.Id)
+                  $toastCaptured = $false
+                  foreach ($h in $wins) {
+                      if ($h -eq $mainHwnd) { continue }
+                      $tTitle = [WinCapture]::GetTitle($h)
+                      $rect = New-Object WinCapture+RECT
+                      [WinCapture]::GetWindowRect($h, [ref]$rect) | Out-Null
+                      $w = $rect.Right - $rect.Left
+                      $ht = $rect.Bottom - $rect.Top
+                      if ($tTitle -eq "Motion Forge Notification" -or ($w -ge 350 -and $w -le 500 -and $ht -ge 90 -and $ht -le 220)) {
+                          $tInfo = [WinCapture]::CaptureWindow($h, (Join-Path $outDir "05_profile_switch_popup.png"))
+                          Write-Host "  Captured 05_profile_switch_popup.png via $tInfo (Pos=$($rect.Left),$($rect.Top))"
+                          $toastCaptured = $true
+                          break
+                      }
+                  }
+                  if (-not $toastCaptured) {
+                      Write-Warning "ProfileSwitchToastWindow was not found after clicking TestPopupNotificationButton."
+                  }
+              }
+
               Get-ChildItem $outDir | Format-Table Name, Length
           }
           finally {

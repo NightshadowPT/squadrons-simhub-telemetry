@@ -1690,16 +1690,19 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             if (!alreadyInMatchingMameProfile &&
                 !string.Equals(_selectedGameProfile.Id, runningGameId, StringComparison.OrdinalIgnoreCase))
             {
-                GameProfile targetProfile = (AppConfig.IsMameGameId(runningGameId) && _mameSource.IsHookConnected)
+                bool resolvedViaMameHook = AppConfig.IsMameGameId(runningGameId) && _mameSource.IsHookConnected;
+                GameProfile targetProfile = resolvedViaMameHook
                     ? ResolveOrRegisterMameProfile(_mameSource.ActiveRomName, _mameSource.ActiveParentRom, _mameSource.ActiveGameName, _mameSource.ActiveRomGenre)
                     : GameProfileCatalog.GetById(runningGameId, _gameProfiles);
 
+                if (resolvedViaMameHook)
+                    _lastAutoSelectedMameProfileId = targetProfile.Id;
+
                 SelectedGameProfile = targetProfile;
-                if (Config.VoiceAlertGameSwitched)
-                {
-                    _engine.SuppressAudioImpactForVoiceCue(1.2f);
-                    _voiceCuePlayer.PlayGameSwitchedCue(Config.Tuning.MotionHotkeyVoiceVolume);
-                }
+                NotifyAutoProfileSwitched(
+                    _selectedGameProfile,
+                    isMameDetection: resolvedViaMameHook,
+                    mameRomName: resolvedViaMameHook ? _mameSource.ActiveRomName : null);
                 SaveBanner = $"Auto-detected running game: {_selectedGameProfile.DisplayName} (motion safely stopped)";
             }
         }

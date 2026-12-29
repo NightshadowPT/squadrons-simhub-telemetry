@@ -76,7 +76,7 @@
                 <!-- Dynamic live application version aligned cleanly beneath the loading bar -->
                 <TextBlock x:Name="SplashVersionText"
                            Canvas.Left="458" Canvas.Top="835" Width="684"
-                           Text="v2.25.0-alpha.7"
+                           Text="v2.25.0-alpha.8"
                            FontFamily="Segoe UI Semibold"
                            FontSize="20"
                            Foreground="#94A3B8"

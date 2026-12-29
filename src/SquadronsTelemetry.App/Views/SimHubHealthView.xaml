@@ -383,28 +383,31 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Right: Eyes-Free / VR Sci-Fi Voice Callouts & Preview -->
+                <!-- Right: Desktop Notifications & Eyes-Free / VR Sci-Fi Voice Callouts -->
                 <Border Grid.Column="2" Style="{StaticResource HudCard}">
                     <StackPanel>
-                        <TextBlock Text="VR &amp; EYES-FREE COCKPIT VOICE FEEDBACK" Style="{StaticResource SectionHeader}"/>
+                        <TextBlock Text="NOTIFICATIONS &amp; VR COCKPIT VOICE FEEDBACK" Style="{StaticResource SectionHeader}"/>
 
-                        <CheckBox Content="Motion Activated / Motion Deactivated Voice Callouts" IsChecked="{Binding Config.Tuning.MotionHotkeyVoiceEnabled}" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                        <CheckBox Content="Show bottom-right popup when profile switches automatically" IsChecked="{Binding ShowProfileSwitchPopup}" FontWeight="SemiBold" Margin="0,0,0,5"
+                                  ToolTip="Displays a non-focus-stealing Motion Forge popup in the bottom-right corner whenever Auto-Detect switches profiles (direct game or MAME ROM)."/>
+                        <CheckBox Content="Motion Activated / Motion Deactivated Voice Callouts" IsChecked="{Binding Config.Tuning.MotionHotkeyVoiceEnabled}" Margin="0,0,0,5"/>
                         <CheckBox Content="Play Cockpit Alert on Soft E-STOP [F12] Latch" IsChecked="{Binding VoiceAlertEmergencyStop}" Margin="0,0,0,5"/>
-                        <CheckBox Content="Play Subtle Chime on Auto-Detect Game Switch" IsChecked="{Binding VoiceAlertGameSwitched}" Margin="0,0,0,10"/>
+                        <CheckBox Content="Play Subtle Chime on Auto-Detect Game Switch" IsChecked="{Binding VoiceAlertGameSwitched}" Margin="0,0,0,8"/>
 
-                        <DockPanel Margin="0,0,0,10">
+                        <DockPanel Margin="0,0,0,8">
                             <TextBlock Text="{Binding Config.Tuning.MotionHotkeyVoiceVolume, StringFormat='Voice Volume: {0:P0}'}" Style="{StaticResource MutedLabel}" Width="125"/>
                             <Slider Minimum="0.10" Maximum="1.00" TickFrequency="0.05" IsSnapToTickEnabled="True" SmallChange="0.05" LargeChange="0.10"
                                     Value="{Binding Config.Tuning.MotionHotkeyVoiceVolume}" VerticalAlignment="Center"/>
                         </DockPanel>
 
-                        <TextBlock Text="PREVIEW COCKPIT AUDIO CUES" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,6"/>
-                        <StackPanel Orientation="Horizontal">
-                            <Button Content="Test Activated" Command="{Binding PreviewVoiceActivatedCommand}" Padding="10,5" Margin="0,0,6,0"/>
-                            <Button Content="Test Deactivated" Command="{Binding PreviewVoiceDeactivatedCommand}" Padding="10,5" Margin="0,0,6,0"/>
-                            <Button Content="Test E-Stop" Command="{Binding TestVoiceEStopCommand}" Padding="10,5" Margin="0,0,6,0"/>
-                            <Button Content="Test Switch" Command="{Binding TestVoiceGameSwitchCommand}" Padding="10,5"/>
-                        </StackPanel>
+                        <TextBlock Text="PREVIEW NOTIFICATIONS &amp; AUDIO CUES" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,5"/>
+                        <WrapPanel>
+                            <Button Content="Test Popup" AutomationProperties.Name="TestPopupNotificationButton" Command="{Binding TestProfileSwitchPopupCommand}" Padding="9,5" Margin="0,0,6,4"/>
+                            <Button Content="Test Activated" Command="{Binding PreviewVoiceActivatedCommand}" Padding="9,5" Margin="0,0,6,4"/>
+                            <Button Content="Test Deactivated" Command="{Binding PreviewVoiceDeactivatedCommand}" Padding="9,5" Margin="0,0,6,4"/>
+                            <Button Content="Test E-Stop" Command="{Binding TestVoiceEStopCommand}" Padding="9,5" Margin="0,0,6,4"/>
+                            <Button Content="Test Switch" Command="{Binding TestVoiceGameSwitchCommand}" Padding="9,5" Margin="0,0,0,4"/>
+                        </WrapPanel>
                     </StackPanel>
                 </Border>
             </Grid>

@@ -1,0 +1,179 @@
+<Window x:Class="SquadronsTelemetry.App.ProfileSwitchToastWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Motion Forge Notification"
+        Width="412"
+        Height="132"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Focusable="False"
+        Topmost="True"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        MouseEnter="OnToastMouseEnter"
+        MouseLeave="OnToastMouseLeave">
+    <Border x:Name="ToastRoot"
+            Margin="12"
+            CornerRadius="10"
+            Background="#F5121722"
+            BorderBrush="#334155"
+            BorderThickness="1"
+            ClipToBounds="True"
+            Opacity="0">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="ToastSlideTransform" Y="18"/>
+        </Border.RenderTransform>
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.65" Color="#000000"/>
+        </Border.Effect>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="3"/>
+            </Grid.RowDefinitions>
+
+            <!-- Main Content Grid -->
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="4"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Brand Accent Stripe -->
+                <Border x:Name="AccentStripe"
+                        Grid.Column="0"
+                        Background="#F97316"/>
+
+                <!-- Motion Forge Anvil Logo Badge -->
+                <Border Grid.Column="1"
+                        Width="52"
+                        Height="52"
+                        Margin="12,12,12,12"
+                        VerticalAlignment="Center"
+                        CornerRadius="9"
+                        Background="#0B0E13"
+                        BorderBrush="#263041"
+                        BorderThickness="1"
+                        Padding="4">
+                    <Image x:Name="LogoImage"
+                           Stretch="Uniform"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Border>
+
+                <!-- Text + Dismiss Column -->
+                <Grid Grid.Column="2" Margin="0,10,10,10" VerticalAlignment="Center">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Eyebrow Row: MOTION FORGE + Detection Pill + Close Button -->
+                    <DockPanel Grid.Row="0" Margin="0,0,0,3">
+                        <Button DockPanel.Dock="Right"
+                                Content="✕"
+                                Width="22"
+                                Height="20"
+                                MinWidth="0"
+                                MinHeight="0"
+                                Padding="0"
+                                FontSize="11"
+                                FontWeight="Bold"
+                                Foreground="#94A3B8"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Focusable="False"
+                                Cursor="Hand"
+                                VerticalAlignment="Center"
+                                ToolTip="Dismiss notification"
+                                Click="OnDismissClick">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="closeBg"
+                                            Background="{TemplateBinding Background}"
+                                            CornerRadius="4">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="closeBg" Property="Background" Value="#263041"/>
+                                            <Setter Property="Foreground" Value="#F8FAFC"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="MOTION FORGE"
+                                       FontFamily="Segoe UI"
+                                       FontSize="10"
+                                       FontWeight="Bold"
+                                       Foreground="#F97316"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,7,0"/>
+                            <Border x:Name="SourceBadgeBorder"
+                                    CornerRadius="3"
+                                    Padding="5,1"
+                                    Background="#1422C55E"
+                                    BorderBrush="#4422C55E"
+                                    BorderThickness="1"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="SourceBadgeText"
+                                           Text="AUTO-DETECT"
+                                           FontFamily="Consolas"
+                                           FontSize="9"
+                                           FontWeight="Bold"
+                                           Foreground="#4ADE80"/>
+                            </Border>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Notification Sentence -->
+                    <TextBlock Grid.Row="1"
+                               x:Name="HeadlineText"
+                               Text="Motion Forge has been changed to profile:"
+                               FontFamily="Segoe UI"
+                               FontSize="11.5"
+                               Foreground="#CBD5E1"
+                               TextTrimming="CharacterEllipsis"/>
+
+                    <!-- Active Profile Name -->
+                    <TextBlock Grid.Row="2"
+                               x:Name="ProfileNameText"
+                               Text="STAR WARS: Squadrons"
+                               FontFamily="Segoe UI"
+                               FontSize="14"
+                               FontWeight="Bold"
+                               Foreground="#F8FAFC"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,1,0,2"/>
+
+                    <!-- Detection Source & Hook Detail -->
+                    <TextBlock Grid.Row="3"
+                               x:Name="DetailLineText"
+                               Text="Detected running game  •  HOTAS / Gamepad Physics"
+                               FontFamily="Consolas"
+                               FontSize="10"
+                               Foreground="#94A3B8"
+                               TextTrimming="CharacterEllipsis"/>
+                </Grid>
+            </Grid>
+
+            <!-- Auto-Dismiss Progress Bar -->
+            <Border Grid.Row="1" Background="#1E293B">
+                <Border x:Name="CountdownBar"
+                        HorizontalAlignment="Left"
+                        Width="388"
+                        Background="#F97316"/>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

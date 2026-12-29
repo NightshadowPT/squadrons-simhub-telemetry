@@ -308,8 +308,24 @@ public sealed partial class MainViewModel
         }
     }
 
+    public bool ShowProfileSwitchPopup
+    {
+        get => Config.ShowProfileSwitchPopup;
+        set
+        {
+            if (Config.ShowProfileSwitchPopup == value)
+                return;
+            Config.ShowProfileSwitchPopup = value;
+            OnPropertyChanged();
+            ScheduleDebouncedAutosave();
+        }
+    }
+
+    public event Action<AutoProfileSwitchNotification>? AutoProfileSwitched;
+
     public RelayCommand TestVoiceEStopCommand { get; private set; } = null!;
     public RelayCommand TestVoiceGameSwitchCommand { get; private set; } = null!;
+    public RelayCommand TestProfileSwitchPopupCommand { get; private set; } = null!;
     public RelayCommand CopyDiagnosticsSummaryCommand { get; private set; } = null!;
 
     public TrayIconVisualState CurrentTrayVisualState
@@ -410,10 +426,42 @@ public sealed partial class MainViewModel
             _engine.SuppressAudioImpactForVoiceCue(1.5f);
             _voiceCuePlayer.PlayGameSwitchedCue(Config.Tuning.MotionHotkeyVoiceVolume);
         });
+        TestProfileSwitchPopupCommand = new RelayCommand(() =>
+        {
+            bool isMame = AppConfig.IsMameGameId(_selectedGameProfile.Id);
+            string? rom = isMame && _mameSource.IsHookConnected ? _mameSource.ActiveRomName : null;
+            AutoProfileSwitched?.Invoke(new AutoProfileSwitchNotification(
+                ProfileId: _selectedGameProfile.Id,
+                ProfileName: _selectedGameProfile.DisplayName,
+                SourceSummary: _selectedConnectionOption.DisplayName,
+                IsMameDetection: isMame,
+                MameRomName: rom,
+                IsPreview: true));
+        });
         CopyDiagnosticsSummaryCommand = new RelayCommand(CopyDiagnosticsSummaryToClipboard);
 
         RebuildFilteredGamePickerItems();
         UpdateHookMonitorAutoExpansion();
+    }
+
+    private void NotifyAutoProfileSwitched(GameProfile switchedProfile, bool isMameDetection, string? mameRomName = null)
+    {
+        if (Config.VoiceAlertGameSwitched)
+        {
+            _engine.SuppressAudioImpactForVoiceCue(1.2f);
+            _voiceCuePlayer.PlayGameSwitchedCue(Config.Tuning.MotionHotkeyVoiceVolume);
+        }
+
+        if (Config.ShowProfileSwitchPopup)
+        {
+            AutoProfileSwitched?.Invoke(new AutoProfileSwitchNotification(
+                ProfileId: switchedProfile.Id,
+                ProfileName: switchedProfile.DisplayName,
+                SourceSummary: _selectedConnectionOption.DisplayName,
+                IsMameDetection: isMameDetection,
+                MameRomName: mameRomName,
+                IsPreview: false));
+        }
     }
 
     private void RecordRecentGame(string gameId)
