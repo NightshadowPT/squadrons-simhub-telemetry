@@ -1,15 +1,15 @@
-# Motion Forge (v2.25.0-alpha.9) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
+# Motion Forge (v2.25.0-alpha.10) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **Simagic Wheel & Pedals / MOZA AB9 DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, shifters, and game hooks into 6DOF motion, wheel/stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline** and a **Telemetry Output Gate**.
 
-### What's New in v2.25.0-alpha.9 (80s/90s Industrial Hardware Console UI Redesign)
-- **Industrial Hardware Console Frame & Brand Lockup**: Deep matte charcoal canvas (`#0E1114`), heavy brushed gunmetal panels (`#161A20`) with 2 px chiseled steel bevel borders (`#272E3A` / `#3E495B`), riveted command plates, transparent forged-anvil logo (`anvil_logo.png`), glowing molten orange **`FEEL EVERY GAME.`** tagline, backlit green **`START MOTION`** push-button, 45° hazard-striped **`SOFT E-STOP [F12]`** housing, and glowing circular status LEDs.
-- **Rack-Mount Sidebar & Hazard Utility Bars**: Riveted rack-mount left workspace rail with glowing `#FF5500` active accent bar & gradient, 45° hazard-trimmed SimHub action banner with recessed brushed-metal CTA, chiseled steel Output Gate dropdown, knurled hardware sliders, and mechanical **`TEST RIG MODE`** / **`PAUSE SYNC`** buttons.
-- **Bolted Attitude G-Ball, Segmented LED Gauges & CRT Oscilloscopes**: Bolted mechanical gyroscope bezel with external pitch scales & aviation horizon sphere, segmented orange-to-amber LED bars for `THROTTLE` / `BOOST CAP` / `BUTTKICKER`, segmented horizontal 6DOF LED indicator strips, heavy mechanical cue keycaps (`BOOST` / `DRIFT` / `GUNS` / `MISSILE` / `HIT!`), and dark CRT graticule oscilloscopes with subtle scanlines & glowing phosphor waves.
-- **Updated Tagline Splash Screen & SimHub Banner**: Integrated the new high-resolution tagline splash screen (with pixel-aligned animated molten-orange loading bar) and edge-to-edge 2:1 SimHub game banner.
+### What's New in v2.25.0-alpha.10 (Scalable Industrial Hardware Console Rebuild + Dedicated Textures)
+- **Bundled Industrial Typography & Unmodified Anvil Brand Lockup**: Bundled offline SIL OFL industrial fonts (`Chakra Petch`, `Rajdhani`, `Share Tech Mono`, `JetBrains Mono`) directly into `Assets/Fonts/` for razor-sharp, zero-blur `"MOTION FORGE"` (`#F4F6F8` / `#FF5500`) display lettering and crisp monospace telemetry readouts, paired with the exact unmodified transparent anvil PNG (`Assets/motion_forge_app_icon_transparent.png`).
+- **Seamless Brushed Gunmetal Panels & Exact Inset Bevels**: Upgraded all `HardwareBevelCard` and `HudCard` containers with the seamless 256×256 brushed gunmetal texture tile (`Assets/Textures/brushed_gunmetal_tile.png`) and exact `2px solid #272E3A` + `inset 1px 1px 0 #3E495B` / `-1px -1px 0 #0A0C0F` bevel framing.
+- **Dedicated Transparent Attitude Bezel & CRT Glass Overlay**: Layered the circular machined 4-bolt bezel (`Assets/Textures/attitude_bezel_transparent.png`) flush over the Artificial Horizon & G-Ball and the vintage CRT glass vignette (`Assets/Textures/crt_bezel_overlay.png`) over both live telemetry oscilloscopes.
+- **Sharp-Cornered Discrete Segmented LED Gauges**: Replaced `THROTTLE`, `BOOST CAP`, and `BUTTKICKER` bars with a scalable [`SegmentedBarControl`](src/SquadronsTelemetry.App/Controls/SegmentedBarControl.cs) and sharpened all 6DOF bipolar LED strips (`BipolarMeterControl`).
 
 > **Direct Download (Ready-to-Run Windows x64 `MotionForge.exe` + All Game Hooks + ShakeIt Profile + Full Source):**
-> **[Download MotionForge.zip (v2.25.0-alpha.9)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.9/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
+> **[Download MotionForge.zip (v2.25.0-alpha.10)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.10/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
 > *(View [All GitHub Releases](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases))*
 
 ---
