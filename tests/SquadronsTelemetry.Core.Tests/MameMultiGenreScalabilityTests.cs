@@ -1533,6 +1533,105 @@ public sealed class MameMultiGenreScalabilityTests
         return false;
     }
 
+    [Fact]
+    public void DirectInputPedalResolver_AutoDiscoversSimagicNonDefaultSlots_AndCombinedBaseBrakePastAxeCount()
+    {
+        // Case 1: Standalone Simagic P1000 (AxeCount=3) exposing Clutch=X(0), Brake=Ry(4), Gas=Rx(3) with inverted rest polarity (65535 -> 0)
+        var resolver = new DirectInputPedalResolver();
+        int[] rest = [0, 0, 0, 65535, 65535, 0, 32767, 32767];
+        resolver.Sample("SIMAGIC P1000 Pedals", rest, reportedAxisCount: 3, isSeparatePedalsDevice: true,
+            excludedWheelAxisSlot: 0, configuredGasSlot: 2, configuredBrakeSlot: 4,
+            invertGas: false, invertBrake: false, needGas: true, needBrake: true,
+            out bool hasGas0, out float gas0, out bool hasBrake0, out float brake0);
+        Assert.True(hasGas0);
+        Assert.True(hasBrake0);
+        Assert.Equal(0f, gas0, 3);
+        Assert.Equal(0f, brake0, 3);
+
+        // Press Gas pedal on Rx (slot 3) -> must auto-latch slot 3 and report full gas even though AxeCount=3!
+        int[] gasPressed = [0, 0, 0, 0, 65535, 0, 32767, 32767];
+        resolver.Sample("SIMAGIC P1000 Pedals", gasPressed, reportedAxisCount: 3, isSeparatePedalsDevice: true,
+            excludedWheelAxisSlot: 0, configuredGasSlot: 2, configuredBrakeSlot: 4,
+            invertGas: false, invertBrake: false, needGas: true, needBrake: true,
+            out bool hasGas1, out float gas1, out bool hasBrake1, out float brake1);
+        Assert.True(hasGas1);
+        Assert.True(gas1 > 0.95f, $"Expected full gas on auto-discovered Rx slot 3, got {gas1:F3}");
+        Assert.Equal(3, resolver.ResolvedGasSlot);
+        Assert.Equal(0f, brake1, 3);
+
+        // Press Brake pedal on Ry (slot 4) -> must auto-latch slot 4 cleanly without colliding with Gas!
+        int[] brakePressed = [0, 0, 0, 65535, 0, 0, 32767, 32767];
+        resolver.Sample("SIMAGIC P1000 Pedals", brakePressed, reportedAxisCount: 3, isSeparatePedalsDevice: true,
+            excludedWheelAxisSlot: 0, configuredGasSlot: 2, configuredBrakeSlot: 4,
+            invertGas: false, invertBrake: false, needGas: true, needBrake: true,
+            out _, out float gas2, out bool hasBrake2, out float brake2);
+        Assert.Equal(0f, gas2, 3);
+        Assert.True(hasBrake2);
+        Assert.True(brake2 > 0.95f, $"Expected full brake on auto-discovered Ry slot 4, got {brake2:F3}");
+        Assert.Equal(4, resolver.ResolvedBrakeSlot);
+
+        // Case 2: Combined Simagic Alpha wheelbase (AxeCount=3: Steering=X(0), Gas=Z(2), Brake=Ry(4))
+        // Steering wheel turning full lock on X(0) must NEVER leak into pedals, and Brake on slot 4 (> AxeCount=3) must work!
+        int[] combinedRest = [32767, 0, 0, 0, 0, 0, 32767, 32767];
+        resolver.Sample("SIMAGIC Alpha", combinedRest, reportedAxisCount: 3, isSeparatePedalsDevice: false,
+            excludedWheelAxisSlot: 0, configuredGasSlot: 2, configuredBrakeSlot: 4,
+            invertGas: false, invertBrake: false, needGas: true, needBrake: true,
+            out _, out float cGas0, out _, out float cBrake0);
+        Assert.Equal(0f, cGas0, 3);
+        Assert.Equal(0f, cBrake0, 3);
+
+        int[] combinedTurnAndBrake = [65535, 0, 49151, 0, 65535, 0, 32767, 32767];
+        resolver.Sample("SIMAGIC Alpha", combinedTurnAndBrake, reportedAxisCount: 3, isSeparatePedalsDevice: false,
+            excludedWheelAxisSlot: 0, configuredGasSlot: 2, configuredBrakeSlot: 4,
+            invertGas: false, invertBrake: false, needGas: true, needBrake: true,
+            out bool cHasGas, out float cGas, out bool cHasBrake, out float cBrake);
+        Assert.True(cHasGas && cGas > 0.70f, $"Expected ~75% gas on combined slot 2, got {cGas:F3}");
+        Assert.True(cHasBrake && cBrake > 0.95f, $"Expected full brake on combined slot 4 even when AxeCount=3, got {cBrake:F3}");
+    }
+
+    [Fact]
+    public void ControllerPhysics_OutRunSimagicWheel_MovesImmediatelyOnSteering_AndStaysFlatWhenCentered()
+    {
+        var outRunProfile = GameProfileCatalog.GetById("mame_outrun");
+        var bindings = new HotasBindingSettings();
+
+        // 1. Centered wheel + zero gas -> dead flat 0.0 on all motion axes
+        var centered = new FlightModelTelemetrySource(
+            new StaticFlightInputProvider(new FlightControlInput
+            {
+                Roll = 0f,
+                Throttle = 0f,
+                Brake = 0f,
+                ActiveDeviceName = "SIMAGIC Alpha",
+                HasActiveDevice = true
+            }),
+            () => bindings,
+            () => outRunProfile);
+        centered.Start();
+        TelemetryFrame flat = centered.Sample(1f / 60f);
+        Assert.Equal(0f, flat.RollDegrees, 3);
+        Assert.Equal(0f, flat.LocalSwayMs2, 3);
+        Assert.Equal(0f, flat.PitchDegrees, 3);
+
+        // 2. Turning a 900-deg Simagic wheel ~90 deg right (Roll = 0.25) with zero gas (desk test) -> unmistakable Roll & Sway!
+        var deskSteer = new FlightModelTelemetrySource(
+            new StaticFlightInputProvider(new FlightControlInput
+            {
+                Roll = 0.25f,
+                Throttle = 0f,
+                Brake = 0f,
+                ActiveDeviceName = "SIMAGIC Alpha",
+                HasActiveDevice = true
+            }),
+            () => bindings,
+            () => outRunProfile);
+        deskSteer.Start();
+        TelemetryFrame steered = deskSteer.Sample(1f / 60f);
+        Assert.True(MathF.Abs(steered.RollDegrees) > 2.0f, $"Expected immediate desk-test steering roll (>2 deg), got {steered.RollDegrees:F2} deg");
+        Assert.True(MathF.Abs(steered.LocalSwayMs2) > 2.0f, $"Expected immediate desk-test steering sway (>2 m/s^2), got {steered.LocalSwayMs2:F2} m/s^2");
+        AssertAllFinite(steered);
+    }
+
     private sealed class StaticFlightInputProvider : IFlightInputProvider
     {
         private readonly FlightControlInput _input;

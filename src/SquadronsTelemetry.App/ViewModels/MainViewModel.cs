@@ -348,7 +348,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public TelemetryEngine Engine => _engine;
 
     public string AppVersionText { get; } = FormatAssemblyVersion();
-    public string WindowTitleText => $"Motion Forge {AppVersionText} — Peripherals to Motion Translation Engine";
+    public string WindowTitleText => $"Motion Forge {AppVersionText} — FEEL EVERY GAME.";
 
     private static string FormatAssemblyVersion()
     {

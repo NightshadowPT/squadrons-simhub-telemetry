@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ==============================================================
-echo  Motion Forge - Peripherals to Motion Engine Diagnostics
+echo  Motion Forge - FEEL EVERY GAME. (Diagnostics)
 echo ==============================================================
 echo.
 echo Checking installed .NET Desktop Runtimes...

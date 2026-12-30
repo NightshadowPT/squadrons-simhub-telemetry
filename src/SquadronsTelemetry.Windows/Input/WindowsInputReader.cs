@@ -129,11 +129,9 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     private bool _brakeAxisHasMoved;
     private float _brakeAxisRestSample;
 
-    // Separate USB pedals DirectInput rest-baseline tracker (auto-handles normal 0..65535 vs inverted 65535..0 Simagic P1000/P2000 pedals)
+    // Separate/combined USB pedals DirectInput auto-polarity & auto-axis resolver (handles Simagic P1000/P2000 X/Y/Z/Rx/Ry/Rz & CAN-bus)
     private readonly int[] _diPedalAxesScratch = new int[DirectInputButtonHub.AxisCount];
-    private string _lastDiPedalsName = string.Empty;
-    private readonly int[] _diPedalRestBaseline = new int[DirectInputButtonHub.AxisCount];
-    private bool _diPedalBaselineValid;
+    private readonly DirectInputPedalResolver _diPedalResolver = new();
 
     public WindowsInputReader(
         Func<bool>? isGameFocused = null,
@@ -417,35 +415,40 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                     diPedalsName = bindings.BrakeDeviceName;
             }
 
-            // Dedicated USB Pedals controller (e.g. Simagic P1000 / P2000) with automatic rest-polarity calibration
+            // Dedicated or combined USB Pedals controller (e.g. Simagic P1000 / P2000 or Alpha CAN-bus)
+            // with automatic rest-polarity calibration & non-default axis discovery (X/Y, Z/Y, Rx/Ry/Rz)
             if ((!hasDiGas || !hasDiBrake) &&
                 _diHub.TryGetRawAxesForRole(controllers.RacingPedalsDevice, DirectInputButtonHub.ControllerHardwareRole.RacingPedals, _diPedalAxesScratch, out int pedalAxisCount, out string pName))
             {
                 diPedalsName = pName;
-                if (!string.Equals(_lastDiPedalsName, pName, StringComparison.OrdinalIgnoreCase))
-                {
-                    _lastDiPedalsName = pName;
-                    Array.Copy(_diPedalAxesScratch, _diPedalRestBaseline, DirectInputButtonHub.AxisCount);
-                    _diPedalBaselineValid = true;
-                }
-
-                // Separate pedal sets (Simagic P1000/P2000) typically expose Gas on Axis 0 (X) or Axis 2 (Z) and Brake on Axis 1 (Y) or Axis 4 (Ry).
-                // If the pedals device is distinct from the steering wheel, map Gas=Axis 0 (X) and Brake=Axis 1 (Y) by default;
-                // if combined with the wheel, respect ThrottleAxis/BrakeAxis slots (2/4).
                 bool isSeparatePedalsDevice = !hasDiWheel || !string.Equals(pName, diWheelName, StringComparison.OrdinalIgnoreCase);
-                int gasSlot = isSeparatePedalsDevice ? 0 : System.Math.Clamp(bindings.ThrottleAxis, 0, DirectInputButtonHub.AxisCount - 1);
-                int brakeSlot = isSeparatePedalsDevice ? 1 : System.Math.Clamp(bindings.BrakeAxis, 0, DirectInputButtonHub.AxisCount - 1);
+                _diPedalResolver.Sample(
+                    deviceName: pName,
+                    rawAxes: _diPedalAxesScratch,
+                    reportedAxisCount: pedalAxisCount,
+                    isSeparatePedalsDevice: isSeparatePedalsDevice,
+                    excludedWheelAxisSlot: wheelAxisIdx,
+                    configuredGasSlot: bindings.ThrottleAxis,
+                    configuredBrakeSlot: bindings.BrakeAxis,
+                    invertGas: bindings.InvertThrottleAxis,
+                    invertBrake: bindings.InvertBrakeAxis,
+                    needGas: !hasDiGas,
+                    needBrake: !hasDiBrake,
+                    out bool resolvedGas,
+                    out float resolvedGasVal,
+                    out bool resolvedBrake,
+                    out float resolvedBrakeVal);
 
-                if (!hasDiGas && gasSlot < System.Math.Max(1, pedalAxisCount))
+                if (!hasDiGas && resolvedGas)
                 {
                     hasDiGas = true;
-                    diGasValue = NormalizePedalWithAutoRestPolarity(_diPedalAxesScratch[gasSlot], _diPedalBaselineValid ? _diPedalRestBaseline[gasSlot] : 0, bindings.InvertThrottleAxis);
+                    diGasValue = resolvedGasVal;
                 }
 
-                if (!hasDiBrake && brakeSlot < System.Math.Max(2, pedalAxisCount))
+                if (!hasDiBrake && resolvedBrake)
                 {
                     hasDiBrake = true;
-                    diBrakeValue = NormalizePedalWithAutoRestPolarity(_diPedalAxesScratch[brakeSlot], _diPedalBaselineValid ? _diPedalRestBaseline[brakeSlot] : 0, bindings.InvertBrakeAxis);
+                    diBrakeValue = resolvedBrakeVal;
                 }
             }
 
@@ -1242,35 +1245,8 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     /// - Rest near 65535 (inverted SimPro/USB pedal): 65535 -> 0.0, 0 -> 1.0
     /// - Rest near 32767 (unused or combined axis): returns 0 until deflected clearly from rest (prevents phantom 50% gas/brake!)
     /// </summary>
-    public static float NormalizePedalWithAutoRestPolarity(int rawAxis, int restBaseline, bool userInvert)
-    {
-        float raw = System.Math.Clamp(rawAxis, 0, 65535);
-        float val01;
-
-        if (restBaseline >= 58000)
-        {
-            val01 = (65535f - raw) / 65535f;
-        }
-        else if (restBaseline <= 7500)
-        {
-            val01 = raw / 65535f;
-        }
-        else
-        {
-            // Centered/combined rest (~32767): measure travel away from rest baseline
-            float delta = MathF.Abs(raw - restBaseline);
-            float maxSpan = System.Math.Max(12000f, System.Math.Max(restBaseline, 65535f - restBaseline));
-            val01 = delta < 2200f ? 0f : System.Math.Clamp((delta - 2200f) / (maxSpan - 2200f), 0f, 1f);
-        }
-
-        if (userInvert)
-            val01 = 1f - val01;
-
-        // 2% pedal foot-rest deadzone
-        if (val01 <= 0.02f)
-            return 0f;
-        return System.Math.Clamp((val01 - 0.02f) / 0.98f, 0f, 1f);
-    }
+    public static float NormalizePedalWithAutoRestPolarity(int rawAxis, int restBaseline, bool userInvert) =>
+        DirectInputPedalResolver.NormalizePedalWithAutoRestPolarity(rawAxis, restBaseline, userInvert);
 
     private static float NormalizeSigned(uint raw) => (raw / 32767.5f) - 1.0f;
 

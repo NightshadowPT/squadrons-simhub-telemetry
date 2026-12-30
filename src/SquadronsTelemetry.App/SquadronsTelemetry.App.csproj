@@ -11,9 +11,9 @@
     <RootNamespace>SquadronsTelemetry.App</RootNamespace>
     <AssemblyName>MotionForge</AssemblyName>
     <Product>Motion Forge</Product>
-    <AssemblyTitle>Motion Forge — Peripherals to Motion Translation Engine</AssemblyTitle>
-    <Description>Peripherals to Motion Translation Engine (Racing, Flight &amp; Space) for SimHub &amp; DirectInput FFB</Description>
-    <Version>2.25.0-alpha.11</Version>
+    <AssemblyTitle>Motion Forge — FEEL EVERY GAME.</AssemblyTitle>
+    <Description>FEEL EVERY GAME. — Telemetry &amp; Motion Synthesis Engine (Racing, Flight &amp; Space) for SimHub &amp; DirectInput FFB</Description>
+    <Version>2.25.0-alpha.12</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SquadronsTelemetry.Core\SquadronsTelemetry.Core.csproj" />
