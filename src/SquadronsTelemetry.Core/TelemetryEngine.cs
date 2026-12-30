@@ -165,6 +165,7 @@ public sealed class TelemetryEngine : IDisposable
     private volatile bool _pauseSyncActive;
     private volatile bool _manualMotionActive;
     private volatile TelemetryOutputState _outputState;
+    private volatile bool _isSoftStartTargetActive;
     private bool _prevHwEmergencyStopPressed;
     private bool _prevMotionTogglePressed;
     private double _lastMotionToggleTimeSec = -10.0;
@@ -200,7 +201,12 @@ public sealed class TelemetryEngine : IDisposable
     public bool IsSoftStartRamping =>
         _outputState == TelemetryOutputState.Transmitting &&
         !_emergencyParked &&
+        _isSoftStartTargetActive &&
         Volatile.Read(ref _activeFade) < 0.99f;
+    public bool IsTransmittingWaitingForActive =>
+        _outputState == TelemetryOutputState.Transmitting &&
+        !_emergencyParked &&
+        !_isSoftStartTargetActive;
     public long SafetyInterventionCount => Interlocked.Read(ref _safetyInterventionCount);
     public StickFfbCommand LatestFfbCommand { get { lock (_stateLock) return _latestFfbCommand; } }
     public HybridImpactDetector ImpactDetector => _impactDetector;
@@ -488,6 +494,7 @@ public sealed class TelemetryEngine : IDisposable
             _testBurstElapsedSec = 0f;
             _testBurstActionTriggered = false;
             _manualMotionActive = false;
+            _isSoftStartTargetActive = false;
             _outputState = TelemetryOutputState.StoppingToFlat;
             _flatSettleTimer = 0f;
             // Keep OutputEnabled = true while StoppingToFlat so SimHub receives the smooth return-to-flat packets!
@@ -503,6 +510,7 @@ public sealed class TelemetryEngine : IDisposable
         {
             _emergencyParked = true;
             _manualMotionActive = false;
+            _isSoftStartTargetActive = false;
             _activeTestBurst = InlineTestBurstKind.None;
             _testBurstDurationSec = 0f;
             _testBurstElapsedSec = 0f;
@@ -538,6 +546,7 @@ public sealed class TelemetryEngine : IDisposable
         {
             _emergencyParked = false;
             _manualMotionActive = false;
+            _isSoftStartTargetActive = false;
             _activeFade = 0f;
             _idleStandbyTimer = 0f;
             // ISO 13850 §4.1.4: Disengaging E-Stop NEVER auto-energizes live motion; if still StoppingToFlat
@@ -932,9 +941,21 @@ public sealed class TelemetryEngine : IDisposable
                     break;
 
                 case TelemetryOutputGateMode.AlwaysWhenStarted:
-                    outputGateStatus = (raw.IsSessionRunning && raw.IsDataValid && !raw.IsSessionPaused)
-                        ? "Active (Always On)"
-                        : "Waiting for Source";
+                    if (raw.IsSessionRunning && raw.IsDataValid && !raw.IsSessionPaused)
+                    {
+                        outputGateStatus = "Active (Always On)";
+                    }
+                    else
+                    {
+                        outputGateStatus = raw.SourceMode switch
+                        {
+                            TelemetrySourceMode.MameHybridRacing or TelemetrySourceMode.MameTcpHook =>
+                                !raw.IsDataValid ? "Waiting for MAME Lua Plugin" : "Waiting for MAME Race (Attract / Paused)",
+                            TelemetrySourceMode.ExternalHookUdp => "Waiting for External Hook UDP",
+                            TelemetrySourceMode.MemoryReader => "Waiting for Game Memory Lock",
+                            _ => "Waiting for Source"
+                        };
+                    }
                     break;
 
                 case TelemetryOutputGateMode.ManualHotkey:
@@ -971,6 +992,7 @@ public sealed class TelemetryEngine : IDisposable
         }
 
         bool active = !stoppingToFlat && !_emergencyParked && !isOutputGatedPaused && finiteInputs && raw.IsSessionRunning && raw.IsDataValid && !raw.IsSessionPaused;
+        _isSoftStartTargetActive = active;
 
         // Layer 6: Soft-start ramp-in / gentle park-to-flat ramp-out
         float softStartDur = System.Math.Clamp(SanitizeFinite(tuning.SoftStartSeconds, 1.5f), 0.1f, 5.0f);
@@ -2175,6 +2197,7 @@ public sealed class TelemetryEngine : IDisposable
         _missileLaunchTimer = 0f;
         _missileCooldownTimer = 0f;
         _activeFade = 0f;
+        _isSoftStartTargetActive = false;
         _flatSettleTimer = 0f;
         _ambientRumbleFade = 0f;
         _idleStandbyTimer = 0f;

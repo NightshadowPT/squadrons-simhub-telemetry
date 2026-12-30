@@ -503,6 +503,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    private bool IsWaitingForLiveSource =>
+        OutputEnabled &&
+        !IsEmergencyParked &&
+        !_engine.IsInlineTestActive &&
+        !_engine.PauseSyncActive &&
+        !_liveFrame.IsOutputGatedPaused &&
+        _engine.IsTransmittingWaitingForActive;
+
     public string OutputGatePillState
     {
         get
@@ -513,7 +521,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 return "Amber";
             if (_engine.IsInlineTestActive)
                 return "Green";
-            if (_engine.PauseSyncActive || _liveFrame.IsOutputGatedPaused)
+            if (_engine.PauseSyncActive || _liveFrame.IsOutputGatedPaused || IsWaitingForLiveSource)
                 return "Amber";
             return "Green";
         }
@@ -543,6 +551,17 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 if (status.Contains("Pause Sync", StringComparison.OrdinalIgnoreCase))
                     return "Gate: Paused (Manual)";
                 return "Gate: Paused (Menu)";
+            }
+            if (IsWaitingForLiveSource)
+            {
+                return _selectedConnectionOption.Mode switch
+                {
+                    TelemetrySourceMode.MameHybridRacing or TelemetrySourceMode.MameTcpHook =>
+                        _mameSource.IsHookConnected ? "Gate: MAME Menu/Paused" : "Gate: Waiting for MAME",
+                    TelemetrySourceMode.ExternalHookUdp => "Gate: Waiting for Hook",
+                    TelemetrySourceMode.MemoryReader => "Gate: Waiting for Game",
+                    _ => "Gate: Waiting for Source"
+                };
             }
             if (IsManualHotkeyMode && _engine.ManualMotionActive)
                 return "Gate: Active (Hotkey ON)";
@@ -656,7 +675,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 return "Standby";
             if (_engine.IsInlineTestActive)
                 return "Active";
-            if (_engine.PauseSyncActive || _liveFrame.IsOutputGatedPaused)
+            if (_engine.PauseSyncActive || _liveFrame.IsOutputGatedPaused || IsWaitingForLiveSource)
                 return "Paused";
             return "Active";
         }
@@ -682,6 +701,13 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 return $"PAUSED (Manual Sync Pause) — Foreground: {fgShort}";
             if (_liveFrame.IsOutputGatedPaused)
                 return $"PAUSED — Foreground: {fgShort} ({_liveFrame.OutputGateStatus})";
+            if (IsWaitingForLiveSource)
+            {
+                string detail = !string.IsNullOrWhiteSpace(_liveFrame.StatusMessage)
+                    ? _liveFrame.StatusMessage
+                    : (_liveFrame.OutputGateStatus ?? "Waiting for Source");
+                return $"ARMED (HOLDING FLAT) — {detail}";
+            }
 
             return IsManualHotkeyMode
                 ? $"ACTIVE (Manual Hotkey ON) — {fgShort}"

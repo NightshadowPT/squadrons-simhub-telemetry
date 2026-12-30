@@ -843,6 +843,102 @@ public sealed class ControllersFfbAndStabilityTests
     }
 
     [Fact]
+    public void TelemetryEngine_WaitingOrGatedProfiles_NeverStickInSoftStartRampingAtZero()
+    {
+        // 1) MAME OutRun (MameHybridRacing) waiting for MAME Lua plugin -> must NOT report IsSoftStartRamping=true at 0%
+        var mameCfg = new AppConfig();
+        mameCfg.SimHub.OutputEnabled = false;
+        mameCfg.Tuning.SoftStartSeconds = 1.0f;
+        mameCfg.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+
+        using var mameEngine = new TelemetryEngine(mameCfg);
+        mameEngine.EngageOutput();
+
+        var mameWaiting = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.MameHybridRacing,
+            Genre = GameGenre.ArcadeRacing,
+            IsSessionRunning = false,
+            IsSessionPaused = true,
+            IsDataValid = false,
+            StatusMessage = "Hybrid Waiting for MAME Lua (Wheel: Simagic)"
+        };
+        var waitingOut = mameEngine.ProcessFrame(mameWaiting, 0.01f);
+        Assert.Equal(0f, mameEngine.ActiveSoftStartProgress, 3);
+        Assert.False(mameEngine.IsSoftStartRamping);
+        Assert.True(mameEngine.IsTransmittingWaitingForActive);
+        Assert.Equal("Waiting for MAME Lua Plugin", waitingOut.OutputGateStatus);
+
+        // 2) MAME OutRun connected in Attract/Title screen (InGame=false, IsDataValid=true) -> still holding flat, NOT stuck ramping
+        var mameAttract = mameWaiting with
+        {
+            IsDataValid = true,
+            IsSessionRunning = false,
+            IsSessionPaused = true,
+            StatusMessage = "MAME Hybrid Attract/Menu (outrun) — Holding flat"
+        };
+        var attractOut = mameEngine.ProcessFrame(mameAttract, 0.01f);
+        Assert.False(mameEngine.IsSoftStartRamping);
+        Assert.True(mameEngine.IsTransmittingWaitingForActive);
+        Assert.Equal("Waiting for MAME Race (Attract / Paused)", attractOut.OutputGateStatus);
+
+        // 3) Once MAME OutRun enters an active race -> ramps smoothly 0% -> 100% and clears IsTransmittingWaitingForActive
+        var mameRacing = mameAttract with
+        {
+            IsSessionRunning = true,
+            IsSessionPaused = false,
+            SpeedKmh = 180f,
+            RollDegrees = -8f
+        };
+        for (int i = 0; i < 25; i++)
+            mameEngine.ProcessFrame(mameRacing, 0.01f);
+        Assert.True(mameEngine.IsSoftStartRamping);
+        Assert.False(mameEngine.IsTransmittingWaitingForActive);
+        Assert.InRange(mameEngine.ActiveSoftStartProgress, 0.15f, 0.45f);
+
+        for (int i = 0; i < 100; i++)
+            mameEngine.ProcessFrame(mameRacing, 0.01f);
+        Assert.False(mameEngine.IsSoftStartRamping);
+        Assert.False(mameEngine.IsTransmittingWaitingForActive);
+        Assert.True(mameEngine.ActiveSoftStartProgress >= 0.99f);
+
+        // 4) Non-MAME profiles (e.g. ControllerPhysics with OnlyWhenGameFocused while unfocused, or PauseSync) must also NOT stick in IsSoftStartRamping
+        var focusCfg = new AppConfig();
+        focusCfg.SimHub.OutputEnabled = false;
+        focusCfg.Tuning.SoftStartSeconds = 1.0f;
+        focusCfg.Tuning.OutputGateMode = TelemetryOutputGateMode.OnlyWhenGameFocused;
+        bool focused = false;
+        using var focusEngine = new TelemetryEngine(focusCfg, isGameFocused: () => focused);
+        focusEngine.EngageOutput();
+
+        var flightRaw = new TelemetryFrame
+        {
+            SourceMode = TelemetrySourceMode.ControllerPhysics,
+            Genre = GameGenre.SpaceFlight,
+            IsSessionRunning = true,
+            IsSessionPaused = false,
+            IsDataValid = true,
+            PitchDegrees = 12f
+        };
+        focusEngine.ProcessFrame(flightRaw, 0.01f);
+        Assert.False(focusEngine.IsSoftStartRamping);
+        Assert.True(focusEngine.IsTransmittingWaitingForActive);
+
+        // Focus game -> ramps cleanly in
+        focused = true;
+        for (int i = 0; i < 25; i++)
+            focusEngine.ProcessFrame(flightRaw, 0.01f);
+        Assert.True(focusEngine.IsSoftStartRamping);
+        Assert.False(focusEngine.IsTransmittingWaitingForActive);
+
+        // Toggle Pause Sync ON -> immediately stops claiming "RAMPING IN" while fading to flat
+        focusEngine.PauseSyncActive = true;
+        focusEngine.ProcessFrame(flightRaw, 0.01f);
+        Assert.False(focusEngine.IsSoftStartRamping);
+        Assert.True(focusEngine.IsTransmittingWaitingForActive);
+    }
+
+    [Fact]
     public void Phase1A_SafetyThemeAndXamlIntegrity_BindingsSlidersAndNoLegacyNavyHexes()
     {
         string dir = AppContext.BaseDirectory;
