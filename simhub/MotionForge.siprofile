@@ -3,7 +3,7 @@
   "IncludeOutputSettingsInProfile": false,
   "UnmuteEffectsAfterSimhubRestart": true,
   "AutomaticSwitch": false,
-  "Description": "Official Motion Forge profile tuned for a SINGLE under-seat ButtKicker (mono channel output, hardware-safe frequency bands, linear response gamma=1.0, ZERO overlapping oscillators). Road Vibration (36-54 Hz) is the primary linear Motion Forge haptic bus carrying Engine RPM, Road Surface, crisp 55 ms damped Gear Shifts, Tire Skid chatter, Off-Road gravel, Afterburner Sustain & Primary Guns; Road Impacts (28-42 Hz, Threshold 38%) accents only heavy Crashes, Missiles & Incoming Hits without doubling gear shifts or road rumble. Gear Shift PulseFilter, Wheels Lock, ABSActive*100, Car RPMs, Speed, and Simulated Road Texture are EXPLICITLY DISABLED so every effect is 100% controlled by Motion Forge's sliders with zero hidden noise or multi-oscillator buzz.",
+  "Description": "Official Motion Forge profile tuned for a SINGLE under-seat ButtKicker (mono channel output, hardware-safe frequency band, linear response gamma=1.0, ZERO overlapping oscillators). Road Vibration (36-54 Hz, Mono) is the SOLE enabled linear Motion Forge haptic bus carrying Engine RPM, Road Surface, crisp 55 ms damped Gear Shifts, Tire Skid chatter, Off-Road gravel, Crashes, Afterburner Kick/Sustain, Primary Guns, Missiles & Incoming Hits. Road Impacts, Gear Shift PulseFilter, Wheels Lock, ABSActive*100, Car RPMs, Speed, and Simulated Road Texture are ALL EXPLICITLY DISABLED so SimHub never stacks a second oscillator on top of Motion Forge's DSP mix.",
   "EffectsContainers": [
     {
       "AutocalibrationMax": 100.0,
@@ -20,9 +20,9 @@
       "IsMuted": false,
       "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c01",
       "ContainerType": "WheelsVibrationContainer",
-      "Description": "Road Vibration (ENABLED - Primary 36-54 Hz mono Motion Forge haptic bus via normalized SuspVelFL/FR/RL/RR: Engine RPM, Road Surface, Gear Shifts, Tire Skid, Off-Road, Afterburner Sustain & Guns)",
+      "Description": "Road Vibration (ENABLED - SOLE 36-54 Hz mono Motion Forge haptic bus via normalized SuspVelFL/FR/RL/RR: Engine RPM, Road Surface, Gear Shifts, Tire Skid, Off-Road, Crashes, Afterburner, Guns, Missiles & Hits)",
       "AggregationMode": "Mono",
-      "Gain": 78.0,
+      "Gain": 75.0,
       "IsEnabled": true,
       "Output": {
         "UsePrehemptiveMode": false,
@@ -57,13 +57,13 @@
         "FilterType": "GammaFilter"
       },
       "SupportWarnInfo": null,
-      "IsMuted": false,
+      "IsMuted": true,
       "ContainerId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01c02",
       "ContainerType": "WheelsImpactContainer",
-      "Description": "Road Impacts (ENABLED - 28-42 Hz high-threshold sub-bass accent for heavy Crashes, Missile Launches & Incoming Hits only; 38% threshold prevents doubling gentle Gear Shifts or Road/Engine rumble)",
+      "Description": "Road Impacts (EXPLICITLY DISABLED - Prevented dual-oscillator 28-42 Hz + 36-54 Hz stacking and clipping on the same SuspVel bus; Motion Forge synthesizes all damped impact impulses cleanly into Road Vibration)",
       "AggregationMode": "Mono",
-      "Gain": 38.0,
-      "IsEnabled": true,
+      "Gain": 0.0,
+      "IsEnabled": false,
       "Output": {
         "UsePrehemptiveMode": false,
         "Frequency": 28,
@@ -82,7 +82,7 @@
         "ChannelGroupName": "",
         "PropertyName": null,
         "ExportProperty": false,
-        "DisableOutput": false,
+        "DisableOutput": true,
         "OutputType": "ToneOutput"
       },
       "Algorythm": null
@@ -355,7 +355,7 @@
   "GlobalGain": 70.0,
   "UseProfileGain": false,
   "LastLoaded": "2026-01-01T00:00:00",
-  "Name": "Motion Forge (Single ButtKicker)",
+  "Name": "Motion Forge",
   "ProfileId": "9a7c3d8e-54b2-4f10-8e6a-4c92d8f01b53",
   "GameCode": null,
   "CarChoice": null

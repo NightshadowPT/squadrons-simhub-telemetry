@@ -2387,6 +2387,10 @@ public sealed class AppConfig
                 if (cfg.ConfigSchemaVersion < 4)
                     cfg.AutoSwitchRunningGame = true;
 
+                bool hasGlobalTactileKey = json.Contains("\"GlobalButtKickerLayout\"", StringComparison.OrdinalIgnoreCase);
+                if (!hasGlobalTactileKey)
+                    cfg.CaptureGlobalTactileHardwareFromTuning();
+
                 cfg.ConfigSchemaVersion = CurrentSchemaVersion;
                 cfg.SanitizeSafetyBounds();
                 return cfg;

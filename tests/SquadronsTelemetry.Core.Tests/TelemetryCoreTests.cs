@@ -105,7 +105,7 @@ public sealed class TelemetryCoreTests
 
         var info = SimHubDefReader.TryRead(path);
         Assert.NotNull(info);
-        Assert.Equal("Motion Forge (Racing • Flight • Space)", info!.Name);
+        Assert.Equal("Motion Forge", info!.Name);
         Assert.Equal(20780, info.DefaultUdpPort);
         Assert.Equal(34, info.FieldCount);
         Assert.Equal(13, info.DetectionProcessCount);

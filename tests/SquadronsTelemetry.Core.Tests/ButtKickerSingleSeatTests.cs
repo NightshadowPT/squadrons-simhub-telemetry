@@ -469,6 +469,122 @@ public sealed class ButtKickerSingleSeatTests
             $"Expected MultiCorner right-side hit bias (FR={rightHit.SuspVelFR:F3} > FL={rightHit.SuspVelFL:F3}, RR={rightHit.SuspVelRR:F3} > RL={rightHit.SuspVelRL:F3}).");
     }
 
+    [Fact]
+    public void SingleUnderSeat_RmsAntiStacking_PreventsContinuousAndKickSustainOverload()
+    {
+        // Racing: Engine RPM + Road Texture + Off-Road running simultaneously at nominal gains
+        // must blend via RMS power-sum rather than stacking linearly into the 0.85 limiter ceiling!
+        var cfg = CreateCleanSingleSeatConfig();
+        cfg.Tuning.HapticsStrength = 0.85f;
+        cfg.Tuning.EngineRpmIntensity = 0.65f;
+        cfg.Tuning.RoadRumbleStrength = 0.60f;
+        cfg.Tuning.OffRoadAndCrashShakerIntensity = 1.0f;
+
+        using (var engine = new TelemetryEngine(cfg, isGameFocused: () => true))
+        {
+            engine.EngageOutput();
+            var stackedRace = new TelemetryFrame
+            {
+                SourceMode = TelemetrySourceMode.MameHybridRacing,
+                Genre = GameGenre.ArcadeRacing,
+                IsSessionRunning = true,
+                IsDataValid = true,
+                SpeedKmh = 260f,
+                Throttle = 1.0f,
+                EngineRpm = 8000f,
+                EngineMaxRpm = 8500f,
+                OffRoadIntensity = 1.0f
+            };
+
+            float maxPeak = 0f;
+            for (int i = 0; i < 80; i++)
+            {
+                var p = engine.ProcessFrame(stackedRace, Dt);
+                AssertExactMonoSymmetry(p, "RmsRaceStack");
+                maxPeak = System.Math.Max(maxPeak, p.SuspVelFL);
+            }
+
+            // Linear sum would exceed 0.78+ and compress into the soft-limiter; RMS keeps crisp headroom below 0.65!
+            Assert.True(maxPeak > 0.25f && maxPeak < 0.65f,
+                $"Expected RMS-blended continuous racing stack to retain headroom (<0.65), got {maxPeak:F3}.");
+        }
+
+        // Flight: Pressing Afterburner at full throttle (Engine RPM + Boost Kick + Afterburner Sustain)
+        // must crossfade cleanly without slamming into the 0.85 ceiling!
+        var flightCfg = CreateCleanSingleSeatConfig();
+        flightCfg.Tuning.HapticsStrength = 0.85f;
+        flightCfg.Tuning.EngineRpmIntensity = 0.65f;
+        flightCfg.Tuning.BoostShakerIntensity = 1.0f;
+        flightCfg.Tuning.BoostSustainShakerIntensity = 0.75f;
+
+        using (var engine = new TelemetryEngine(flightCfg, isGameFocused: () => true))
+        {
+            engine.EngageOutput();
+            var cruise = new TelemetryFrame
+            {
+                SourceMode = TelemetrySourceMode.ControllerPhysics,
+                Genre = GameGenre.SpaceFlight,
+                IsSessionRunning = true,
+                IsDataValid = true,
+                Throttle = 1.0f,
+                EngineRpm = 9000f,
+                EngineMaxRpm = 10000f
+            };
+
+            for (int i = 0; i < 40; i++)
+                engine.ProcessFrame(cruise, Dt);
+
+            float maxBoostPeak = 0f;
+            var boosting = cruise with { BoostActive = true };
+            for (int i = 0; i < 60; i++)
+            {
+                var p = engine.ProcessFrame(boosting, Dt);
+                AssertExactMonoSymmetry(p, "RmsFlightBoostHandoff");
+                maxBoostPeak = System.Math.Max(maxBoostPeak, p.SuspVelFL);
+            }
+
+            Assert.True(maxBoostPeak > 0.35f && maxBoostPeak < 0.72f,
+                $"Expected clean Boost Kick->Sustain handoff below clipping wall (<0.72), got {maxBoostPeak:F3}.");
+        }
+    }
+
+    [Fact]
+    public void LegacyConfigUpgrade_PreservesDisabledButtKickerChannelToggles()
+    {
+        string legacyJson = """
+        {
+          "ConfigSchemaVersion": 4,
+          "ActiveGameId": "rebel_galaxy_outlaw",
+          "Tuning": {
+            "ButtKickerLayout": 0,
+            "EnableEngineRpmVibration": true,
+            "EnableBoostGearKick": false,
+            "EnableWeaponAbsHaptics": false,
+            "EnableSuspensionHaptics": true,
+            "EnableSpeedRoadRumble": false
+          }
+        }
+        """;
+
+        string path = Path.Combine(Path.GetTempPath(), $"mf_legacy_bk_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, legacyJson);
+            var loaded = AppConfig.Load(path);
+            loaded.ApplyGlobalTactileHardwareToTuning();
+
+            Assert.True(loaded.Tuning.EnableEngineRpmVibration);
+            Assert.False(loaded.Tuning.EnableBoostGearKick);
+            Assert.False(loaded.Tuning.EnableWeaponAbsHaptics);
+            Assert.True(loaded.Tuning.EnableSuspensionHaptics);
+            Assert.False(loaded.Tuning.EnableSpeedRoadRumble);
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
     private static AppConfig CreateCleanSingleSeatConfig()
     {
         var cfg = new AppConfig();

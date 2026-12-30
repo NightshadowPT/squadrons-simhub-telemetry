@@ -359,11 +359,11 @@ public sealed class ButtKickerTactileSynthesizer
         _singleSeatDuckAmount += (transientPriority - _singleSeatDuckAmount) * (1f - MathF.Exp(-duckRate * dt));
         if (_singleSeatDuckAmount < 0.001f && transientPriority == 0f)
             _singleSeatDuckAmount = 0f;
-        float bgDuckFactor = isSingleUnderSeat ? (1.0f - 0.40f * _singleSeatDuckAmount) : 1.0f;
+        float bgDuckFactor = isSingleUnderSeat ? (1.0f - 0.48f * _singleSeatDuckAmount) : 1.0f;
 
         // ── 4. Advance Staggered Alias-Free Phase Accumulators & Chatter LPF Cutoff ──
         // Staggered envelope modulation rates keep all continuous channels distinct and strictly alias-free at 60–100 Hz
-        // while SimHub ShakeIt's ToneOutput carriers sit in the 36–54 Hz (continuous) and 48–64 Hz (chatter) bands.
+        // while SimHub ShakeIt's ToneOutput carrier sits cleanly in the 36–54 Hz band (zero dual-oscillator overlap).
         float engineMinHz = ClampFinite(cfg.EngineRpmFreqMinHz, 35f, 50f, 36f);
         float engineMaxHz = ClampFinite(cfg.EngineRpmFreqMaxHz, engineMinHz + 2f, 55f, 46f);
         float engineModHz = MapPhysicalToEnvelopeHz(engineMinHz + (engineMaxHz - engineMinHz) * ClampFinite(input.BaseEngineLevel, 0f, 1f, 0f), 12.2f, 17.0f, 35f, 55f);
@@ -397,6 +397,17 @@ public sealed class ButtKickerTactileSynthesizer
         bool absPulse = false;
         float suspFL = 0f, suspFR = 0f, suspRL = 0f, suspRR = 0f;
 
+        // SingleUnderSeat anti-stacking accumulators:
+        // - Ambient continuous layers (Engine RPM, Road Texture, Afterburner Sustain) combine via RMS and duck smoothly
+        //   under impacts (bgDuckFactor).
+        // - Active surface/maneuver layers (Tire Skid, Off-Road, Drift, Jet Buffet) combine with the ducked ambient bus
+        //   via RMS power-sum so simultaneous continuous effects never stack linearly into a loud clipped bass wall,
+        //   while keeping individual sliders (such as OffRoadAndCrashShakerIntensity) 100% linear!
+        // - Transient impulses (Gun, Missile, Boost Kick, Crash, Gear Shift, Hit) also combine via RMS power-sum.
+        float monoBgSqSum = 0f;
+        float monoSurfaceSqSum = 0f;
+        float monoTransSqSum = 0f;
+
         // ── 5. Synthesize Racing vs Flight/Space Tactile Mix ──
         if (isRacing)
         {
@@ -404,8 +415,11 @@ public sealed class ButtKickerTactileSynthesizer
             if (tuning.EnableSpeedRoadRumble && tuning.EnableSuspensionHaptics && _roadSmooth > 0.005f && roadScale > 0.001f)
             {
                 float roadWave = 0.50f + 0.50f * MathF.Sin(_roadPhase);
-                float roadAmp = _roadSmooth * cfg.SpeedRoadGain * roadScale * roadWave * bgDuckFactor;
-                AddSymmetricOrWeighted(isSingleUnderSeat, roadAmp, frontWeight: 0.90f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
+                float roadAmp = _roadSmooth * cfg.SpeedRoadGain * roadScale * roadWave;
+                if (isSingleUnderSeat)
+                    monoBgSqSum += roadAmp * roadAmp;
+                else
+                    AddWeighted(roadAmp * bgDuckFactor, frontWeight: 0.90f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
                 activeEffects |= ActiveOutputEffects.ButtKickerRoadRumble;
             }
 
@@ -424,7 +438,10 @@ public sealed class ButtKickerTactileSynthesizer
                 {
                     float rawSkid = (0.12f + 0.88f * (0.50f + 0.50f * MathF.Sin(_skidPhase))) * _skidSmooth * cfg.TireSkidGain * skidShakerScale * hScale;
                     float filteredSkid = System.Math.Max(0f, _skidLpf.Update(rawSkid, dt, chatterLpfHz));
-                    AddSymmetricOrWeighted(isSingleUnderSeat, filteredSkid, frontWeight: 0.60f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
+                    if (isSingleUnderSeat)
+                        monoSurfaceSqSum += filteredSkid * filteredSkid;
+                    else
+                        AddWeighted(filteredSkid, frontWeight: 0.60f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
                 }
                 if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
                     activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
@@ -456,11 +473,9 @@ public sealed class ButtKickerTactileSynthesizer
                 float crashAmp = hasCrash ? crashEnv * cfg.CrashImpactGain * offRoadScale * hScale : 0f;
                 if (isSingleUnderSeat)
                 {
-                    float mono = 0.5f * (offL + offR) + crashAmp;
-                    suspFL += mono;
-                    suspFR += mono;
-                    suspRL += mono;
-                    suspRR += mono;
+                    float offMono = 0.5f * (offL + offR);
+                    monoSurfaceSqSum += offMono * offMono;
+                    monoTransSqSum += crashAmp * crashAmp;
                 }
                 else
                 {
@@ -481,7 +496,10 @@ public sealed class ButtKickerTactileSynthesizer
             if (tuning.EnableSuspensionHaptics && turboKickEnv > 0.005f && boostKickShakerScale > 0.005f && hScale > 0.001f)
             {
                 float turboAmp = turboKickEnv * cfg.TurboKickGain * boostKickShakerScale * hScale;
-                AddSymmetricOrWeighted(isSingleUnderSeat, turboAmp, frontWeight: 0.45f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
+                if (isSingleUnderSeat)
+                    monoTransSqSum += turboAmp * turboAmp;
+                else
+                    AddWeighted(turboAmp, frontWeight: 0.45f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
                 activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
             }
 
@@ -490,7 +508,10 @@ public sealed class ButtKickerTactileSynthesizer
             if (tuning.EnableSuspensionHaptics && tuning.EnableBoostGearKick && shiftEnv > 0.005f && weaponShakerScale > 0.005f && hScale > 0.001f)
             {
                 float shiftAmp = shiftEnv * cfg.GearShiftGain * weaponShakerScale * hScale;
-                AddSymmetricOrWeighted(isSingleUnderSeat, shiftAmp, frontWeight: 0.35f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
+                if (isSingleUnderSeat)
+                    monoTransSqSum += shiftAmp * shiftAmp;
+                else
+                    AddWeighted(shiftAmp, frontWeight: 0.35f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
                 activeEffects |= ActiveOutputEffects.ButtKickerGunShaker;
             }
         }
@@ -509,10 +530,7 @@ public sealed class ButtKickerTactileSynthesizer
                     float gunAmp = gunEnv * cfg.PrimaryGunGain * weaponShakerScale * hScale;
                     if (isSingleUnderSeat)
                     {
-                        suspFL += gunAmp;
-                        suspFR += gunAmp;
-                        suspRL += gunAmp;
-                        suspRR += gunAmp;
+                        monoTransSqSum += gunAmp * gunAmp;
                     }
                     else
                     {
@@ -543,7 +561,10 @@ public sealed class ButtKickerTactileSynthesizer
                 if (tuning.EnableSuspensionHaptics)
                 {
                     float missileAmp = missileEnv * cfg.MissileLaunchGain * missileShakerScale * hScale;
-                    AddSymmetricOrWeighted(isSingleUnderSeat, missileAmp, frontWeight: 1.00f, rearWeight: 0.88f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
+                    if (isSingleUnderSeat)
+                        monoTransSqSum += missileAmp * missileAmp;
+                    else
+                        AddWeighted(missileAmp, frontWeight: 1.00f, rearWeight: 0.88f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
                 }
                 if (tuning.EnableSuspensionHaptics || tuning.EnableWeaponAbsHaptics)
                     activeEffects |= ActiveOutputEffects.ButtKickerMissileShaker;
@@ -552,16 +573,18 @@ public sealed class ButtKickerTactileSynthesizer
             // 5h. Flight Afterburner Kick (34 Hz damped impulse) + Afterburner Sustain (52 Hz smooth wave) + Drift / High-G Buffet (48 Hz smooth wave)
             if (tuning.EnableSuspensionHaptics && hScale > 0.001f)
             {
-                float kickAmp = turboKickEnv * cfg.TurboKickGain * boostKickShakerScale;
+                float kickAmp = turboKickEnv * cfg.TurboKickGain * boostKickShakerScale * hScale;
 
+                // Crossfade Sustain smoothly out of the ignition Kick so Phase 1 and Phase 2 never double-stack!
+                float kickHandoffAtten = 1.0f - 0.75f * turboKickEnv;
                 float abWave = 0.55f + 0.45f * MathF.Sin(_afterburnerPhase);
                 float abSustainAmp = input.BoostSustainSmooth > 0.02f && boostSustainShakerScale > 0.005f
-                    ? input.BoostSustainSmooth * cfg.AfterburnerSustainGain * abWave * boostSustainShakerScale * bgDuckFactor
+                    ? input.BoostSustainSmooth * kickHandoffAtten * cfg.AfterburnerSustainGain * abWave * boostSustainShakerScale * hScale
                     : 0f;
 
                 float driftWave = 0.50f + 0.50f * MathF.Sin(_driftPhase);
-                float driftAmp = _driftSmooth * cfg.DriftBuffetGain * driftWave * driftBuffetScale;
-                float buffetAmp = _jetBuffetSmooth * cfg.DriftBuffetGain * driftWave * driftBuffetScale;
+                float driftAmp = _driftSmooth * cfg.DriftBuffetGain * driftWave * driftBuffetScale * hScale;
+                float buffetAmp = _jetBuffetSmooth * cfg.DriftBuffetGain * driftWave * driftBuffetScale * hScale;
 
                 if (kickAmp > 0.005f)
                     activeEffects |= ActiveOutputEffects.ButtKickerBoostShaker;
@@ -570,20 +593,21 @@ public sealed class ButtKickerTactileSynthesizer
                 if ((_driftSmooth > 0.01f || _jetBuffetSmooth > 0.01f) && driftBuffetScale > 0.005f)
                     activeEffects |= ActiveOutputEffects.ButtKickerDriftSkid;
 
-                float totalFlight = (kickAmp + abSustainAmp + driftAmp + buffetAmp) * hScale;
                 if (isSingleUnderSeat)
                 {
-                    suspFL += totalFlight;
-                    suspFR += totalFlight;
-                    suspRL += totalFlight;
-                    suspRR += totalFlight;
+                    monoTransSqSum += kickAmp * kickAmp;
+                    monoBgSqSum += abSustainAmp * abSustainAmp;
+                    monoSurfaceSqSum += driftAmp * driftAmp;
+                    monoSurfaceSqSum += buffetAmp * buffetAmp;
                 }
                 else
                 {
-                    suspFL += (buffetAmp * 0.50f + abSustainAmp * 0.45f) * hScale;
-                    suspFR += (buffetAmp * 0.50f + abSustainAmp * 0.45f) * hScale;
-                    suspRL += totalFlight;
-                    suspRR += totalFlight;
+                    float abDucked = abSustainAmp * bgDuckFactor;
+                    float totalRear = kickAmp + abDucked + driftAmp + buffetAmp;
+                    suspFL += buffetAmp * 0.50f + abDucked * 0.45f;
+                    suspFR += buffetAmp * 0.50f + abDucked * 0.45f;
+                    suspRL += totalRear;
+                    suspRR += totalRear;
                 }
             }
         }
@@ -596,10 +620,7 @@ public sealed class ButtKickerTactileSynthesizer
                 float hitAmp = hitEnv * cfg.HitImpactGain * hitBkStr * hScale;
                 if (isSingleUnderSeat)
                 {
-                    suspFL += hitAmp;
-                    suspFR += hitAmp;
-                    suspRL += hitAmp;
-                    suspRR += hitAmp;
+                    monoTransSqSum += hitAmp * hitAmp;
                 }
                 else
                 {
@@ -625,8 +646,11 @@ public sealed class ButtKickerTactileSynthesizer
             float baseGain = isRacing
                 ? ClampFinite(cfg.EngineRpmGainRacing, 0f, 1.5f, 0.42f)
                 : ClampFinite(cfg.EngineRpmGainFlight, 0f, 1.5f, 0.36f);
-            float bkEngineAmp = input.EngineRpmScale * input.EngineRumbleSmooth * rpmScale * baseGain * hScale * engineWave * bgDuckFactor;
-            AddSymmetricOrWeighted(isSingleUnderSeat, bkEngineAmp, frontWeight: 0.55f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
+            float bkEngineAmp = input.EngineRpmScale * input.EngineRumbleSmooth * rpmScale * baseGain * hScale * engineWave;
+            if (isSingleUnderSeat)
+                monoBgSqSum += bkEngineAmp * bkEngineAmp;
+            else
+                AddWeighted(bkEngineAmp * bgDuckFactor, frontWeight: 0.55f, rearWeight: 1.00f, ref suspFL, ref suspFR, ref suspRL, ref suspRR);
             activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
 
             if (isRacing && input.DisplayRpm > 50f)
@@ -642,6 +666,16 @@ public sealed class ButtKickerTactileSynthesizer
             // LOW-NEW-3 fix: if raw.EngineRpm drops to 0 one tick before pause flips, preserve smooth displayRpm decay
             simHubRpmOut = System.Math.Clamp(input.DisplayRpm, 0f, input.DisplayRpmMax * 0.88f);
             activeEffects |= ActiveOutputEffects.ButtKickerEngineRpm;
+        }
+
+        if (isSingleUnderSeat)
+        {
+            float duckedBgSq = monoBgSqSum * bgDuckFactor * bgDuckFactor;
+            float monoCombined = MathF.Sqrt(duckedBgSq + monoSurfaceSqSum) + MathF.Sqrt(monoTransSqSum);
+            suspFL = monoCombined;
+            suspFR = monoCombined;
+            suspRL = monoCombined;
+            suspRR = monoCombined;
         }
 
         // ── 8. Master Soft Limiter (Normalized [0.0, 1.0], configurable ceiling default 0.85) ──
@@ -673,8 +707,7 @@ public sealed class ButtKickerTactileSynthesizer
     private static float ClampFinite(float value, float min, float max, float fallback)
         => float.IsFinite(value) ? System.Math.Clamp(value, min, max) : fallback;
 
-    private static void AddSymmetricOrWeighted(
-        bool isSingleUnderSeat,
+    private static void AddWeighted(
         float amp,
         float frontWeight,
         float rearWeight,
@@ -683,20 +716,10 @@ public sealed class ButtKickerTactileSynthesizer
         ref float rl,
         ref float rr)
     {
-        if (isSingleUnderSeat)
-        {
-            fl += amp;
-            fr += amp;
-            rl += amp;
-            rr += amp;
-        }
-        else
-        {
-            fl += amp * frontWeight;
-            fr += amp * frontWeight;
-            rl += amp * rearWeight;
-            rr += amp * rearWeight;
-        }
+        fl += amp * frontWeight;
+        fr += amp * frontWeight;
+        rl += amp * rearWeight;
+        rr += amp * rearWeight;
     }
 
     private static float StepSmoothEnvelope(float current, float target, float attackSec, float releaseSec, float dt)
