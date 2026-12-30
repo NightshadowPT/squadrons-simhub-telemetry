@@ -285,6 +285,41 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Wheel Steering Feel (Racing & Bikes only — saved per game) -->
+                        <Border Style="{StaticResource InsetWell}" Margin="0,0,0,8"
+                                Visibility="{Binding ShowRacingControls, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="WHEEL STEERING FEEL (270°–900° LOCK SCALE &amp; REVERSAL WEIGHT TRANSFER)"
+                                           FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrightBrush}" Margin="0,0,0,6"/>
+                                <UniformGrid Columns="2">
+                                    <StackPanel Margin="0,0,8,0">
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Right" Style="{StaticResource NumericResetPill}"
+                                                    behaviors:InputSafetyBehaviors.ResetTargetSlider="{Binding ElementName=SliderWheelGain}"
+                                                    behaviors:InputSafetyBehaviors.DefaultValue="1.65">
+                                                <TextBlock Text="{Binding Config.Hotas.WheelSteeringGain, StringFormat='{}{0:F2}x'}" FontFamily="{StaticResource MonoFont}" FontSize="11" HorizontalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="Steering Lock Gain" Style="{StaticResource MutedLabel}"
+                                                       ToolTip="Boosts side-to-side cornering tilt for 270° arcade turns or 540°–900° direct-drive wheel bases (higher = more roll per degree of wheel turn)."/>
+                                        </DockPanel>
+                                        <Slider x:Name="SliderWheelGain" Minimum="0.50" Maximum="3.50" SmallChange="0.05" LargeChange="0.15" Value="{Binding Config.Hotas.WheelSteeringGain}"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="8,0,0,0">
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Right" Style="{StaticResource NumericResetPill}"
+                                                    behaviors:InputSafetyBehaviors.ResetTargetSlider="{Binding ElementName=SliderSteerSoftness}"
+                                                    behaviors:InputSafetyBehaviors.DefaultValue="0.45">
+                                                <TextBlock Text="{Binding Config.Hotas.SteeringReversalSmoothness, StringFormat='{}{0:P0}'}" FontFamily="{StaticResource MonoFont}" FontSize="11" HorizontalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="Direction-Change Softness" Style="{StaticResource MutedLabel}"
+                                                       ToolTip="Critically-damped 2nd-order chassis weight-transfer damper that softens abrupt left/right reversals with zero bounce."/>
+                                        </DockPanel>
+                                        <Slider x:Name="SliderSteerSoftness" Minimum="0.0" Maximum="1.0" SmallChange="0.05" LargeChange="0.10" Value="{Binding Config.Hotas.SteeringReversalSmoothness}"/>
+                                    </StackPanel>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Deadzone & Axis Slots -->
                         <UniformGrid Columns="3" Margin="0,0,0,8">
                             <StackPanel Margin="0,0,8,6">

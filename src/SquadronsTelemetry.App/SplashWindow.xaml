@@ -76,7 +76,7 @@
                 <!-- Dynamic live application version aligned cleanly beneath the loading bar -->
                 <TextBlock x:Name="SplashVersionText"
                            Canvas.Left="542" Canvas.Top="839" Width="516"
-                           Text="v2.25.0-alpha.14"
+                           Text="v2.25.0-alpha.15"
                            FontFamily="pack://application:,,,/Assets/Fonts/#Share Tech Mono"
                            FontSize="19"
                            Foreground="#FFA500"

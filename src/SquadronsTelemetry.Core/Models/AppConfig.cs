@@ -451,6 +451,8 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     private bool _useDirectStickCueing = true;
     private float _stickResponsiveness = 0.85f;
     private float _shipInertia = 0.55f;
+    private float _wheelSteeringGain = 1.65f;
+    private float _steeringReversalSmoothness = 0.45f;
 
     // Axis slots: 0=X, 1=Y, 2=Z, 3=R(Rz), 4=U, 5=V
     private int _pitchAxis = 1;
@@ -527,6 +529,18 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     /// Makes the ship take a brief realistic moment to start turning, accelerate in the stick direction, and smoothly counter-thrust when reversing direction.
     /// </summary>
     public float ShipInertia { get => _shipInertia; set => SetField(ref _shipInertia, value); }
+
+    /// <summary>
+    /// Racing wheel steering lock gain (0.50x..3.50x, default 1.65x). Scales raw wheel deflection smoothly via tanh
+    /// so 270° arcade turns (even on 540°–900° direct-drive wheel bases) deliver full, rich side-to-side roll and sway.
+    /// </summary>
+    public float WheelSteeringGain { get => _wheelSteeringGain; set => SetField(ref _wheelSteeringGain, value); }
+
+    /// <summary>
+    /// Critically-damped 2nd-order chassis weight-transfer softness (0.0 = crisp arcade, 0.45 = balanced default, 1.0 = plush GT suspension).
+    /// Softens left-to-right steering direction reversals with zero bounce or overshoot.
+    /// </summary>
+    public float SteeringReversalSmoothness { get => _steeringReversalSmoothness; set => SetField(ref _steeringReversalSmoothness, value); }
 
     public int PitchAxis { get => _pitchAxis; set => SetField(ref _pitchAxis, value); }
     public int RollAxis { get => _rollAxis; set => SetField(ref _rollAxis, value); }
@@ -773,6 +787,8 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         _useDirectStickCueing = _useDirectStickCueing,
         _stickResponsiveness = _stickResponsiveness,
         _shipInertia = _shipInertia,
+        _wheelSteeringGain = _wheelSteeringGain,
+        _steeringReversalSmoothness = _steeringReversalSmoothness,
         _pitchAxis = _pitchAxis,
         _rollAxis = _rollAxis,
         _yawAxis = _yawAxis,
@@ -821,6 +837,8 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
         UseDirectStickCueing = source.UseDirectStickCueing;
         StickResponsiveness = source.StickResponsiveness;
         ShipInertia = source.ShipInertia;
+        WheelSteeringGain = source.WheelSteeringGain;
+        SteeringReversalSmoothness = source.SteeringReversalSmoothness;
         PitchAxis = source.PitchAxis;
         RollAxis = source.RollAxis;
         YawAxis = source.YawAxis;
@@ -2330,6 +2348,8 @@ public sealed class AppConfig
         h.Deadzone = ClampFinite(h.Deadzone, 0f, 0.45f, 0.05f);
         h.StickResponsiveness = ClampFinite(h.StickResponsiveness, 0.2f, 1.0f, 0.85f);
         h.ShipInertia = ClampFinite(h.ShipInertia, 0f, 1.0f, 0.55f);
+        h.WheelSteeringGain = ClampFinite(h.WheelSteeringGain, 0.50f, 3.50f, 1.65f);
+        h.SteeringReversalSmoothness = ClampFinite(h.SteeringReversalSmoothness, 0f, 1.0f, 0.45f);
     }
 
     public static AppConfig Load(string path)

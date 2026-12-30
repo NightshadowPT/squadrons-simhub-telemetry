@@ -1613,7 +1613,8 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.Equal(0f, flat.LocalSwayMs2, 3);
         Assert.Equal(0f, flat.PitchDegrees, 3);
 
-        // 2. Turning a 900-deg Simagic wheel ~90 deg right (Roll = 0.25) with zero gas (desk test) -> unmistakable Roll & Sway!
+        // 2. Turning a 900-deg Simagic wheel ~90 deg right (Roll = 0.25) with zero gas (desk test):
+        //    First frame must ramp smoothly (no abrupt instant snap!), and sustained turn delivers unmistakable Roll & Sway!
         var deskSteer = new FlightModelTelemetrySource(
             new StaticFlightInputProvider(new FlightControlInput
             {
@@ -1626,10 +1627,56 @@ public sealed class MameMultiGenreScalabilityTests
             () => bindings,
             () => outRunProfile);
         deskSteer.Start();
-        TelemetryFrame steered = deskSteer.Sample(1f / 60f);
-        Assert.True(MathF.Abs(steered.RollDegrees) > 2.0f, $"Expected immediate desk-test steering roll (>2 deg), got {steered.RollDegrees:F2} deg");
-        Assert.True(MathF.Abs(steered.LocalSwayMs2) > 2.0f, $"Expected immediate desk-test steering sway (>2 m/s^2), got {steered.LocalSwayMs2:F2} m/s^2");
+        TelemetryFrame firstFrame = deskSteer.Sample(1f / 60f);
+        Assert.True(MathF.Abs(firstFrame.RollDegrees) < 1.5f, $"First frame should ramp smoothly without snapping, got {firstFrame.RollDegrees:F2} deg");
+
+        TelemetryFrame steered = firstFrame;
+        for (int i = 0; i < 20; i++)
+            steered = deskSteer.Sample(1f / 60f);
+        Assert.True(MathF.Abs(steered.RollDegrees) > 2.5f, $"Expected clear desk-test steering roll (>2.5 deg), got {steered.RollDegrees:F2} deg");
+        Assert.True(MathF.Abs(steered.LocalSwayMs2) > 2.0f, $"Expected clear desk-test steering sway (>2 m/s^2), got {steered.LocalSwayMs2:F2} m/s^2");
         AssertAllFinite(steered);
+    }
+
+    [Fact]
+    public void RacingSteeringConditioner_SmoothZeroCrossing_270DegGainAndZeroOvershootReversal()
+    {
+        // 1. Finite, gentle zero-crossing slope (no infinite-slope Pow(0.58) snap near center!)
+        float nearZero = RacingSteeringConditioner.ApplySteeringCurve(0.05f, 1.65f);
+        Assert.InRange(nearZero, 0.08f, 0.13f);
+
+        // 2. Increasing WheelSteeringGain scales a 270-deg turn on a 900-deg wheel (raw = 0.30) cleanly toward full cornering authority
+        float defaultTurn = RacingSteeringConditioner.ApplySteeringCurve(0.30f, 1.65f);
+        float boostedTurn = RacingSteeringConditioner.ApplySteeringCurve(0.30f, 2.80f);
+        Assert.True(boostedTurn > defaultTurn + 0.15f && boostedTurn <= 1.0f,
+            $"Higher WheelSteeringGain must boost 270-deg turn authority (default={defaultTurn:F3}, boosted={boostedTurn:F3}).");
+
+        // 3. Critically-damped 2nd-order reversal damper: flipping -1.0 -> +1.0 must never overshoot +1.0,
+        //    and higher SteeringReversalSmoothness produces a measurably softer peak reversal rate!
+        float MeasurePeakReversalRate(float smoothness, out float maxVal)
+        {
+            var cond = new RacingSteeringConditioner();
+            cond.Reset(-1.0f);
+            float prev = cond.Current;
+            float peakRate = 0f;
+            maxVal = -1f;
+            for (int i = 0; i < 120; i++)
+            {
+                float cur = cond.Step(1.0f, smoothness, 0.01f);
+                peakRate = MathF.Max(peakRate, MathF.Abs(cur - prev) / 0.01f);
+                maxVal = MathF.Max(maxVal, cur);
+                prev = cur;
+            }
+            return peakRate;
+        }
+
+        float crispRate = MeasurePeakReversalRate(0.0f, out float crispMax);
+        float defaultRate = MeasurePeakReversalRate(0.45f, out float defaultMax);
+        float plushRate = MeasurePeakReversalRate(0.90f, out float plushMax);
+
+        Assert.True(crispMax <= 1.0001f && defaultMax <= 1.0001f && plushMax <= 1.0001f, "Critically-damped reversal must have ZERO overshoot.");
+        Assert.True(defaultRate < crispRate * 0.80f, $"Default 45% softness ({defaultRate:F2}/s) must soften reversals vs 0% ({crispRate:F2}/s).");
+        Assert.True(plushRate < defaultRate * 0.70f, $"High 90% softness ({plushRate:F2}/s) must soften reversals further vs 45% ({defaultRate:F2}/s).");
     }
 
     private sealed class StaticFlightInputProvider : IFlightInputProvider
