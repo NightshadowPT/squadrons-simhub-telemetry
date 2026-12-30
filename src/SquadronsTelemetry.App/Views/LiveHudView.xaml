@@ -54,7 +54,7 @@
         </Border>
 
         <!-- ═══ OUTPUT GATE UTILITY BAR (Chiseled Dark Steel Controls & Mechanical Buttons) ═══ -->
-        <Border Grid.Row="1" Style="{StaticResource HudCard}" Padding="10,6" Margin="0,0,0,8">
+        <ContentControl Grid.Row="1" Style="{StaticResource HardwareBevelCard}" Padding="10,6" Margin="0,0,0,8">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -152,7 +152,7 @@
                     </Button.Style>
                 </Button>
             </Grid>
-        </Border>
+        </ContentControl>
 
         <!-- ═══ MAIN LIVE TELEMETRY DECK ═══════════════════════════════════════════ -->
         <Grid Grid.Row="2">
@@ -166,7 +166,7 @@
             <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
                 <StackPanel>
                     <!-- ATTITUDE & G-BALL -->
-                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,8" Padding="10,8">
+                    <ContentControl Style="{StaticResource HardwareBevelCard}" Margin="0,0,0,8" Padding="10,8">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,5">
                                 <TextBlock DockPanel.Dock="Right" Text="{Binding DashboardVehicleLabel}" Foreground="{StaticResource AccentAmberBrush}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="155" VerticalAlignment="Center"/>
@@ -200,10 +200,10 @@
                                 </Border>
                             </UniformGrid>
                         </StackPanel>
-                    </Border>
+                    </ContentControl>
 
                     <!-- PROPULSION, SPEED & LIVE CUES (Segmented Orange-to-Amber Bars + Mechanical Keycap Cues) -->
-                    <Border Style="{StaticResource HudCard}" Margin="0,0,0,8" Padding="10,8">
+                    <ContentControl Style="{StaticResource HardwareBevelCard}" Margin="0,0,0,8" Padding="10,8">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,5">
                                 <Border DockPanel.Dock="Right" Width="54" Height="8" CornerRadius="1" Background="{StaticResource HazardStripeSubtleBrush}" VerticalAlignment="Center"/>
@@ -226,13 +226,13 @@
                             <DockPanel Margin="0,2">
                                 <TextBlock Text="THROTTLE" Style="{StaticResource MutedLabel}" FontSize="10.5" Width="76"/>
                                 <TextBlock Text="{Binding ThrottlePct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="12" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
-                                <ProgressBar Style="{StaticResource SegmentedProgressBar}" Value="{Binding ThrottlePct, Mode=OneWay}" Maximum="100" VerticalAlignment="Center" Margin="6,0"/>
+                                <controls:SegmentedBarControl Value="{Binding ThrottlePct, Mode=OneWay}" Maximum="100" Height="12" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
 
                             <DockPanel Margin="0,3">
                                 <TextBlock Text="{Binding BoostBarLabel}" Style="{StaticResource MutedLabel}" FontSize="10.5" Width="76"/>
                                 <TextBlock Text="{Binding BoostOrSkidPct, StringFormat='{}{0:F0}%'}" Style="{StaticResource MonoValue}" FontSize="12" DockPanel.Dock="Right" Width="40" TextAlignment="Right"/>
-                                <ProgressBar Style="{StaticResource SegmentedProgressBar}" Value="{Binding BoostOrSkidPct, Mode=OneWay}" Maximum="100" VerticalAlignment="Center" Margin="6,0"/>
+                                <controls:SegmentedBarControl Value="{Binding BoostOrSkidPct, Mode=OneWay}" Maximum="100" Height="12" VerticalAlignment="Center" Margin="6,0"/>
                             </DockPanel>
 
                             <!-- Heavy Mechanical Keycap Indicator Switches: BOOST / DRIFT / GUNS / MISSILE / HIT! -->
@@ -369,10 +369,10 @@
                                 </Border>
                             </UniformGrid>
                         </StackPanel>
-                    </Border>
+                    </ContentControl>
 
                     <!-- BUTTKICKER / SHAKEIT MODULE -->
-                    <Border Style="{StaticResource HudCard}" Padding="10,8">
+                    <ContentControl Style="{StaticResource HardwareBevelCard}" Padding="10,8">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,5">
                                 <TextBlock DockPanel.Dock="Right" Text="{Binding ButtKickerLiveMixText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="6,0,0,0">
@@ -395,7 +395,7 @@
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding ShakerMonoPeakPct, StringFormat='{}{0:F0}%'}" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}" Margin="8,0,0,0"/>
                                     <TextBlock Text="UNDER-SEAT MONO (25–55 Hz)" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <ProgressBar Style="{StaticResource SegmentedProgressBar}" Value="{Binding ShakerMonoPeakPct, Mode=OneWay}" Maximum="100" Height="10"/>
+                                <controls:SegmentedBarControl Value="{Binding ShakerMonoPeakPct, Mode=OneWay}" Maximum="100" Height="11"/>
                             </StackPanel>
 
                             <UniformGrid Columns="2">
@@ -411,23 +411,23 @@
                                 </UniformGrid.Style>
                                 <StackPanel Margin="0,0,6,6">
                                     <TextBlock Text="{Binding ShakerFLLabel}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-                                    <ProgressBar Style="{StaticResource SegmentedProgressBar}" Value="{Binding ShakerFLPct, Mode=OneWay}" Maximum="100" Margin="0,3,0,0"/>
+                                    <controls:SegmentedBarControl Value="{Binding ShakerFLPct, Mode=OneWay}" Maximum="100" Height="11" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <StackPanel Margin="6,0,0,6">
                                     <TextBlock Text="{Binding ShakerFRLabel}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-                                    <ProgressBar Style="{StaticResource SegmentedProgressBar}" Value="{Binding ShakerFRPct, Mode=OneWay}" Maximum="100" Margin="0,3,0,0"/>
+                                    <controls:SegmentedBarControl Value="{Binding ShakerFRPct, Mode=OneWay}" Maximum="100" Height="11" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <StackPanel Margin="0,0,6,0">
                                     <TextBlock Text="{Binding ShakerRLLabel}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-                                    <ProgressBar Style="{StaticResource SegmentedProgressBar}" Value="{Binding ShakerRLPct, Mode=OneWay}" Maximum="100" Margin="0,3,0,0"/>
+                                    <controls:SegmentedBarControl Value="{Binding ShakerRLPct, Mode=OneWay}" Maximum="100" Height="11" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <StackPanel Margin="6,0,0,0">
                                     <TextBlock Text="{Binding ShakerRRLabel}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-                                    <ProgressBar Style="{StaticResource SegmentedProgressBar}" Value="{Binding ShakerRRPct, Mode=OneWay}" Maximum="100" Margin="0,3,0,0"/>
+                                    <controls:SegmentedBarControl Value="{Binding ShakerRRPct, Mode=OneWay}" Maximum="100" Height="11" Margin="0,3,0,0"/>
                                 </StackPanel>
                             </UniformGrid>
                         </StackPanel>
-                    </Border>
+                    </ContentControl>
                 </StackPanel>
             </ScrollViewer>
 
@@ -442,7 +442,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- 6DOF SEGMENTED LED INDICATOR STRIPS -->
-                <Border Grid.Row="0" Style="{StaticResource HudCard}" Margin="0,0,0,8" Padding="12,8">
+                <ContentControl Grid.Row="0" Style="{StaticResource HardwareBevelCard}" Margin="0,0,0,8" Padding="12,8">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -505,10 +505,10 @@
                             </DockPanel>
                         </StackPanel>
                     </Grid>
-                </Border>
+                </ContentControl>
 
                 <!-- CRT Oscilloscope 1: Linear Forces -->
-                <Border Grid.Row="1" Style="{StaticResource HudCard}" Margin="0,0,0,8" Padding="10,7">
+                <ContentControl Grid.Row="1" Style="{StaticResource HardwareBevelCard}" Margin="0,0,0,8" Padding="10,7">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -520,10 +520,10 @@
                         </DockPanel>
                         <controls:TelemetryWaveformControl x:Name="ForcesWaveform" Grid.Row="1" Mode="Forces" MinHeight="56"/>
                     </Grid>
-                </Border>
+                </ContentControl>
 
                 <!-- CRT Oscilloscope 2: Orientation Angles -->
-                <Border Grid.Row="2" Style="{StaticResource HudCard}" Margin="0,0,0,8" Padding="10,7">
+                <ContentControl Grid.Row="2" Style="{StaticResource HardwareBevelCard}" Margin="0,0,0,8" Padding="10,7">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -535,19 +535,19 @@
                         </DockPanel>
                         <controls:TelemetryWaveformControl x:Name="AnglesWaveform" Grid.Row="1" Mode="Angles" MinHeight="56"/>
                     </Grid>
-                </Border>
+                </ContentControl>
 
                 <!-- State-Aware Expandable Incoming Hook Monitor -->
-                <Border Grid.Row="3" Padding="10,6" Margin="0,0,0,0">
-                    <Border.Style>
-                        <Style TargetType="Border" BasedOn="{StaticResource HudCard}">
+                <ContentControl Grid.Row="3" Padding="10,6" Margin="0,0,0,0">
+                    <ContentControl.Style>
+                        <Style TargetType="ContentControl" BasedOn="{StaticResource HardwareBevelCard}">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsHookMonitorAttentionState}" Value="True">
                                     <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
-                    </Border.Style>
+                    </ContentControl.Style>
                     <StackPanel>
                         <!-- Always-visible 1-Line Hardware Hook Monitor Strip -->
                         <DockPanel>
@@ -663,11 +663,11 @@
                                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"/>
                         </StackPanel>
                     </StackPanel>
-                </Border>
+                </ContentControl>
 
                 <!-- Test Rig Controls (visible ONLY when Test Rig Mode is toggled ON) -->
-                <Border Grid.Row="4" Style="{StaticResource HudCard}" BorderBrush="{StaticResource AccentAmberBrush}" Margin="0,8,0,0"
-                        Visibility="{Binding IsTestRigMode, Converter={StaticResource BoolToVis}}">
+                <ContentControl Grid.Row="4" Style="{StaticResource HardwareBevelCard}" BorderBrush="{StaticResource AccentAmberBrush}" Margin="0,8,0,0"
+                                Visibility="{Binding IsTestRigMode, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,6">
                             <Button DockPanel.Dock="Right" Content="Exit Test Rig Mode" Command="{Binding ToggleTestRigModeCommand}" Padding="10,4" FontSize="12" Margin="10,0,0,0"/>
@@ -701,7 +701,7 @@
                             </StackPanel>
                         </UniformGrid>
                     </StackPanel>
-                </Border>
+                </ContentControl>
             </Grid>
         </Grid>
     </Grid>

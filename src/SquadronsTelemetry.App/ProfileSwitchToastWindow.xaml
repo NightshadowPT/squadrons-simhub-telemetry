@@ -114,7 +114,7 @@
 
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="MOTION FORGE"
-                                       FontFamily="Rajdhani, Chakra Petch, Bahnschrift SemiBold, Segoe UI"
+                                       FontFamily="pack://application:,,,/Assets/Fonts/#Chakra Petch"
                                        FontSize="11"
                                        FontWeight="Bold"
                                        Foreground="#FF5500"
@@ -129,8 +129,8 @@
                                     VerticalAlignment="Center">
                                 <TextBlock x:Name="SourceBadgeText"
                                            Text="AUTO-DETECT"
-                                           FontFamily="Share Tech Mono, JetBrains Mono, Consolas"
-                                           FontSize="9"
+                                           FontFamily="pack://application:,,,/Assets/Fonts/#Share Tech Mono"
+                                           FontSize="9.5"
                                            FontWeight="Bold"
                                            Foreground="#22C55E"/>
                             </Border>
@@ -150,7 +150,7 @@
                     <TextBlock Grid.Row="2"
                                x:Name="ProfileNameText"
                                Text="STAR WARS: Squadrons"
-                               FontFamily="Rajdhani, Chakra Petch, Bahnschrift SemiBold, Segoe UI"
+                               FontFamily="pack://application:,,,/Assets/Fonts/#Rajdhani"
                                FontSize="15"
                                FontWeight="Bold"
                                Foreground="#F4F6F8"
@@ -161,7 +161,7 @@
                     <TextBlock Grid.Row="3"
                                x:Name="DetailLineText"
                                Text="Detected running game  •  HOTAS / Gamepad Physics"
-                               FontFamily="Share Tech Mono, JetBrains Mono, Consolas"
+                               FontFamily="pack://application:,,,/Assets/Fonts/#Share Tech Mono"
                                FontSize="10"
                                Foreground="#8E9AA8"
                                TextTrimming="CharacterEllipsis"/>

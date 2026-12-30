@@ -164,7 +164,7 @@ public partial class ProfileSwitchToastWindow : Window
     {
         try
         {
-            var bmp = new BitmapImage(new Uri("pack://application:,,,/Assets/anvil_logo.png", UriKind.Absolute));
+            var bmp = new BitmapImage(new Uri("pack://application:,,,/Assets/motion_forge_app_icon_transparent.png", UriKind.Absolute));
             bmp.Freeze();
             LogoImage.Source = bmp;
             return;

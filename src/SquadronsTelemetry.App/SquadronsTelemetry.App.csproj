@@ -21,8 +21,9 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\AppIcon.ico" />
-    <Resource Include="Assets\anvil_logo.png" />
+    <Resource Include="Assets\motion_forge_app_icon_transparent.png" />
     <Resource Include="Assets\SplashScreen.png" />
+    <Resource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Assets\Audio\*.wav" CopyToOutputDirectory="PreserveNewest" />

@@ -170,32 +170,68 @@
         </DrawingBrush.Drawing>
     </DrawingBrush>
 
-    <!-- Typography -->
-    <FontFamily x:Key="DisplayFont">Rajdhani, Chakra Petch, Bahnschrift SemiBold, Segoe UI Semibold, Segoe UI</FontFamily>
-    <FontFamily x:Key="MonoFont">Share Tech Mono, JetBrains Mono, Cascadia Mono, Consolas, Courier New</FontFamily>
+    <!-- Bundled Local SIL OFL Industrial Fonts (Assets/Fonts/*.ttf) -->
+    <FontFamily x:Key="BrandDisplayFont">pack://application:,,,/Assets/Fonts/#Chakra Petch</FontFamily>
+    <FontFamily x:Key="DisplayFont">pack://application:,,,/Assets/Fonts/#Rajdhani</FontFamily>
+    <FontFamily x:Key="MonoFont">pack://application:,,,/Assets/Fonts/#Share Tech Mono, pack://application:,,,/Assets/Fonts/#JetBrains Mono, Consolas</FontFamily>
+    <FontFamily x:Key="CodeMonoFont">pack://application:,,,/Assets/Fonts/#JetBrains Mono, Consolas</FontFamily>
     <FontFamily x:Key="UiFont">Segoe UI, Inter</FontFamily>
 
-    <!-- Heavy Gunmetal Hardware Panel Card (2px Chiseled Steel Bevel, 4px Radius) -->
+    <!-- Heavy Gunmetal Hardware Panel Card (Exact #161A20 + 2px solid #272E3A + 4px radius) -->
     <Style x:Key="HudCard" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource HardwarePanelGradientBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource HardwareBevelBorderBrush}"/>
+        <Setter Property="Background" Value="{StaticResource BgPanelBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
         <Setter Property="BorderThickness" Value="2"/>
         <Setter Property="CornerRadius" Value="4"/>
         <Setter Property="Padding" Value="12"/>
+    </Style>
+
+    <!-- Exact CSS Spec Panel Bevel: 2px solid #272E3A + inset 1px 1px 0 #3E495B + inset -1px -1px 0 #0A0C0F -->
+    <Style x:Key="HardwareBevelCard" TargetType="ContentControl">
+        <Setter Property="Background" Value="{StaticResource BgPanelBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+        <Setter Property="BorderThickness" Value="2"/>
+        <Setter Property="Padding" Value="12"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContentControl">
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="4"
+                            SnapsToDevicePixels="True">
+                        <Grid>
+                            <!-- inset 1px 1px 0 #3E495B specular top-left bevel -->
+                            <Border BorderBrush="#3E495B"
+                                    BorderThickness="1,1,0,0"
+                                    CornerRadius="2"
+                                    IsHitTestVisible="False"/>
+                            <!-- inset -1px -1px 0 #0A0C0F bottom-right shadow -->
+                            <Border BorderBrush="#0A0C0F"
+                                    BorderThickness="0,0,1,1"
+                                    CornerRadius="2"
+                                    IsHitTestVisible="False"/>
+                            <ContentPresenter Margin="{TemplateBinding Padding}"/>
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <Style x:Key="InsetWell" TargetType="Border">
         <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="CornerRadius" Value="3"/>
         <Setter Property="Padding" Value="10,7"/>
     </Style>
 
     <Style x:Key="SectionHeader" TargetType="TextBlock">
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
         <Setter Property="FontFamily" Value="{StaticResource DisplayFont}"/>
-        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontSize" Value="13.5"/>
         <Setter Property="FontWeight" Value="Bold"/>
         <Setter Property="Margin" Value="0,0,0,7"/>
     </Style>

@@ -53,7 +53,7 @@ public sealed class BipolarMeterControl : FrameworkElement
 
     private static readonly Brush TrackBgBrush = new SolidColorBrush(Color.FromRgb(10, 12, 15));          // #0A0C0F
     private static readonly Pen TrackBorderPen = new(new SolidColorBrush(Color.FromRgb(39, 46, 58)), 1.0); // #272E3A
-    private static readonly Brush UnlitSegmentBrush = new SolidColorBrush(Color.FromRgb(27, 33, 42));      // Dim hardware LED cell
+    private static readonly Brush UnlitSegmentBrush = new SolidColorBrush(Color.FromRgb(31, 38, 49));      // #1F2631 unlit LED cell
     private static readonly Brush SpecularStripBrush = new SolidColorBrush(Color.FromArgb(65, 255, 255, 255));
     private static readonly Pen CenterNotchPen = new(new SolidColorBrush(Color.FromRgb(142, 154, 168)), 1.5); // #8E9AA8
 
@@ -68,7 +68,7 @@ public sealed class BipolarMeterControl : FrameworkElement
 
     public BipolarMeterControl()
     {
-        Height = 13;
+        Height = 14;
         SnapsToDevicePixels = true;
     }
 
@@ -79,16 +79,17 @@ public sealed class BipolarMeterControl : FrameworkElement
         if (w < 14 || h < 6)
             return;
 
-        dc.DrawRoundedRectangle(TrackBgBrush, TrackBorderPen, new Rect(0.5, 0.5, w - 1.0, h - 1.0), 2, 2);
+        // Sharp-cornered industrial recessed LED trough
+        dc.DrawRectangle(TrackBgBrush, TrackBorderPen, new Rect(0.5, 0.5, w - 1.0, h - 1.0));
 
         double maxAbs = MaxAbsValue > 0.0001 ? MaxAbsValue : 1.0;
         double norm = Math.Clamp(Value / maxAbs, -1.0, 1.0);
 
-        // Compute symmetrical segmented LED layout on left & right of center zero notch
+        // Symmetrical sharp-edged LED cells on left & right of center zero notch
         double midX = Math.Round(w * 0.5);
         double halfInnerW = Math.Max(0.0, midX - 4.0);
-        const double segPitch = 6.0;
-        const double segWidth = 4.0;
+        const double segPitch = 7.0;
+        const double segWidth = 5.0;
         int cellsPerSide = Math.Max(1, (int)(halfInnerW / segPitch));
         int litCells = (int)Math.Round(Math.Abs(norm) * cellsPerSide);
         if (Math.Abs(norm) > 0.015 && litCells == 0)
@@ -99,20 +100,18 @@ public sealed class BipolarMeterControl : FrameworkElement
         Brush primary = FillBrush;
         Brush peak = PeakFillBrush ?? primary;
 
-        // Draw left half (-1.0 .. 0) and right half (0 .. +1.0) LED cells
         for (int i = 0; i < cellsPerSide; i++)
         {
             double distFromCenter = 2.5 + i * segPitch;
             double frac = (double)(i + 1) / cellsPerSide;
-            Brush activeBrush = frac >= 0.65 ? peak : primary;
+            Brush activeBrush = frac >= 0.60 ? peak : primary;
 
             // Left segment (negative deflection)
             double lx = midX - distFromCenter - segWidth;
             bool leftLit = norm < 0.0 && i < litCells;
             if (lx >= 2.0)
             {
-                var rLeft = new Rect(lx, segY, segWidth, segH);
-                dc.DrawRectangle(leftLit ? activeBrush : UnlitSegmentBrush, null, rLeft);
+                dc.DrawRectangle(leftLit ? activeBrush : UnlitSegmentBrush, null, new Rect(lx, segY, segWidth, segH));
                 if (leftLit)
                     dc.DrawRectangle(SpecularStripBrush, null, new Rect(lx, segY, segWidth, 1.5));
             }
@@ -122,8 +121,7 @@ public sealed class BipolarMeterControl : FrameworkElement
             bool rightLit = norm > 0.0 && i < litCells;
             if (rx + segWidth <= w - 2.0)
             {
-                var rRight = new Rect(rx, segY, segWidth, segH);
-                dc.DrawRectangle(rightLit ? activeBrush : UnlitSegmentBrush, null, rRight);
+                dc.DrawRectangle(rightLit ? activeBrush : UnlitSegmentBrush, null, new Rect(rx, segY, segWidth, segH));
                 if (rightLit)
                     dc.DrawRectangle(SpecularStripBrush, null, new Rect(rx, segY, segWidth, 1.5));
             }

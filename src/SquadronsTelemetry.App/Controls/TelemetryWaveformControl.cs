@@ -41,7 +41,7 @@ public sealed class TelemetryWaveformControl : FrameworkElement
 
     private static readonly Brush LegendCyanBrush = new SolidColorBrush(Color.FromRgb(103, 214, 255));
     private static readonly Brush LegendScaleBrush = new SolidColorBrush(Color.FromRgb(142, 154, 168));
-    private static readonly Typeface MonoTypeface = new(new FontFamily("Share Tech Mono, JetBrains Mono, Consolas"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private static readonly Typeface MonoTypeface = new(new FontFamily(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Share Tech Mono"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
     static TelemetryWaveformControl()
     {

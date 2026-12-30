@@ -60,7 +60,7 @@ public sealed class ArtificialHorizonControl : FrameworkElement
     private static readonly Brush PillBgBrush = new SolidColorBrush(Color.FromRgb(14, 17, 20));
     private static readonly Brush TextBrush = new SolidColorBrush(Color.FromRgb(244, 246, 248));
     private static readonly Brush MutedScaleBrush = new SolidColorBrush(Color.FromRgb(142, 154, 168));
-    private static readonly Typeface MonoTypeface = new(new FontFamily("Share Tech Mono, JetBrains Mono, Consolas"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private static readonly Typeface MonoTypeface = new(new FontFamily(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Share Tech Mono"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
     static ArtificialHorizonControl()
     {

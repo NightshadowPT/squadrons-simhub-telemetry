@@ -883,9 +883,11 @@ public sealed class ControllersFfbAndStabilityTests
         Assert.Contains("PreventWheelHijack", themeXaml, StringComparison.Ordinal);
         Assert.DoesNotContain("EffectFlashStoryboard", themeXaml, StringComparison.Ordinal);
 
-        // 2. Brand lockup (anvil_logo.png + tagline), ISO 13850 latching E-STOP, Start Motion interlock, Cobalt Stop
+        // 2. Brand lockup (unmodified motion_forge_app_icon_transparent.png + bundled Chakra Petch / Share Tech Mono + tagline)
         Assert.Contains("UseLayoutRounding=\"True\"", mainXaml, StringComparison.Ordinal);
-        Assert.Contains("Assets/anvil_logo.png", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("Assets/motion_forge_app_icon_transparent.png", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("Assets/Fonts/#Chakra Petch", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("Assets/Fonts/#Share Tech Mono", themeXaml, StringComparison.Ordinal);
         Assert.Contains("FEEL EVERY GAME.", mainXaml, StringComparison.Ordinal);
         Assert.Contains("TELEMETRY &amp; MOTION SYNTHESIS ENGINE", mainXaml, StringComparison.Ordinal);
         Assert.Contains("Command=\"{Binding EngageEmergencyParkCommand}\"", mainXaml, StringComparison.Ordinal);

@@ -77,7 +77,7 @@
                 <TextBlock x:Name="SplashVersionText"
                            Canvas.Left="542" Canvas.Top="839" Width="516"
                            Text="v2.25.0-alpha.9"
-                           FontFamily="Share Tech Mono, JetBrains Mono, Consolas"
+                           FontFamily="pack://application:,,,/Assets/Fonts/#Share Tech Mono"
                            FontSize="19"
                            Foreground="#FFA500"
                            TextAlignment="Right"/>
