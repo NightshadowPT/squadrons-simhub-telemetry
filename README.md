@@ -1,14 +1,15 @@
-# Motion Forge (v2.25.0-alpha.8) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
+# Motion Forge (v2.25.0-alpha.9) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **Simagic Wheel & Pedals / MOZA AB9 DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, shifters, and game hooks into 6DOF motion, wheel/stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline** and a **Telemetry Output Gate**.
 
-### What's New in v2.25.0-alpha.8 (Branded Bottom-Right Auto-Switch Popup Notifications)
-- **Bottom-Right Profile-Switch Toast Popup**: Whenever Motion Forge automatically switches profiles — either by detecting a newly launched game directly or via the MAME Lua ROM bridge — a sleek, non-focus-stealing bottom-right desktop popup slides in featuring the high-DPI Motion Forge anvil logo, clear confirmation (`Motion Forge has been changed to profile: <Profile>`), source badge (`AUTO-DETECT` or `MAME DETECTED`), and a 4.5-second hover-to-pause auto-dismiss bar.
-- **Zero Focus Stealing & Focus-Assist Immune**: Uses Win32 `WS_EX_NOACTIVATE` + `SW_SHOWNOACTIVATE` + `WM_MOUSEACTIVATE -> MA_NOACTIVATE` so it floats peacefully above games and desktop without ever interrupting gameplay, minimizing fullscreen apps, or getting swallowed by Windows Focus Assist — and updates in-place cleanly when MAME refines a generic profile to a specific ROM.
-- **Configurable & Previewable**: Enabled by default (`Show bottom-right popup when profile switches automatically` in `Apps & Settings`) with a 1-click **`Test Popup`** preview button.
+### What's New in v2.25.0-alpha.9 (80s/90s Industrial Hardware Console UI Redesign)
+- **Industrial Hardware Console Frame & Brand Lockup**: Deep matte charcoal canvas (`#0E1114`), heavy brushed gunmetal panels (`#161A20`) with 2 px chiseled steel bevel borders (`#272E3A` / `#3E495B`), riveted command plates, transparent forged-anvil logo (`anvil_logo.png`), glowing molten orange **`FEEL EVERY GAME.`** tagline, backlit green **`START MOTION`** push-button, 45° hazard-striped **`SOFT E-STOP [F12]`** housing, and glowing circular status LEDs.
+- **Rack-Mount Sidebar & Hazard Utility Bars**: Riveted rack-mount left workspace rail with glowing `#FF5500` active accent bar & gradient, 45° hazard-trimmed SimHub action banner with recessed brushed-metal CTA, chiseled steel Output Gate dropdown, knurled hardware sliders, and mechanical **`TEST RIG MODE`** / **`PAUSE SYNC`** buttons.
+- **Bolted Attitude G-Ball, Segmented LED Gauges & CRT Oscilloscopes**: Bolted mechanical gyroscope bezel with external pitch scales & aviation horizon sphere, segmented orange-to-amber LED bars for `THROTTLE` / `BOOST CAP` / `BUTTKICKER`, segmented horizontal 6DOF LED indicator strips, heavy mechanical cue keycaps (`BOOST` / `DRIFT` / `GUNS` / `MISSILE` / `HIT!`), and dark CRT graticule oscilloscopes with subtle scanlines & glowing phosphor waves.
+- **Updated Tagline Splash Screen & SimHub Banner**: Integrated the new high-resolution tagline splash screen (with pixel-aligned animated molten-orange loading bar) and edge-to-edge 2:1 SimHub game banner.
 
 > **Direct Download (Ready-to-Run Windows x64 `MotionForge.exe` + All Game Hooks + ShakeIt Profile + Full Source):**
-> **[Download MotionForge.zip (v2.25.0-alpha.8)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.8/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
+> **[Download MotionForge.zip (v2.25.0-alpha.9)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.9/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
 > *(View [All GitHub Releases](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases))*
 
 ---

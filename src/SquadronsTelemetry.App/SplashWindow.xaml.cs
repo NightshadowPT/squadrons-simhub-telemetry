@@ -6,7 +6,7 @@ namespace SquadronsTelemetry.App;
 
 public partial class SplashWindow : Window
 {
-    private const double MaxBarWidth = 680.0;
+    private const double MaxBarWidth = 512.0;
 
     public SplashWindow()
     {
@@ -32,7 +32,7 @@ public partial class SplashWindow : Window
         else
         {
             var v = asm.GetName().Version;
-            SplashVersionText.Text = v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.7";
+            SplashVersionText.Text = v != null ? $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "v2.25.0-alpha.9";
         }
 
         Loaded += (_, _) => StartLoadingAnimations();
@@ -41,7 +41,7 @@ public partial class SplashWindow : Window
     private void StartLoadingAnimations()
     {
         // Continuous glowing shimmer sweep across the filled bar
-        var shimmerAnim = new DoubleAnimation(-160, MaxBarWidth + 50, TimeSpan.FromMilliseconds(950))
+        var shimmerAnim = new DoubleAnimation(-140, MaxBarWidth + 50, TimeSpan.FromMilliseconds(950))
         {
             RepeatBehavior = RepeatBehavior.Forever
         };

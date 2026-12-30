@@ -5,8 +5,9 @@ using System.Windows.Media;
 namespace SquadronsTelemetry.App.Controls;
 
 /// <summary>
-/// High-FPS vector Starfighter Artificial Horizon (Attitude Indicator) showing live Pitch ladder,
-/// Roll bank arc, Yaw compass heading, and dynamic Sway/Heave G-vector reticle.
+/// High-FPS industrial cockpit Artificial Horizon &amp; G-Ball framed inside a bolted gunmetal
+/// mechanical bezel with external vertical pitch scales, recessed HDG readout, aviation gradient
+/// sphere, glowing cyan horizon, molten orange aircraft reticle, and dynamic Sway/Heave G-dot.
 /// </summary>
 public sealed class ArtificialHorizonControl : FrameworkElement
 {
@@ -36,112 +37,220 @@ public sealed class ArtificialHorizonControl : FrameworkElement
     public double SwayG { get => (double)GetValue(SwayGProperty); set => SetValue(SwayGProperty, value); }
     public double HeaveG { get => (double)GetValue(HeaveGProperty); set => SetValue(HeaveGProperty, value); }
 
-    private static readonly Brush SkyBrush = new SolidColorBrush(Color.FromRgb(18, 33, 48));
-    private static readonly Brush GroundBrush = new SolidColorBrush(Color.FromRgb(30, 22, 18));
-    private static readonly Brush FrameBgBrush = new SolidColorBrush(Color.FromRgb(14, 18, 25)); // #0E1219 BgInset
-    private static readonly Pen HorizonPen = new(new SolidColorBrush(Color.FromRgb(56, 189, 248)), 2.0);
-    private static readonly Pen PitchLadderPen = new(new SolidColorBrush(Color.FromArgb(185, 154, 168, 188)), 1.2);
-    private static readonly Pen RingPen = new(new SolidColorBrush(Color.FromRgb(64, 80, 102)), 2.0);
-    private static readonly Pen ReticlePen = new(new SolidColorBrush(Color.FromRgb(249, 115, 22)), 2.4); // #F97316 BrandEmber
-    private static readonly Brush GDotBrush = new SolidColorBrush(Color.FromRgb(74, 222, 128)); // #4ADE80
-    private static readonly Brush TextBrush = new SolidColorBrush(Color.FromRgb(230, 237, 246)); // #E6EDF6
-    private static readonly Typeface MonoTypeface = new("Consolas");
+    private static readonly Brush FrameBgBrush = new SolidColorBrush(Color.FromRgb(10, 12, 15));         // #0A0C0F
+    private static readonly Pen FrameBorderPen = new(new SolidColorBrush(Color.FromRgb(39, 46, 58)), 1.2); // #272E3A
+    private static readonly Brush HousingPlateBrush;
+    private static readonly Pen HousingBevelPen = new(new SolidColorBrush(Color.FromRgb(62, 73, 91)), 1.5); // #3E495B
+    private static readonly Brush RivetFillBrush = new SolidColorBrush(Color.FromRgb(52, 62, 78));
+    private static readonly Pen RivetBorderPen = new(new SolidColorBrush(Color.FromRgb(14, 17, 20)), 1.0);
+    private static readonly Brush SkyBrush;
+    private static readonly Brush GroundBrush;
+    private static readonly Brush GlassVignetteBrush;
+    private static readonly Pen HorizonGlowPen = new(new SolidColorBrush(Color.FromArgb(95, 56, 189, 248)), 4.5);
+    private static readonly Pen HorizonPen = new(new SolidColorBrush(Color.FromRgb(103, 214, 255)), 2.0);
+    private static readonly Pen PitchLadderPen = new(new SolidColorBrush(Color.FromArgb(205, 224, 232, 240)), 1.15);
+    private static readonly Pen ScaleTickPen = new(new SolidColorBrush(Color.FromRgb(110, 124, 142)), 1.1);
+    private static readonly Pen OrangeZeroTickPen = new(new SolidColorBrush(Color.FromRgb(255, 85, 0)), 2.0);
+    private static readonly Pen BezelOuterPen = new(new SolidColorBrush(Color.FromRgb(62, 73, 91)), 3.2);
+    private static readonly Pen BezelInnerPen = new(new SolidColorBrush(Color.FromRgb(22, 26, 32)), 2.0);
+    private static readonly Pen ReticleGlowPen = new(new SolidColorBrush(Color.FromArgb(110, 255, 85, 0)), 5.0);
+    private static readonly Pen ReticlePen = new(new SolidColorBrush(Color.FromRgb(255, 115, 20)), 2.2);
+    private static readonly Brush GDotGlowBrush = new SolidColorBrush(Color.FromArgb(110, 255, 165, 0));
+    private static readonly Brush GDotBrush = new SolidColorBrush(Color.FromRgb(255, 180, 40));
+    private static readonly Brush PillBgBrush = new SolidColorBrush(Color.FromRgb(14, 17, 20));
+    private static readonly Brush TextBrush = new SolidColorBrush(Color.FromRgb(244, 246, 248));
+    private static readonly Brush MutedScaleBrush = new SolidColorBrush(Color.FromRgb(142, 154, 168));
+    private static readonly Typeface MonoTypeface = new(new FontFamily("Share Tech Mono, JetBrains Mono, Consolas"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
     static ArtificialHorizonControl()
     {
+        HousingPlateBrush = new LinearGradientBrush(
+            Color.FromRgb(38, 45, 56),
+            Color.FromRgb(20, 24, 31),
+            new Point(0, 0), new Point(1, 1));
+        SkyBrush = new LinearGradientBrush(
+            Color.FromRgb(24, 52, 82),
+            Color.FromRgb(74, 134, 176),
+            new Point(0.5, 0), new Point(0.5, 1));
+        GroundBrush = new LinearGradientBrush(
+            Color.FromRgb(138, 78, 22),
+            Color.FromRgb(42, 22, 10),
+            new Point(0.5, 0), new Point(0.5, 1));
+        GlassVignetteBrush = new RadialGradientBrush
+        {
+            Center = new Point(0.5, 0.45),
+            GradientOrigin = new Point(0.45, 0.35),
+            RadiusX = 0.52,
+            RadiusY = 0.52,
+            GradientStops =
+            {
+                new GradientStop(Color.FromArgb(24, 255, 255, 255), 0.0),
+                new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.65),
+                new GradientStop(Color.FromArgb(165, 6, 8, 12), 1.0)
+            }
+        };
+
+        FrameBgBrush.Freeze();
+        FrameBorderPen.Freeze();
+        HousingPlateBrush.Freeze();
+        HousingBevelPen.Freeze();
+        RivetFillBrush.Freeze();
+        RivetBorderPen.Freeze();
         SkyBrush.Freeze();
         GroundBrush.Freeze();
-        FrameBgBrush.Freeze();
+        GlassVignetteBrush.Freeze();
+        HorizonGlowPen.Freeze();
         HorizonPen.Freeze();
         PitchLadderPen.Freeze();
-        RingPen.Freeze();
+        ScaleTickPen.Freeze();
+        OrangeZeroTickPen.Freeze();
+        BezelOuterPen.Freeze();
+        BezelInnerPen.Freeze();
+        ReticleGlowPen.Freeze();
         ReticlePen.Freeze();
+        GDotGlowBrush.Freeze();
         GDotBrush.Freeze();
+        PillBgBrush.Freeze();
         TextBrush.Freeze();
+        MutedScaleBrush.Freeze();
     }
 
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth;
         double h = ActualHeight;
-        if (w < 40 || h < 52)
+        if (w < 60 || h < 64)
             return;
 
-        // Reserve top 26 px cleanly for the HDG pill so the 0 deg bank tick on the bezel is NEVER obscured
-        const double headerReserve = 26.0;
-        double availH = Math.Max(40.0, h - headerReserve - 6.0);
-        double size = Math.Min(w - 16.0, availH);
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+
+        // Recessed instrument cavity background
+        dc.DrawRoundedRectangle(FrameBgBrush, FrameBorderPen, new Rect(0.5, 0.5, w - 1, h - 1), 4, 4);
+
+        const double headerReserve = 24.0;
+        double availH = Math.Max(44.0, h - headerReserve - 8.0);
+        double size = Math.Min(w - 92.0, availH);
+        if (size < 44.0)
+            size = Math.Min(w - 16.0, availH);
         double radius = size * 0.5;
         var center = new Point(w * 0.5, headerReserve + radius + 3.0);
 
-        dc.DrawRoundedRectangle(FrameBgBrush, null, new Rect(0, 0, w, h), 6, 6);
+        // Bolted octagonal/chamfered dark mechanical housing behind circular bezel
+        double plateHalf = radius + 8.0;
+        var plateRect = new Rect(center.X - plateHalf, center.Y - plateHalf, plateHalf * 2, plateHalf * 2);
+        dc.DrawRoundedRectangle(HousingPlateBrush, HousingBevelPen, plateRect, 10, 10);
 
-        // Heading pill centered cleanly above the circular bezel
+        // 4 Corner Hex Bolts on mechanical bezel housing
+        double boltInset = 6.5;
+        Point[] bolts =
+        [
+            new(plateRect.Left + boltInset, plateRect.Top + boltInset),
+            new(plateRect.Right - boltInset, plateRect.Top + boltInset),
+            new(plateRect.Left + boltInset, plateRect.Bottom - boltInset),
+            new(plateRect.Right - boltInset, plateRect.Bottom - boltInset)
+        ];
+        foreach (Point b in bolts)
+        {
+            dc.DrawEllipse(RivetFillBrush, RivetBorderPen, b, 3.3, 3.3);
+            dc.DrawLine(RivetBorderPen, new Point(b.X - 1.6, b.Y - 1.2), new Point(b.X + 1.6, b.Y + 1.2));
+        }
+
+        // External Left & Right Vertical Pitch Scale Rails (30, 20, 10, 0, -10, -20)
+        if (w >= size + 84.0)
+        {
+            double leftRailX = plateRect.Left - 10.0;
+            double rightRailX = plateRect.Right + 10.0;
+            double scaleSpan = radius * 0.84;
+            dc.DrawLine(ScaleTickPen, new Point(leftRailX, center.Y - scaleSpan), new Point(leftRailX, center.Y + scaleSpan));
+            dc.DrawLine(ScaleTickPen, new Point(rightRailX, center.Y - scaleSpan), new Point(rightRailX, center.Y + scaleSpan));
+
+            int[] scaleVals = [30, 20, 10, 0, -10, -20];
+            foreach (int sv in scaleVals)
+            {
+                double frac = (sv - 5.0) / 25.0; // spreads 30..-20 evenly across the rail
+                double ty = center.Y - frac * (scaleSpan * 0.92);
+                Pen tickPen = sv == 0 ? OrangeZeroTickPen : ScaleTickPen;
+                double tickLen = sv == 0 ? 7.0 : 4.5;
+
+                dc.DrawLine(tickPen, new Point(leftRailX - tickLen, ty), new Point(leftRailX, ty));
+                dc.DrawLine(tickPen, new Point(rightRailX, ty), new Point(rightRailX + tickLen, ty));
+
+                var lft = new FormattedText(sv.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight, MonoTypeface, 9.5, sv == 0 ? TextBrush : MutedScaleBrush, dpi);
+                dc.DrawText(lft, new Point(leftRailX - tickLen - lft.Width - 3.0, ty - lft.Height * 0.5));
+                dc.DrawText(lft, new Point(rightRailX + tickLen + 3.0, ty - lft.Height * 0.5));
+            }
+        }
+
+        // Heading digital readout pill centered cleanly above the circular bezel
         string hdgText = $"HDG {YawDegrees:000.0}°";
-        var ft = new FormattedText(
-            hdgText,
-            CultureInfo.InvariantCulture,
-            FlowDirection.LeftToRight,
-            MonoTypeface,
-            12,
-            TextBrush,
-            VisualTreeHelper.GetDpi(this).PixelsPerDip);
-
+        var ft = new FormattedText(hdgText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, MonoTypeface, 11, TextBrush, dpi);
         double pillW = ft.Width + 16;
-        var pillRect = new Rect(center.X - pillW * 0.5, 2, pillW, 20);
-        dc.DrawRoundedRectangle(FrameBgBrush, RingPen, pillRect, 4, 4);
+        var pillRect = new Rect(center.X - pillW * 0.5, 3, pillW, 18);
+        dc.DrawRoundedRectangle(PillBgBrush, HousingBevelPen, pillRect, 3, 3);
         dc.DrawText(ft, new Point(pillRect.X + 8, pillRect.Y + 2));
 
-        // Clip inside circular instrument bezel
+        // Clip inside circular gyro sphere
         var clipGeo = new EllipseGeometry(center, radius, radius);
         dc.PushClip(clipGeo);
 
-        // Rotate and shift horizon by Roll & Pitch (SimHub convention: +Pitch = nose down -> horizon moves UP)
+        // Rotate and shift horizon by Roll & Pitch (+Pitch = nose down -> horizon moves UP)
         dc.PushTransform(new RotateTransform(-RollDegrees, center.X, center.Y));
 
-        double pxPerDeg = radius / 45.0;
+        double pxPerDeg = radius / 42.0;
         double pitchOffset = Math.Clamp(PitchDegrees, -85, 85) * pxPerDeg;
         double horizonY = center.Y - pitchOffset;
 
         dc.DrawRectangle(SkyBrush, null, new Rect(center.X - size, horizonY - size * 2, size * 2, size * 2));
         dc.DrawRectangle(GroundBrush, null, new Rect(center.X - size, horizonY, size * 2, size * 2));
+        dc.DrawLine(HorizonGlowPen, new Point(center.X - size, horizonY), new Point(center.X + size, horizonY));
         dc.DrawLine(HorizonPen, new Point(center.X - size, horizonY), new Point(center.X + size, horizonY));
 
-        // Pitch ladder bars every 10 degrees
+        // Fine vertical pitch center line & ladder bars every 10 degrees
+        dc.DrawLine(PitchLadderPen, new Point(center.X, horizonY - size), new Point(center.X, horizonY + size));
         for (int deg = -60; deg <= 60; deg += 10)
         {
             if (deg == 0) continue;
             double y = horizonY - deg * pxPerDeg;
-            double halfBar = (deg % 20 == 0) ? radius * 0.28 : radius * 0.16;
+            double halfBar = (deg % 20 == 0) ? radius * 0.30 : radius * 0.16;
             dc.DrawLine(PitchLadderPen, new Point(center.X - halfBar, y), new Point(center.X + halfBar, y));
         }
 
         dc.Pop(); // RotateTransform
 
-        // Dynamic G-force vector ball (Sway = X, Heave = Y)
-        double gx = Math.Clamp(SwayG / 3.0, -1.0, 1.0) * (radius * 0.65);
-        double gy = Math.Clamp(-HeaveG / 3.0, -1.0, 1.0) * (radius * 0.65);
-        dc.DrawEllipse(GDotBrush, null, new Point(center.X + gx, center.Y + gy), 5, 5);
+        // Subtle curved glass shading vignette
+        dc.DrawEllipse(GlassVignetteBrush, null, center, radius, radius);
 
-        // Fixed center wings reticle
-        dc.DrawLine(ReticlePen, new Point(center.X - 28, center.Y), new Point(center.X - 9, center.Y));
-        dc.DrawLine(ReticlePen, new Point(center.X + 9, center.Y), new Point(center.X + 28, center.Y));
-        dc.DrawLine(ReticlePen, new Point(center.X - 9, center.Y), new Point(center.X - 9, center.Y + 7));
-        dc.DrawLine(ReticlePen, new Point(center.X + 9, center.Y), new Point(center.X + 9, center.Y + 7));
-        dc.DrawEllipse(null, ReticlePen, center, 3.5, 3.5);
+        // Dynamic glowing G-force vector ball (Sway = X, Heave = Y)
+        double gx = Math.Clamp(SwayG / 3.0, -1.0, 1.0) * (radius * 0.62);
+        double gy = Math.Clamp(-HeaveG / 3.0, -1.0, 1.0) * (radius * 0.62);
+        var gPt = new Point(center.X + gx, center.Y + gy);
+        dc.DrawEllipse(GDotGlowBrush, null, gPt, 7.5, 7.5);
+        dc.DrawEllipse(GDotBrush, null, gPt, 4.0, 4.0);
+
+        // Fixed glowing orange aircraft wings reticle
+        dc.DrawLine(ReticleGlowPen, new Point(center.X - 24, center.Y), new Point(center.X - 8, center.Y));
+        dc.DrawLine(ReticleGlowPen, new Point(center.X + 8, center.Y), new Point(center.X + 24, center.Y));
+        dc.DrawLine(ReticlePen, new Point(center.X - 24, center.Y), new Point(center.X - 8, center.Y));
+        dc.DrawLine(ReticlePen, new Point(center.X + 8, center.Y), new Point(center.X + 24, center.Y));
+        dc.DrawLine(ReticlePen, new Point(center.X - 8, center.Y), new Point(center.X - 8, center.Y + 6));
+        dc.DrawLine(ReticlePen, new Point(center.X + 8, center.Y), new Point(center.X + 8, center.Y + 6));
+        dc.DrawEllipse(null, ReticlePen, center, 3.2, 3.2);
 
         dc.Pop(); // Clip
 
-        // Outer instrument bezel + roll tick marks
-        dc.DrawEllipse(null, RingPen, center, radius, radius);
+        // Double-ring machined mechanical bezel + top roll-bank ticks
+        dc.DrawEllipse(null, BezelOuterPen, center, radius + 1.0, radius + 1.0);
+        dc.DrawEllipse(null, BezelInnerPen, center, radius - 0.5, radius - 0.5);
+
         int[] bankTicks = [-60, -45, -30, -15, 0, 15, 30, 45, 60];
         foreach (int deg in bankTicks)
         {
             double rad = (deg - 90) * Math.PI / 180.0;
             double rOut = radius;
-            double rIn = deg == 0 ? radius - 10 : radius - 6;
+            double rIn = deg == 0 ? radius - 9 : radius - 5.5;
             dc.DrawLine(
-                deg == 0 ? ReticlePen : PitchLadderPen,
+                deg == 0 ? OrangeZeroTickPen : PitchLadderPen,
                 new Point(center.X + Math.Cos(rad) * rIn, center.Y + Math.Sin(rad) * rIn),
                 new Point(center.X + Math.Cos(rad) * rOut, center.Y + Math.Sin(rad) * rOut));
         }

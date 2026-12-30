@@ -863,11 +863,19 @@ public sealed class ControllersFfbAndStabilityTests
         string mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
         string tuningXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "TuningOutputsView.xaml"));
 
-        // 1. Forged Graphite palette + Button StateLayer hover fix + safe Slider & Wheel-Lock guards
-        Assert.Contains("#0B0E13", themeXaml, StringComparison.Ordinal);
-        Assert.Contains("#F97316", themeXaml, StringComparison.Ordinal);
-        Assert.Contains("#0F6A86", themeXaml, StringComparison.Ordinal);
-        Assert.Contains("#FACC15", themeXaml, StringComparison.Ordinal);
+        // 1. Industrial Hardware Console tokens + Button StateLayer hover fix + safe Slider & Wheel-Lock guards
+        Assert.Contains("#0E1114", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#161A20", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#272E3A", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#3E495B", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#FF5500", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#FFA500", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#16A34A", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#DC2626", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#F4F6F8", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("#8E9AA8", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("HazardStripeBrush", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("SegmentedProgressBar", themeXaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"stateLayer\"", themeXaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Value=\"#253A55\"", themeXaml, StringComparison.Ordinal);
         Assert.Contains("Property=\"LargeChange\" Value=\"0.10\"", themeXaml, StringComparison.Ordinal);
@@ -875,8 +883,11 @@ public sealed class ControllersFfbAndStabilityTests
         Assert.Contains("PreventWheelHijack", themeXaml, StringComparison.Ordinal);
         Assert.DoesNotContain("EffectFlashStoryboard", themeXaml, StringComparison.Ordinal);
 
-        // 2. ISO 13850 latching E-STOP banner, Start Motion interlock, Cobalt Stop, and Display layout rounding
+        // 2. Brand lockup (anvil_logo.png + tagline), ISO 13850 latching E-STOP, Start Motion interlock, Cobalt Stop
         Assert.Contains("UseLayoutRounding=\"True\"", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("Assets/anvil_logo.png", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("FEEL EVERY GAME.", mainXaml, StringComparison.Ordinal);
+        Assert.Contains("TELEMETRY &amp; MOTION SYNTHESIS ENGINE", mainXaml, StringComparison.Ordinal);
         Assert.Contains("Command=\"{Binding EngageEmergencyParkCommand}\"", mainXaml, StringComparison.Ordinal);
         Assert.Contains("Command=\"{Binding ResetEmergencyParkCommand}\"", mainXaml, StringComparison.Ordinal);
         Assert.Contains("IsEnabled=\"{Binding CanToggleOutput}\"", mainXaml, StringComparison.Ordinal);

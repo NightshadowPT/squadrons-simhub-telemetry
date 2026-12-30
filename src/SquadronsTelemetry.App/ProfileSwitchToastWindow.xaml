@@ -18,17 +18,17 @@
         MouseLeave="OnToastMouseLeave">
     <Border x:Name="ToastRoot"
             Margin="12"
-            CornerRadius="10"
-            Background="#F5121722"
-            BorderBrush="#334155"
-            BorderThickness="1"
+            CornerRadius="4"
+            Background="#F7161A20"
+            BorderBrush="#272E3A"
+            BorderThickness="2"
             ClipToBounds="True"
             Opacity="0">
         <Border.RenderTransform>
             <TranslateTransform x:Name="ToastSlideTransform" Y="18"/>
         </Border.RenderTransform>
         <Border.Effect>
-            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.65" Color="#000000"/>
+            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.72" Color="#000000"/>
         </Border.Effect>
 
         <Grid>
@@ -48,18 +48,18 @@
                 <!-- Left Brand Accent Stripe -->
                 <Border x:Name="AccentStripe"
                         Grid.Column="0"
-                        CornerRadius="9,0,0,0"
-                        Background="#F97316"/>
+                        CornerRadius="2,0,0,0"
+                        Background="#FF5500"/>
 
                 <!-- Motion Forge Anvil Logo Badge -->
                 <Border Grid.Column="1"
-                        Width="52"
+                        Width="54"
                         Height="52"
                         Margin="12,12,12,12"
                         VerticalAlignment="Center"
-                        CornerRadius="9"
-                        Background="#0B0E13"
-                        BorderBrush="#263041"
+                        CornerRadius="4"
+                        Background="#0E1114"
+                        BorderBrush="#3E495B"
                         BorderThickness="1"
                         Padding="4">
                     <Image x:Name="LogoImage"
@@ -87,7 +87,7 @@
                                 Padding="0"
                                 FontSize="11"
                                 FontWeight="Bold"
-                                Foreground="#94A3B8"
+                                Foreground="#8E9AA8"
                                 Background="Transparent"
                                 BorderThickness="0"
                                 Focusable="False"
@@ -99,13 +99,13 @@
                                 <ControlTemplate TargetType="Button">
                                     <Border x:Name="closeBg"
                                             Background="{TemplateBinding Background}"
-                                            CornerRadius="4">
+                                            CornerRadius="3">
                                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="closeBg" Property="Background" Value="#263041"/>
-                                            <Setter Property="Foreground" Value="#F8FAFC"/>
+                                            <Setter TargetName="closeBg" Property="Background" Value="#272E3A"/>
+                                            <Setter Property="Foreground" Value="#F4F6F8"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -114,25 +114,25 @@
 
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="MOTION FORGE"
-                                       FontFamily="Segoe UI"
-                                       FontSize="10"
+                                       FontFamily="Rajdhani, Chakra Petch, Bahnschrift SemiBold, Segoe UI"
+                                       FontSize="11"
                                        FontWeight="Bold"
-                                       Foreground="#F97316"
+                                       Foreground="#FF5500"
                                        VerticalAlignment="Center"
                                        Margin="0,0,7,0"/>
                             <Border x:Name="SourceBadgeBorder"
                                     CornerRadius="3"
                                     Padding="5,1"
-                                    Background="#1422C55E"
-                                    BorderBrush="#4422C55E"
+                                    Background="#1416A34A"
+                                    BorderBrush="#4416A34A"
                                     BorderThickness="1"
                                     VerticalAlignment="Center">
                                 <TextBlock x:Name="SourceBadgeText"
                                            Text="AUTO-DETECT"
-                                           FontFamily="Consolas"
+                                           FontFamily="Share Tech Mono, JetBrains Mono, Consolas"
                                            FontSize="9"
                                            FontWeight="Bold"
-                                           Foreground="#4ADE80"/>
+                                           Foreground="#22C55E"/>
                             </Border>
                         </StackPanel>
                     </DockPanel>
@@ -143,17 +143,17 @@
                                Text="Motion Forge has been changed to profile:"
                                FontFamily="Segoe UI"
                                FontSize="11.5"
-                               Foreground="#CBD5E1"
+                               Foreground="#B8C2CE"
                                TextTrimming="CharacterEllipsis"/>
 
                     <!-- Active Profile Name -->
                     <TextBlock Grid.Row="2"
                                x:Name="ProfileNameText"
                                Text="STAR WARS: Squadrons"
-                               FontFamily="Segoe UI"
-                               FontSize="14"
+                               FontFamily="Rajdhani, Chakra Petch, Bahnschrift SemiBold, Segoe UI"
+                               FontSize="15"
                                FontWeight="Bold"
-                               Foreground="#F8FAFC"
+                               Foreground="#F4F6F8"
                                TextTrimming="CharacterEllipsis"
                                Margin="0,1,0,2"/>
 
@@ -161,20 +161,20 @@
                     <TextBlock Grid.Row="3"
                                x:Name="DetailLineText"
                                Text="Detected running game  •  HOTAS / Gamepad Physics"
-                               FontFamily="Consolas"
+                               FontFamily="Share Tech Mono, JetBrains Mono, Consolas"
                                FontSize="10"
-                               Foreground="#94A3B8"
+                               Foreground="#8E9AA8"
                                TextTrimming="CharacterEllipsis"/>
                 </Grid>
             </Grid>
 
             <!-- Auto-Dismiss Progress Bar -->
-            <Border Grid.Row="1" Background="#1E293B" CornerRadius="0,0,9,9">
+            <Border Grid.Row="1" Background="#0E1114" CornerRadius="0,0,2,2">
                 <Border x:Name="CountdownBar"
                         HorizontalAlignment="Left"
                         Width="388"
-                        CornerRadius="0,0,0,9"
-                        Background="#F97316"/>
+                        CornerRadius="0,0,0,2"
+                        Background="#FF5500"/>
             </Border>
         </Grid>
     </Border>

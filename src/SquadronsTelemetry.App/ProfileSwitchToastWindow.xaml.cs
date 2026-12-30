@@ -164,6 +164,18 @@ public partial class ProfileSwitchToastWindow : Window
     {
         try
         {
+            var bmp = new BitmapImage(new Uri("pack://application:,,,/Assets/anvil_logo.png", UriKind.Absolute));
+            bmp.Freeze();
+            LogoImage.Source = bmp;
+            return;
+        }
+        catch
+        {
+            // Fall back to embedded AppIcon.ico below
+        }
+
+        try
+        {
             var uri = new Uri("pack://application:,,,/Assets/AppIcon.ico", UriKind.Absolute);
             var decoder = new IconBitmapDecoder(uri, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
             BitmapFrame? bestFrame = decoder.Frames

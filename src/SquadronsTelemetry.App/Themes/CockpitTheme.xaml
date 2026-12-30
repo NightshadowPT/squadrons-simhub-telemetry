@@ -4,38 +4,36 @@
                     xmlns:behaviors="clr-namespace:SquadronsTelemetry.App.Behaviors">
 
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
-    <!-- FORGED GRAPHITE & EMBER ACCENT PALETTE (WCAG 2.1 AA VERIFIED)          -->
+    <!-- 80s/90s INDUSTRIAL HARDWARE CONSOLE DESIGN TOKENS                       -->
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
-    <Color x:Key="BgDeepColor">#0B0E13</Color>
-    <Color x:Key="BgPanelColor">#0E1219</Color>
-    <Color x:Key="BgCardColor">#131820</Color>
-    <Color x:Key="BgInsetColor">#0E1219</Color>
-    <Color x:Key="BgElevatedColor">#1C2330</Color>
-    <Color x:Key="BorderColor">#263041</Color>
-    <Color x:Key="BorderInteractiveColor">#566982</Color>
+    <Color x:Key="BgDeepColor">#0E1114</Color>
+    <Color x:Key="BgPanelColor">#161A20</Color>
+    <Color x:Key="BgCardColor">#161A20</Color>
+    <Color x:Key="BgInsetColor">#0A0C0F</Color>
+    <Color x:Key="BgElevatedColor">#1F252F</Color>
+    <Color x:Key="BorderColor">#272E3A</Color>
+    <Color x:Key="BorderHighlightColor">#3E495B</Color>
+    <Color x:Key="BorderInteractiveColor">#4B586E</Color>
 
-    <Color x:Key="TextPrimaryColor">#E6EDF6</Color>
-    <Color x:Key="TextSecondaryColor">#9AA8BC</Color>
-    <Color x:Key="TextMutedColor">#8494AB</Color>
+    <Color x:Key="TextPrimaryColor">#F4F6F8</Color>
+    <Color x:Key="TextSecondaryColor">#B8C2CE</Color>
+    <Color x:Key="TextMutedColor">#8E9AA8</Color>
 
-    <!-- Brand Identity (Ember ONLY for FORGE wordmark, active tab underline, splash) -->
-    <Color x:Key="BrandEmberColor">#F97316</Color>
-    <!-- Functional CTAs (Machined Steel-Teal: 6.13:1 AA with #FFFFFF) -->
+    <!-- Primary Industrial Forge & Instrumentation Accents -->
+    <Color x:Key="BrandEmberColor">#FF5500</Color>
     <Color x:Key="ActionPrimaryColor">#0F6A86</Color>
-    <!-- Telemetry & 3-Device Distinct Channel Accents -->
     <Color x:Key="AccentCyanColor">#38BDF8</Color>
     <Color x:Key="AccentVioletColor">#A78BFA</Color>
-    <Color x:Key="AccentOrangeColor">#FB923C</Color>
-    <!-- Semantic Status (Zero Hue Collision: Gold 47.9°, Emerald 142°, Cobalt 214°, Crimson 0°) -->
-    <Color x:Key="AccentAmberColor">#FACC15</Color>
-    <Color x:Key="AccentGreenColor">#22C55E</Color>
-    <Color x:Key="AccentGreenBrightColor">#4ADE80</Color>
-    <Color x:Key="AccentRedColor">#EF4444</Color>
+    <Color x:Key="AccentOrangeColor">#FF5500</Color>
+    <Color x:Key="AccentAmberColor">#FFA500</Color>
+    <Color x:Key="AccentGreenColor">#16A34A</Color>
+    <Color x:Key="AccentGreenBrightColor">#22C55E</Color>
+    <Color x:Key="AccentRedColor">#DC2626</Color>
     <Color x:Key="LiveStopColor">#1E3A5F</Color>
     <Color x:Key="LiveStopBorderColor">#60A5FA</Color>
-    <Color x:Key="StatusDangerFillColor">#991B1B</Color>
-    <Color x:Key="StatusSafeFillColor">#15803D</Color>
-    <Color x:Key="StatusWarnFillColor">#78350F</Color>
+    <Color x:Key="StatusDangerFillColor">#B91C1C</Color>
+    <Color x:Key="StatusSafeFillColor">#16A34A</Color>
+    <Color x:Key="StatusWarnFillColor">#92400E</Color>
 
     <SolidColorBrush x:Key="BgDeepBrush" Color="{StaticResource BgDeepColor}"/>
     <SolidColorBrush x:Key="BgPanelBrush" Color="{StaticResource BgPanelColor}"/>
@@ -43,6 +41,7 @@
     <SolidColorBrush x:Key="BgInsetBrush" Color="{StaticResource BgInsetColor}"/>
     <SolidColorBrush x:Key="BgElevatedBrush" Color="{StaticResource BgElevatedColor}"/>
     <SolidColorBrush x:Key="BorderBrushSubtle" Color="{StaticResource BorderColor}"/>
+    <SolidColorBrush x:Key="BorderBrushHighlight" Color="{StaticResource BorderHighlightColor}"/>
     <SolidColorBrush x:Key="BorderBrushInteractive" Color="{StaticResource BorderInteractiveColor}"/>
 
     <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}"/>
@@ -64,16 +63,124 @@
     <SolidColorBrush x:Key="StatusSafeFillBrush" Color="{StaticResource StatusSafeFillColor}"/>
     <SolidColorBrush x:Key="StatusWarnFillBrush" Color="{StaticResource StatusWarnFillColor}"/>
 
-    <!-- Typography (12px floor for metadata, 13px controls/values) -->
-    <FontFamily x:Key="MonoFont">Consolas, Cascadia Mono, Courier New</FontFamily>
-    <FontFamily x:Key="UiFont">Segoe UI</FontFamily>
+    <!-- Industrial Hardware Brushes (Chiseled Gunmetal Surfaces, Bevel Borders & 45° Hazard Stripes) -->
+    <LinearGradientBrush x:Key="HardwarePanelGradientBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#1C212A" Offset="0.0"/>
+        <GradientStop Color="#161A20" Offset="0.18"/>
+        <GradientStop Color="#13171D" Offset="1.0"/>
+    </LinearGradientBrush>
 
-    <!-- Panel Card -->
+    <LinearGradientBrush x:Key="HardwareHeaderPlateBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#232933" Offset="0.0"/>
+        <GradientStop Color="#191E26" Offset="0.35"/>
+        <GradientStop Color="#14181F" Offset="1.0"/>
+    </LinearGradientBrush>
+
+    <!-- Chiseled 3D Steel Bevel Border (Specular #3E495B top-left -> #272E3A body -> #0A0C0F bottom-right shadow) -->
+    <LinearGradientBrush x:Key="HardwareBevelBorderBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#3E495B" Offset="0.0"/>
+        <GradientStop Color="#272E3A" Offset="0.45"/>
+        <GradientStop Color="#1E242E" Offset="0.75"/>
+        <GradientStop Color="#0A0C0F" Offset="1.0"/>
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="HardwareButtonGradientBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#2A313D" Offset="0.0"/>
+        <GradientStop Color="#1D222B" Offset="0.45"/>
+        <GradientStop Color="#151920" Offset="1.0"/>
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="HardwareRecessedButtonBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#202630" Offset="0.0"/>
+        <GradientStop Color="#151920" Offset="1.0"/>
+    </LinearGradientBrush>
+
+    <!-- 45-Degree Industrial Hazard Stripe Brush (#FF5500 / #0E1114 repeating 8px bands) -->
+    <DrawingBrush x:Key="HazardStripeBrush" TileMode="Tile" Viewport="0,0,16,16" ViewportUnits="Absolute">
+        <DrawingBrush.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="#0E1114">
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,0,16,16"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="#FF5500">
+                    <GeometryDrawing.Geometry>
+                        <GeometryGroup>
+                            <PathGeometry Figures="M -4,16 L 12,0 L 20,0 L 4,16 Z"/>
+                            <PathGeometry Figures="M -12,8 L -4,0 L 4,0 L -4,8 Z"/>
+                            <PathGeometry Figures="M 12,16 L 20,8 L 20,16 Z"/>
+                        </GeometryGroup>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
+
+    <!-- Muted Industrial Amber/Charcoal Corner Hazard Trim for HUD Cards & SimHub Banner -->
+    <DrawingBrush x:Key="HazardStripeSubtleBrush" TileMode="Tile" Viewport="0,0,14,14" ViewportUnits="Absolute">
+        <DrawingBrush.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="#161A20">
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,0,14,14"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="#88FF5500">
+                    <GeometryDrawing.Geometry>
+                        <GeometryGroup>
+                            <PathGeometry Figures="M -3,14 L 11,0 L 17,0 L 3,14 Z"/>
+                            <PathGeometry Figures="M -10,7 L -3,0 L 3,0 L -4,7 Z"/>
+                            <PathGeometry Figures="M 11,14 L 17,8 L 17,14 Z"/>
+                        </GeometryGroup>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
+
+    <!-- Knurled Vertical-Ribbed Hardware Slider Track Pattern -->
+    <DrawingBrush x:Key="KnurledTrackBrush" TileMode="Tile" Viewport="0,0,5,8" ViewportUnits="Absolute">
+        <DrawingBrush.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="#0A0C0F">
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,0,5,8"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="#202733">
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,1,2,6"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
+
+    <!-- Horizontal Segmented LED Opacity Mask for Throttle / Boost / ButtKicker Gauges -->
+    <DrawingBrush x:Key="SegmentedLedMaskBrush" TileMode="Tile" Viewport="0,0,7,14" ViewportUnits="Absolute">
+        <DrawingBrush.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="#FFFFFFFF">
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,0,5,14"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
+
+    <!-- Typography -->
+    <FontFamily x:Key="DisplayFont">Rajdhani, Chakra Petch, Bahnschrift SemiBold, Segoe UI Semibold, Segoe UI</FontFamily>
+    <FontFamily x:Key="MonoFont">Share Tech Mono, JetBrains Mono, Cascadia Mono, Consolas, Courier New</FontFamily>
+    <FontFamily x:Key="UiFont">Segoe UI, Inter</FontFamily>
+
+    <!-- Heavy Gunmetal Hardware Panel Card (2px Chiseled Steel Bevel, 4px Radius) -->
     <Style x:Key="HudCard" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource BgCardBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="Background" Value="{StaticResource HardwarePanelGradientBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource HardwareBevelBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="2"/>
+        <Setter Property="CornerRadius" Value="4"/>
         <Setter Property="Padding" Value="12"/>
     </Style>
 
@@ -81,16 +188,16 @@
         <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="6"/>
-        <Setter Property="Padding" Value="10,8"/>
+        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="Padding" Value="10,7"/>
     </Style>
 
     <Style x:Key="SectionHeader" TargetType="TextBlock">
-        <Setter Property="Foreground" Value="{StaticResource AccentCyanBrush}"/>
-        <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
-        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+        <Setter Property="FontFamily" Value="{StaticResource DisplayFont}"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="FontWeight" Value="Bold"/>
-        <Setter Property="Margin" Value="0,0,0,8"/>
+        <Setter Property="Margin" Value="0,0,0,7"/>
     </Style>
 
     <Style x:Key="MonoValue" TargetType="TextBlock">
@@ -101,22 +208,24 @@
     </Style>
 
     <Style x:Key="MutedLabel" TargetType="TextBlock">
-        <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
         <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
-        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
-    <!-- BUTTONS (Translucent StateLayer preserves semantic E-STOP/START colors) -->
+    <!-- CHISELED INDUSTRIAL HARDWARE BUTTONS                                    -->
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <Style TargetType="Button">
-        <Setter Property="Background" Value="{StaticResource BgElevatedBrush}"/>
+        <Setter Property="Background" Value="{StaticResource HardwareButtonGradientBrush}"/>
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushInteractive}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushHighlight}"/>
+        <Setter Property="BorderThickness" Value="1.5"/>
         <Setter Property="Padding" Value="12,6"/>
         <Setter Property="MinHeight" Value="30"/>
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -127,15 +236,25 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="6"
+                            CornerRadius="4"
                             SnapsToDevicePixels="True">
                         <Grid>
-                            <!-- Pure overlay layer so custom button fills (E-STOP Red, Start Green, Cobalt Stop) NEVER get clobbered -->
+                            <!-- Specular top-left bevel highlight + bottom-right shadow -->
+                            <Border BorderBrush="#26FFFFFF"
+                                    BorderThickness="1,1,0,0"
+                                    CornerRadius="3"
+                                    IsHitTestVisible="False"/>
+                            <Border BorderBrush="#55000000"
+                                    BorderThickness="0,0,1,1"
+                                    CornerRadius="3"
+                                    IsHitTestVisible="False"/>
+                            <!-- Translucent state layer preserves semantic Green/Red/Cobalt fills -->
                             <Border x:Name="stateLayer"
                                     Background="Transparent"
-                                    CornerRadius="5"
+                                    CornerRadius="3"
                                     IsHitTestVisible="False"/>
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                            <ContentPresenter x:Name="contentHost"
+                                              Margin="{TemplateBinding Padding}"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                               RecognizesAccessKey="True"/>
@@ -143,10 +262,15 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="stateLayer" Property="Background" Value="#1CFFFFFF"/>
+                            <Setter TargetName="stateLayer" Property="Background" Value="#1EFFFFFF"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="stateLayer" Property="Background" Value="#30000000"/>
+                            <Setter TargetName="stateLayer" Property="Background" Value="#38000000"/>
+                            <Setter TargetName="contentHost" Property="RenderTransform">
+                                <Setter.Value>
+                                    <TranslateTransform Y="1"/>
+                                </Setter.Value>
+                            </Setter>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="border" Property="Opacity" Value="0.42"/>
@@ -157,24 +281,33 @@
         </Setter>
     </Style>
 
-    <!-- Machined Steel-Teal Primary CTA (6.13:1 WCAG AA with #FFFFFF, zero hue clash with Ember/Gold/E-STOP) -->
+    <!-- Machined Steel-Teal Primary CTA -->
     <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="Background" Value="{StaticResource ActionPrimaryBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
         <Setter Property="Foreground" Value="#FFFFFF"/>
     </Style>
 
-    <!-- TextBox -->
+    <!-- Recessed Brushed Steel Hardware Button (SimHub Banner & Utility Bars) -->
+    <Style x:Key="HardwareRecessedButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Background" Value="{StaticResource HardwareRecessedButtonBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushHighlight}"/>
+        <Setter Property="BorderThickness" Value="1.5"/>
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+        <Setter Property="FontWeight" Value="Bold"/>
+    </Style>
+
+    <!-- TextBox (Deep Recessed Hardware Cavity) -->
     <Style TargetType="TextBox">
         <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushInteractive}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+        <Setter Property="BorderThickness" Value="1.5"/>
         <Setter Property="Padding" Value="8,5"/>
         <Setter Property="MinHeight" Value="30"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
-        <Setter Property="CaretBrush" Value="{StaticResource AccentCyanBrush}"/>
+        <Setter Property="CaretBrush" Value="{StaticResource AccentOrangeBrush}"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -183,13 +316,13 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="5"
+                            CornerRadius="4"
                             SnapsToDevicePixels="True">
                         <ScrollViewer x:Name="PART_ContentHost" Margin="2,0"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="tbBorder" Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                            <Setter TargetName="tbBorder" Property="BorderBrush" Value="{StaticResource AccentOrangeBrush}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="tbBorder" Property="Opacity" Value="0.45"/>
@@ -237,8 +370,8 @@
     <Style TargetType="ComboBox">
         <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushInteractive}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushHighlight}"/>
+        <Setter Property="BorderThickness" Value="1.5"/>
         <Setter Property="Padding" Value="8,5"/>
         <Setter Property="MinHeight" Value="30"/>
         <Setter Property="FontSize" Value="12"/>
@@ -270,26 +403,27 @@
                                             Background="{TemplateBinding Background}"
                                             BorderBrush="{TemplateBinding BorderBrush}"
                                             BorderThickness="{TemplateBinding BorderThickness}"
-                                            CornerRadius="5">
+                                            CornerRadius="4">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="28"/>
                                             </Grid.ColumnDefinitions>
-                                            <Path Grid.Column="1"
-                                                  HorizontalAlignment="Center"
-                                                  VerticalAlignment="Center"
-                                                  Fill="{StaticResource TextSecondaryBrush}"
-                                                  Data="M 0 0 L 4.5 5 L 9 0 Z"/>
+                                            <Border Grid.Column="1" Background="#161A20" BorderBrush="#272E3A" BorderThickness="1,0,0,0" CornerRadius="0,3,3,0">
+                                                <Path HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center"
+                                                      Fill="{StaticResource TextSecondaryBrush}"
+                                                      Data="M 0 0 L 4.5 5 L 9 0 Z"/>
+                                            </Border>
                                         </Grid>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
                                             <Setter TargetName="comboBorder" Property="Background" Value="{StaticResource BgElevatedBrush}"/>
-                                            <Setter TargetName="comboBorder" Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                                            <Setter TargetName="comboBorder" Property="BorderBrush" Value="{StaticResource AccentOrangeBrush}"/>
                                         </Trigger>
                                         <Trigger Property="IsChecked" Value="True">
-                                            <Setter TargetName="comboBorder" Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                                            <Setter TargetName="comboBorder" Property="BorderBrush" Value="{StaticResource AccentOrangeBrush}"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -301,7 +435,7 @@
                                           Content="{TemplateBinding SelectionBoxItem}"
                                           ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
                                           ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
-                                          Margin="9,4,28,4"
+                                          Margin="9,4,30,4"
                                           VerticalAlignment="Center"
                                           HorizontalAlignment="Left"/>
 
@@ -317,9 +451,9 @@
                                   MaxHeight="{TemplateBinding MaxDropDownHeight}">
                                 <Border x:Name="DropDownBorder"
                                         Background="{StaticResource BgInsetBrush}"
-                                        BorderBrush="{StaticResource AccentCyanBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
+                                        BorderBrush="{StaticResource AccentOrangeBrush}"
+                                        BorderThickness="1.5"
+                                        CornerRadius="4"
                                         Margin="0,3,0,0"
                                         Padding="0,3">
                                     <ScrollViewer Margin="0" SnapsToDevicePixels="True">
@@ -347,7 +481,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="lbBorder" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="4">
+                    <Border x:Name="lbBorder" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="3">
                         <ContentPresenter/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -365,7 +499,7 @@
     </Style>
 
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
-    <!-- CUSTOM DARK CHECKBOX (Clear disabled dimming + crisp vector checkmark)  -->
+    <!-- CUSTOM INDUSTRIAL CHECKBOX                                              -->
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <Style TargetType="CheckBox">
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
@@ -379,9 +513,9 @@
                     <StackPanel x:Name="cbRoot" Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent">
                         <Border x:Name="checkBoxBorder"
                                 Width="17" Height="17"
-                                CornerRadius="4"
+                                CornerRadius="3"
                                 Background="{StaticResource BgInsetBrush}"
-                                BorderBrush="{StaticResource BorderBrushInteractive}"
+                                BorderBrush="{StaticResource BorderBrushHighlight}"
                                 BorderThickness="1.5"
                                 VerticalAlignment="Center"
                                 Margin="0,0,8,0">
@@ -398,12 +532,12 @@
                     </StackPanel>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="checkBoxBorder" Property="Background" Value="{StaticResource ActionPrimaryBrush}"/>
-                            <Setter TargetName="checkBoxBorder" Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                            <Setter TargetName="checkBoxBorder" Property="Background" Value="{StaticResource AccentOrangeBrush}"/>
+                            <Setter TargetName="checkBoxBorder" Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                             <Setter TargetName="checkMark" Property="Visibility" Value="Visible"/>
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="checkBoxBorder" Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                            <Setter TargetName="checkBoxBorder" Property="BorderBrush" Value="{StaticResource AccentOrangeBrush}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="cbRoot" Property="Opacity" Value="0.38"/>
@@ -416,7 +550,7 @@
     </Style>
 
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
-    <!-- CUSTOM DARK SLIDER (Safe 0.05/0.10 steps, Vector Halo Ring, Wheel-Lock) -->
+    <!-- KNURLED INDUSTRIAL HARDWARE SLIDER (Zero DropShadow for 60 FPS safety!) -->
     <!-- ═══════════════════════════════════════════════════════════════════════ -->
     <Style TargetType="Slider">
         <Setter Property="Foreground" Value="{StaticResource AccentCyanBrush}"/>
@@ -431,10 +565,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">
                     <Grid x:Name="sliderRoot" VerticalAlignment="Center">
-                        <!-- Recessed track background -->
-                        <Border Height="6"
-                                CornerRadius="3"
-                                Background="{StaticResource BgInsetBrush}"
+                        <!-- Recessed knurled dark steel track -->
+                        <Border Height="8"
+                                CornerRadius="2"
+                                Background="{StaticResource KnurledTrackBrush}"
                                 BorderBrush="{StaticResource BorderBrushSubtle}"
                                 BorderThickness="1"
                                 VerticalAlignment="Center"/>
@@ -444,9 +578,9 @@
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="RepeatButton">
                                             <Border Height="6"
-                                                    CornerRadius="3,0,0,3"
+                                                    CornerRadius="2,0,0,2"
                                                     Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"
-                                                    Opacity="0.88"
+                                                    Opacity="0.90"
                                                     VerticalAlignment="Center"/>
                                         </ControlTemplate>
                                     </RepeatButton.Template>
@@ -462,31 +596,30 @@
                                 </RepeatButton>
                             </Track.IncreaseRepeatButton>
                             <Track.Thumb>
-                                <Thumb x:Name="thumb" Width="18" Height="18" Focusable="False">
+                                <Thumb x:Name="thumb" Width="14" Height="20" Focusable="False">
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
-                                            <Grid Width="18" Height="18">
-                                                <!-- Pure vector halo ring (ZERO DropShadowEffect so 41 sliders never trip 250ms UI-SLOW watchdog!) -->
-                                                <Ellipse x:Name="halo"
-                                                         Width="18" Height="18"
-                                                         Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"
-                                                         StrokeThickness="1.5"
-                                                         Opacity="0.28"
-                                                         Fill="Transparent"/>
-                                                <Ellipse x:Name="core"
-                                                         Width="12" Height="12"
-                                                         Fill="#E6EDF6"
-                                                         Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"
-                                                         StrokeThickness="2"/>
-                                            </Grid>
+                                            <!-- Machined steel rectangular hardware fader knob with knurled center notch -->
+                                            <Border x:Name="faderBody"
+                                                    Width="14" Height="20"
+                                                    CornerRadius="2"
+                                                    Background="{StaticResource HardwareButtonGradientBrush}"
+                                                    BorderBrush="{StaticResource BorderBrushHighlight}"
+                                                    BorderThickness="1.5">
+                                                <Border x:Name="centerNotch"
+                                                        Width="2" Height="10"
+                                                        CornerRadius="1"
+                                                        Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"
+                                                        HorizontalAlignment="Center"
+                                                        VerticalAlignment="Center"/>
+                                            </Border>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="halo" Property="Opacity" Value="0.72"/>
-                                                    <Setter TargetName="core" Property="Fill" Value="#FFFFFF"/>
+                                                    <Setter TargetName="faderBody" Property="BorderBrush" Value="#F4F6F8"/>
                                                 </Trigger>
                                                 <Trigger Property="IsDragging" Value="True">
-                                                    <Setter TargetName="halo" Property="Opacity" Value="1.0"/>
-                                                    <Setter TargetName="core" Property="Fill" Value="#FFFFFF"/>
+                                                    <Setter TargetName="faderBody" Property="BorderBrush" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"/>
+                                                    <Setter TargetName="faderBody" Property="Background" Value="#2D3542"/>
                                                 </Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
@@ -633,10 +766,46 @@
         <Setter Property="BorderThickness" Value="0"/>
     </Style>
 
+    <!-- Segmented Molten Orange-to-Amber LED ProgressBar (THROTTLE / BOOST CAP / BUTTKICKER) -->
+    <Style x:Key="SegmentedProgressBar" TargetType="ProgressBar">
+        <Setter Property="Height" Value="10"/>
+        <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="2"
+                            Padding="1">
+                        <Grid>
+                            <!-- Dim unlit LED trough segments -->
+                            <Rectangle Fill="#1C222B" OpacityMask="{StaticResource SegmentedLedMaskBrush}"/>
+                            <Border x:Name="PART_Track" Background="Transparent"/>
+                            <Border x:Name="PART_Indicator"
+                                    HorizontalAlignment="Left"
+                                    OpacityMask="{StaticResource SegmentedLedMaskBrush}">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                        <GradientStop Color="#FF5500" Offset="0.0"/>
+                                        <GradientStop Color="#FF7A00" Offset="0.55"/>
+                                        <GradientStop Color="#FFA500" Offset="1.0"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Shared Converters & Output Effect Indicators -->
     <BooleanToVisibilityConverter x:Key="BoolToVis"/>
 
-    <!-- Steady illuminated emerald indicator while an output effect is actively firing (kills harsh 1.9 Hz strobe!) -->
+    <!-- Steady illuminated emerald indicator while an output effect is actively firing -->
     <!-- NOTE: FrameworkElement.Tag is System.Object, so DataTrigger.Value MUST be a typed sys:Boolean (not string "True")! -->
     <Style x:Key="ActiveEffectLabel" TargetType="TextBlock" BasedOn="{StaticResource MutedLabel}">
         <Style.Triggers>
@@ -650,14 +819,14 @@
         </Style.Triggers>
     </Style>
 
-    <!-- Clickable Traffic-Light Readiness Pill Button -->
+    <!-- Clickable Industrial Hardware Readiness Indicator Lamp Pill -->
     <Style x:Key="ReadinessPillButton" TargetType="Button">
-        <Setter Property="Background" Value="{StaticResource BgInsetBrush}"/>
+        <Setter Property="Background" Value="#0C0F14"/>
         <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-        <Setter Property="Padding" Value="10,5"/>
-        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="Padding" Value="9,4"/>
+        <Setter Property="MinHeight" Value="26"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -666,14 +835,14 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="13"
+                            CornerRadius="3"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="pillBorder" Property="Background" Value="{StaticResource BgElevatedBrush}"/>
-                            <Setter TargetName="pillBorder" Property="BorderBrush" Value="{StaticResource AccentCyanBrush}"/>
+                            <Setter TargetName="pillBorder" Property="BorderBrush" Value="{StaticResource AccentOrangeBrush}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="pillBorder" Property="Background" Value="{StaticResource BgCardBrush}"/>
@@ -684,16 +853,17 @@
         </Setter>
     </Style>
 
-    <!-- Collapsible Left Vertical Sidebar Rail Nav Button (3px Molten Ember active bar) -->
+    <!-- Rack-Mount Left Sidebar Nav Button (Glowing #FF5500 Left Accent Bar + Subtle Orange Gradient) -->
     <Style x:Key="SidebarNavButton" TargetType="Button">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="3,0,0,0"/>
+        <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
         <Setter Property="HorizontalContentAlignment" Value="Left"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Padding" Value="12,11"/>
         <Setter Property="MinHeight" Value="42"/>
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -705,24 +875,46 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="0,6,6,0"
-                            Padding="{TemplateBinding Padding}"
+                            CornerRadius="3"
                             SnapsToDevicePixels="True">
-                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        <Grid>
+                            <!-- Glowing #FF5500 Left Indicator Bar (visible when active) -->
+                            <Border x:Name="activeBar"
+                                    Width="4"
+                                    HorizontalAlignment="Left"
+                                    CornerRadius="2,0,0,2"
+                                    Background="#FF5500"
+                                    Visibility="Collapsed">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#FF5500" BlurRadius="8" ShadowDepth="0" Opacity="0.75"/>
+                                </Border.Effect>
+                            </Border>
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="navBorder" Property="Background" Value="{StaticResource BgElevatedBrush}"/>
+                            <Setter TargetName="navBorder" Property="Background" Value="#1E242E"/>
                             <Setter Property="Foreground" Value="#FFFFFF"/>
                         </Trigger>
                         <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}">
                             <DataTrigger.Value>
                                 <sys:Boolean>True</sys:Boolean>
                             </DataTrigger.Value>
-                            <Setter TargetName="navBorder" Property="Background" Value="{StaticResource BgElevatedBrush}"/>
-                            <Setter TargetName="navBorder" Property="BorderBrush" Value="{StaticResource BrandEmberBrush}"/>
-                            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+                            <Setter TargetName="activeBar" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="navBorder" Property="BorderBrush" Value="#3E495B"/>
+                            <Setter TargetName="navBorder" Property="Background">
+                                <Setter.Value>
+                                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                        <GradientStop Color="#36FF5500" Offset="0.0"/>
+                                        <GradientStop Color="#232934" Offset="0.28"/>
+                                        <GradientStop Color="#1A2029" Offset="1.0"/>
+                                    </LinearGradientBrush>
+                                </Setter.Value>
+                            </Setter>
+                            <Setter Property="Foreground" Value="#F4F6F8"/>
                             <Setter Property="FontWeight" Value="Bold"/>
                         </DataTrigger>
                     </ControlTemplate.Triggers>
