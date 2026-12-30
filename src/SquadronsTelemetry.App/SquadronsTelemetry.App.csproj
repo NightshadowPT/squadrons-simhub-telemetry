@@ -24,6 +24,7 @@
     <Resource Include="Assets\motion_forge_app_icon_transparent.png" />
     <Resource Include="Assets\SplashScreen.png" />
     <Resource Include="Assets\Fonts\*.ttf" />
+    <Resource Include="Assets\Textures\*.png" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Assets\Audio\*.wav" CopyToOutputDirectory="PreserveNewest" />

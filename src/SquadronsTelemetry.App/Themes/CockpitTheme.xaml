@@ -177,18 +177,26 @@
     <FontFamily x:Key="CodeMonoFont">pack://application:,,,/Assets/Fonts/#JetBrains Mono, Consolas</FontFamily>
     <FontFamily x:Key="UiFont">Segoe UI, Inter</FontFamily>
 
-    <!-- Heavy Gunmetal Hardware Panel Card (Exact #161A20 + 2px solid #272E3A + 4px radius) -->
+    <!-- Seamless 256x256 Brushed Gunmetal Texture Tile (#161A20 base) for Hardware Panels -->
+    <ImageBrush x:Key="BrushedGunmetalTileBrush"
+                ImageSource="pack://application:,,,/Assets/Textures/brushed_gunmetal_tile.png"
+                TileMode="Tile"
+                Viewport="0,0,256,256"
+                ViewportUnits="Absolute"
+                Stretch="None"/>
+
+    <!-- Heavy Gunmetal Hardware Panel Card (Brushed #161A20 + 2px solid #272E3A + 4px radius) -->
     <Style x:Key="HudCard" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource BgPanelBrush}"/>
+        <Setter Property="Background" Value="{StaticResource BrushedGunmetalTileBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
         <Setter Property="BorderThickness" Value="2"/>
         <Setter Property="CornerRadius" Value="4"/>
         <Setter Property="Padding" Value="12"/>
     </Style>
 
-    <!-- Exact CSS Spec Panel Bevel: 2px solid #272E3A + inset 1px 1px 0 #3E495B + inset -1px -1px 0 #0A0C0F -->
+    <!-- Exact CSS Spec Panel Bevel: Brushed #161A20 + 2px solid #272E3A + inset 1px 1px 0 #3E495B + inset -1px -1px 0 #0A0C0F -->
     <Style x:Key="HardwareBevelCard" TargetType="ContentControl">
-        <Setter Property="Background" Value="{StaticResource BgPanelBrush}"/>
+        <Setter Property="Background" Value="{StaticResource BrushedGunmetalTileBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSubtle}"/>
         <Setter Property="BorderThickness" Value="2"/>
         <Setter Property="Padding" Value="12"/>

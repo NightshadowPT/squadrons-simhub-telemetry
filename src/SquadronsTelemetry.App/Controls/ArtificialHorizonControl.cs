@@ -1,13 +1,15 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace SquadronsTelemetry.App.Controls;
 
 /// <summary>
-/// High-FPS industrial cockpit Artificial Horizon &amp; G-Ball framed inside a bolted gunmetal
-/// mechanical bezel with external vertical pitch scales, recessed HDG readout, aviation gradient
-/// sphere, glowing cyan horizon, molten orange aircraft reticle, and dynamic Sway/Heave G-dot.
+/// High-FPS industrial cockpit Artificial Horizon &amp; G-Ball framed inside the dedicated transparent
+/// machined circular bezel (Assets/Textures/attitude_bezel_transparent.png) with external vertical
+/// pitch scales, recessed HDG readout, aviation gradient sphere, glowing cyan horizon, molten orange
+/// aircraft reticle, and dynamic Sway/Heave G-dot.
 /// </summary>
 public sealed class ArtificialHorizonControl : FrameworkElement
 {
@@ -37,6 +39,7 @@ public sealed class ArtificialHorizonControl : FrameworkElement
     public double SwayG { get => (double)GetValue(SwayGProperty); set => SetValue(SwayGProperty, value); }
     public double HeaveG { get => (double)GetValue(HeaveGProperty); set => SetValue(HeaveGProperty, value); }
 
+    private static readonly BitmapImage? AttitudeBezelImage = LoadTexture("pack://application:,,,/Assets/Textures/attitude_bezel_transparent.png");
     private static readonly Brush FrameBgBrush = new SolidColorBrush(Color.FromRgb(10, 12, 15));         // #0A0C0F
     private static readonly Pen FrameBorderPen = new(new SolidColorBrush(Color.FromRgb(39, 46, 58)), 1.2); // #272E3A
     private static readonly Brush HousingPlateBrush;
@@ -115,6 +118,29 @@ public sealed class ArtificialHorizonControl : FrameworkElement
         MutedScaleBrush.Freeze();
     }
 
+    public ArtificialHorizonControl()
+    {
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+    }
+
+    private static BitmapImage? LoadTexture(string packUri)
+    {
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = new Uri(packUri, UriKind.Absolute);
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth;
@@ -128,39 +154,50 @@ public sealed class ArtificialHorizonControl : FrameworkElement
         dc.DrawRoundedRectangle(FrameBgBrush, FrameBorderPen, new Rect(0.5, 0.5, w - 1, h - 1), 4, 4);
 
         const double headerReserve = 24.0;
-        double availH = Math.Max(44.0, h - headerReserve - 8.0);
-        double size = Math.Min(w - 92.0, availH);
-        if (size < 44.0)
-            size = Math.Min(w - 16.0, availH);
-        double radius = size * 0.5;
-        var center = new Point(w * 0.5, headerReserve + radius + 3.0);
+        double availH = Math.Max(48.0, h - headerReserve - 6.0);
+        double outerDiameter = Math.Min(w - 92.0, availH);
+        if (outerDiameter < 48.0)
+            outerDiameter = Math.Min(w - 14.0, availH);
+        double outerRadius = outerDiameter * 0.5;
+        var center = new Point(w * 0.5, headerReserve + outerRadius + 2.0);
 
-        // Bolted octagonal/chamfered dark mechanical housing behind circular bezel
-        double plateHalf = radius + 8.0;
-        var plateRect = new Rect(center.X - plateHalf, center.Y - plateHalf, plateHalf * 2, plateHalf * 2);
-        dc.DrawRoundedRectangle(HousingPlateBrush, HousingBevelPen, plateRect, 10, 10);
+        // attitude_bezel_transparent.png (512x512): inner cutout = 186/256 (0.7266), outer ring = 236/256 (0.9219)
+        const double pngInnerRatio = 186.0 / 256.0;
+        const double pngOuterRatio = 236.0 / 256.0;
 
-        // 4 Corner Hex Bolts on mechanical bezel housing
-        double boltInset = 6.5;
-        Point[] bolts =
-        [
-            new(plateRect.Left + boltInset, plateRect.Top + boltInset),
-            new(plateRect.Right - boltInset, plateRect.Top + boltInset),
-            new(plateRect.Left + boltInset, plateRect.Bottom - boltInset),
-            new(plateRect.Right - boltInset, plateRect.Bottom - boltInset)
-        ];
-        foreach (Point b in bolts)
+        bool hasBezelPng = AttitudeBezelImage != null;
+        double bezelHalf = hasBezelPng ? (outerRadius / pngOuterRatio) : (outerRadius + 8.0);
+        // Slightly exceed inner cutout (+1.5%) so the machined bezel lip cleanly overlaps the sphere rim with zero seam
+        double radius = hasBezelPng ? (bezelHalf * (pngInnerRatio + 0.015)) : (outerRadius - 6.0);
+        double size = radius * 2.0;
+
+        if (!hasBezelPng)
         {
-            dc.DrawEllipse(RivetFillBrush, RivetBorderPen, b, 3.3, 3.3);
-            dc.DrawLine(RivetBorderPen, new Point(b.X - 1.6, b.Y - 1.2), new Point(b.X + 1.6, b.Y + 1.2));
+            // Fallback vector bolted housing when texture resource is unavailable
+            var plateRect = new Rect(center.X - outerRadius, center.Y - outerRadius, outerDiameter, outerDiameter);
+            dc.DrawRoundedRectangle(HousingPlateBrush, HousingBevelPen, plateRect, 10, 10);
+
+            double boltInset = 6.5;
+            Point[] bolts =
+            [
+                new(plateRect.Left + boltInset, plateRect.Top + boltInset),
+                new(plateRect.Right - boltInset, plateRect.Top + boltInset),
+                new(plateRect.Left + boltInset, plateRect.Bottom - boltInset),
+                new(plateRect.Right - boltInset, plateRect.Bottom - boltInset)
+            ];
+            foreach (Point b in bolts)
+            {
+                dc.DrawEllipse(RivetFillBrush, RivetBorderPen, b, 3.3, 3.3);
+                dc.DrawLine(RivetBorderPen, new Point(b.X - 1.6, b.Y - 1.2), new Point(b.X + 1.6, b.Y + 1.2));
+            }
         }
 
         // External Left & Right Vertical Pitch Scale Rails (30, 20, 10, 0, -10, -20)
-        if (w >= size + 84.0)
+        if (w >= outerDiameter + 84.0)
         {
-            double leftRailX = plateRect.Left - 10.0;
-            double rightRailX = plateRect.Right + 10.0;
-            double scaleSpan = radius * 0.84;
+            double leftRailX = center.X - outerRadius - 10.0;
+            double rightRailX = center.X + outerRadius + 10.0;
+            double scaleSpan = outerRadius * 0.80;
             dc.DrawLine(ScaleTickPen, new Point(leftRailX, center.Y - scaleSpan), new Point(leftRailX, center.Y + scaleSpan));
             dc.DrawLine(ScaleTickPen, new Point(rightRailX, center.Y - scaleSpan), new Point(rightRailX, center.Y + scaleSpan));
 
@@ -225,34 +262,44 @@ public sealed class ArtificialHorizonControl : FrameworkElement
         double gx = Math.Clamp(SwayG / 3.0, -1.0, 1.0) * (radius * 0.62);
         double gy = Math.Clamp(-HeaveG / 3.0, -1.0, 1.0) * (radius * 0.62);
         var gPt = new Point(center.X + gx, center.Y + gy);
-        dc.DrawEllipse(GDotGlowBrush, null, gPt, 7.5, 7.5);
-        dc.DrawEllipse(GDotBrush, null, gPt, 4.0, 4.0);
+        dc.DrawEllipse(GDotGlowBrush, null, gPt, 7.0, 7.0);
+        dc.DrawEllipse(GDotBrush, null, gPt, 3.8, 3.8);
 
         // Fixed glowing orange aircraft wings reticle
-        dc.DrawLine(ReticleGlowPen, new Point(center.X - 24, center.Y), new Point(center.X - 8, center.Y));
-        dc.DrawLine(ReticleGlowPen, new Point(center.X + 8, center.Y), new Point(center.X + 24, center.Y));
-        dc.DrawLine(ReticlePen, new Point(center.X - 24, center.Y), new Point(center.X - 8, center.Y));
-        dc.DrawLine(ReticlePen, new Point(center.X + 8, center.Y), new Point(center.X + 24, center.Y));
-        dc.DrawLine(ReticlePen, new Point(center.X - 8, center.Y), new Point(center.X - 8, center.Y + 6));
-        dc.DrawLine(ReticlePen, new Point(center.X + 8, center.Y), new Point(center.X + 8, center.Y + 6));
-        dc.DrawEllipse(null, ReticlePen, center, 3.2, 3.2);
+        double wingOut = Math.Min(22.0, radius * 0.44);
+        double wingIn = Math.Min(7.5, radius * 0.16);
+        dc.DrawLine(ReticleGlowPen, new Point(center.X - wingOut, center.Y), new Point(center.X - wingIn, center.Y));
+        dc.DrawLine(ReticleGlowPen, new Point(center.X + wingIn, center.Y), new Point(center.X + wingOut, center.Y));
+        dc.DrawLine(ReticlePen, new Point(center.X - wingOut, center.Y), new Point(center.X - wingIn, center.Y));
+        dc.DrawLine(ReticlePen, new Point(center.X + wingIn, center.Y), new Point(center.X + wingOut, center.Y));
+        dc.DrawLine(ReticlePen, new Point(center.X - wingIn, center.Y), new Point(center.X - wingIn, center.Y + 5.5));
+        dc.DrawLine(ReticlePen, new Point(center.X + wingIn, center.Y), new Point(center.X + wingIn, center.Y + 5.5));
+        dc.DrawEllipse(null, ReticlePen, center, 3.0, 3.0);
 
-        dc.Pop(); // Clip
-
-        // Double-ring machined mechanical bezel + top roll-bank ticks
-        dc.DrawEllipse(null, BezelOuterPen, center, radius + 1.0, radius + 1.0);
-        dc.DrawEllipse(null, BezelInnerPen, center, radius - 0.5, radius - 0.5);
-
-        int[] bankTicks = [-60, -45, -30, -15, 0, 15, 30, 45, 60];
+        // Top roll-bank ticks just inside the glass rim (bezel PNG provides the 0° orange index tick)
+        int[] bankTicks = hasBezelPng ? [-60, -45, -30, -15, 15, 30, 45, 60] : [-60, -45, -30, -15, 0, 15, 30, 45, 60];
+        double tickOuterR = hasBezelPng ? (bezelHalf * pngInnerRatio) : radius;
         foreach (int deg in bankTicks)
         {
             double rad = (deg - 90) * Math.PI / 180.0;
-            double rOut = radius;
-            double rIn = deg == 0 ? radius - 9 : radius - 5.5;
+            double rIn = deg == 0 ? tickOuterR - 8.5 : tickOuterR - 5.0;
             dc.DrawLine(
                 deg == 0 ? OrangeZeroTickPen : PitchLadderPen,
                 new Point(center.X + Math.Cos(rad) * rIn, center.Y + Math.Sin(rad) * rIn),
-                new Point(center.X + Math.Cos(rad) * rOut, center.Y + Math.Sin(rad) * rOut));
+                new Point(center.X + Math.Cos(rad) * tickOuterR, center.Y + Math.Sin(rad) * tickOuterR));
+        }
+
+        dc.Pop(); // Clip
+
+        if (hasBezelPng)
+        {
+            // Dedicated transparent machined gunmetal circular bezel overlay (4 hex corner bolts + cardinal orange ticks)
+            dc.DrawImage(AttitudeBezelImage!, new Rect(center.X - bezelHalf, center.Y - bezelHalf, bezelHalf * 2.0, bezelHalf * 2.0));
+        }
+        else
+        {
+            dc.DrawEllipse(null, BezelOuterPen, center, radius + 1.0, radius + 1.0);
+            dc.DrawEllipse(null, BezelInnerPen, center, radius - 0.5, radius - 0.5);
         }
     }
 }

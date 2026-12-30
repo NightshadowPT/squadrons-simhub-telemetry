@@ -1149,6 +1149,39 @@ public sealed class ControllersFfbAndStabilityTests
         Assert.Contains("TestProfileSwitchPopupCommand", appsXaml, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void DedicatedIndustrialTextures_ExistAndAreWiredIntoThemeAndControls()
+    {
+        string dir = AppContext.BaseDirectory;
+        string? repoRoot = null;
+        for (int i = 0; i < 7 && dir != null; i++)
+        {
+            if (File.Exists(Path.Combine(dir, "SquadronsSimHubTelemetry.sln")))
+            {
+                repoRoot = dir;
+                break;
+            }
+            dir = Directory.GetParent(dir)?.FullName!;
+        }
+        Assert.NotNull(repoRoot);
+
+        string appRoot = Path.Combine(repoRoot!, "src", "SquadronsTelemetry.App");
+        Assert.True(File.Exists(Path.Combine(appRoot, "Assets", "Textures", "brushed_gunmetal_tile.png")));
+        Assert.True(File.Exists(Path.Combine(appRoot, "Assets", "Textures", "attitude_bezel_transparent.png")));
+        Assert.True(File.Exists(Path.Combine(appRoot, "Assets", "Textures", "crt_bezel_overlay.png")));
+
+        string csproj = File.ReadAllText(Path.Combine(appRoot, "SquadronsTelemetry.App.csproj"));
+        string themeXaml = File.ReadAllText(Path.Combine(appRoot, "Themes", "CockpitTheme.xaml"));
+        string horizonCs = File.ReadAllText(Path.Combine(appRoot, "Controls", "ArtificialHorizonControl.cs"));
+        string waveformCs = File.ReadAllText(Path.Combine(appRoot, "Controls", "TelemetryWaveformControl.cs"));
+
+        Assert.Contains("Assets\\Textures\\*.png", csproj, StringComparison.Ordinal);
+        Assert.Contains("Assets/Textures/brushed_gunmetal_tile.png", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("BrushedGunmetalTileBrush", themeXaml, StringComparison.Ordinal);
+        Assert.Contains("Assets/Textures/attitude_bezel_transparent.png", horizonCs, StringComparison.Ordinal);
+        Assert.Contains("Assets/Textures/crt_bezel_overlay.png", waveformCs, StringComparison.Ordinal);
+    }
+
     private sealed class StubInputProvider : IFlightInputProvider
     {
         public FlightControlInput Current { get; set; } = new();

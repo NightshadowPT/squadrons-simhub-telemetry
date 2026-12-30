@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using SquadronsTelemetry.Core.Models;
 
 namespace SquadronsTelemetry.App.Controls;
@@ -8,6 +9,7 @@ namespace SquadronsTelemetry.App.Controls;
 /// <summary>
 /// Real-time 60 FPS industrial CRT oscilloscope visualizing either Orientation (Pitch / Roll / YawRate)
 /// or Linear G-Forces (Surge / Sway / Heave) with dark graticule grid, subtle CRT scanline texture,
+/// dedicated vintage CRT glass vignette overlay (Assets/Textures/crt_bezel_overlay.png),
 /// and glowing dual-pass phosphor cyan/amber/green wave traces.
 /// </summary>
 public sealed class TelemetryWaveformControl : FrameworkElement
@@ -24,6 +26,7 @@ public sealed class TelemetryWaveformControl : FrameworkElement
 
     private TelemetryFrame[] _frames = Array.Empty<TelemetryFrame>();
 
+    private static readonly BitmapImage? CrtBezelImage = LoadTexture("pack://application:,,,/Assets/Textures/crt_bezel_overlay.png");
     private static readonly Brush CrtBgBrush;
     private static readonly Brush ScanlineOverlayBrush;
     private static readonly Pen OuterBezelPen = new(new SolidColorBrush(Color.FromRgb(39, 46, 58)), 1.5);    // #272E3A
@@ -88,6 +91,29 @@ public sealed class TelemetryWaveformControl : FrameworkElement
         LegendScaleBrush.Freeze();
     }
 
+    public TelemetryWaveformControl()
+    {
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+    }
+
+    private static BitmapImage? LoadTexture(string packUri)
+    {
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = new Uri(packUri, UriKind.Absolute);
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public void UpdateSamples(TelemetryFrame[] frames)
     {
         _frames = frames;
@@ -104,7 +130,8 @@ public sealed class TelemetryWaveformControl : FrameworkElement
         var outerRect = new Rect(0.5, 0.5, w - 1.0, h - 1.0);
         dc.DrawRoundedRectangle(CrtBgBrush, OuterBezelPen, outerRect, 4, 4);
 
-        var clipRect = new RectangleGeometry(new Rect(2, 2, Math.Max(1, w - 4), Math.Max(1, h - 4)), 3, 3);
+        var innerRect = new Rect(2, 2, Math.Max(1, w - 4), Math.Max(1, h - 4));
+        var clipRect = new RectangleGeometry(innerRect, 3, 3);
         dc.PushClip(clipRect);
 
         double topPad = 21.0;
@@ -136,7 +163,11 @@ public sealed class TelemetryWaveformControl : FrameworkElement
         }
 
         // Subtle CRT scanline texture overlay across the phosphor screen
-        dc.DrawRectangle(ScanlineOverlayBrush, null, new Rect(2, 2, w - 4, h - 4));
+        dc.DrawRectangle(ScanlineOverlayBrush, null, innerRect);
+
+        // Dedicated vintage CRT glass bezel vignette & edge shading overlay
+        if (CrtBezelImage != null)
+            dc.DrawImage(CrtBezelImage, innerRect);
 
         // Crisp CRT top-left channel legend + right-aligned scale range
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
