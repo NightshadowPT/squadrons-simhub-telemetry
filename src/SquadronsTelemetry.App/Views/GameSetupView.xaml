@@ -11,29 +11,18 @@
 
         <!-- Zero-Scroll Sub-Tab Strip: [Game, Hook & Gate] · [Controllers & Bindings] -->
         <Border Grid.Row="0" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,0,0,1" Margin="0,0,0,10">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource AccentCyanBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2" Margin="0,0,8,4" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding SelectedGameProfile.DisplayName}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
-                    </Border>
-                    <Border Background="{StaticResource BgElevatedBrush}" BorderBrush="{StaticResource AccentAmberBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2" Margin="0,0,0,4" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding ActiveEffectiveGenreDisplayName}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}"/>
-                    </Border>
-                </StackPanel>
-
-                <StackPanel Orientation="Horizontal">
-                    <Button Style="{StaticResource SubTabButton}"
-                            Content="Game, Hook &amp; Gate"
-                            Command="{Binding SelectGameSubTabCommand}" CommandParameter="0"
-                            Tag="{Binding IsGameSubTabHookGate}"
-                            AutomationProperties.Name="SubTab: Game, Hook &amp; Gate"/>
-                    <Button Style="{StaticResource SubTabButton}"
-                            Content="Controllers &amp; Bindings"
-                            Command="{Binding SelectGameSubTabCommand}" CommandParameter="1"
-                            Tag="{Binding IsGameSubTabControllers}"
-                            AutomationProperties.Name="SubTab: Controllers &amp; Bindings"/>
-                </StackPanel>
-            </DockPanel>
+            <StackPanel Orientation="Horizontal">
+                <Button Style="{StaticResource SubTabButton}"
+                        Content="Game, Hook &amp; Gate"
+                        Command="{Binding SelectGameSubTabCommand}" CommandParameter="0"
+                        Tag="{Binding IsGameSubTabHookGate}"
+                        AutomationProperties.Name="SubTab: Game, Hook &amp; Gate"/>
+                <Button Style="{StaticResource SubTabButton}"
+                        Content="Controllers &amp; Bindings"
+                        Command="{Binding SelectGameSubTabCommand}" CommandParameter="1"
+                        Tag="{Binding IsGameSubTabControllers}"
+                        AutomationProperties.Name="SubTab: Controllers &amp; Bindings"/>
+            </StackPanel>
         </Border>
 
         <!-- ══════════════════════════════════════════════════════════════════ -->

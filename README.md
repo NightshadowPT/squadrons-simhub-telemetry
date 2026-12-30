@@ -1,15 +1,15 @@
-# Motion Forge (v2.25.0-alpha.10) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
+# Motion Forge (v2.25.0-alpha.11) — Peripherals to Motion Translation Engine (Racing • Flight • Space)
 
 A native **Windows (.NET 8 WPF)** multi-game telemetry bridge, **Simagic Wheel & Pedals / MOZA AB9 DirectInput Force Feedback** driver, **Hybrid Audio + Screen Hit Detector**, game-hook suite, and live cockpit HUD that translates HOTAS, steering wheels, pedals, shifters, and game hooks into 6DOF motion, wheel/stick FFB, wind, and ButtKicker/ShakeIt haptics for **SimHub 9.11.5+ External Sim Integration** at 100 Hz — protected by a **6-layer motion rig safety pipeline** and a **Telemetry Output Gate**.
 
-### What's New in v2.25.0-alpha.10 (Scalable Industrial Hardware Console Rebuild + Dedicated Textures)
-- **Bundled Industrial Typography & Unmodified Anvil Brand Lockup**: Bundled offline SIL OFL industrial fonts (`Chakra Petch`, `Rajdhani`, `Share Tech Mono`, `JetBrains Mono`) directly into `Assets/Fonts/` for razor-sharp, zero-blur `"MOTION FORGE"` (`#F4F6F8` / `#FF5500`) display lettering and crisp monospace telemetry readouts, paired with the exact unmodified transparent anvil PNG (`Assets/motion_forge_app_icon_transparent.png`).
-- **Seamless Brushed Gunmetal Panels & Exact Inset Bevels**: Upgraded all `HardwareBevelCard` and `HudCard` containers with the seamless 256×256 brushed gunmetal texture tile (`Assets/Textures/brushed_gunmetal_tile.png`) and exact `2px solid #272E3A` + `inset 1px 1px 0 #3E495B` / `-1px -1px 0 #0A0C0F` bevel framing.
-- **Dedicated Transparent Attitude Bezel & CRT Glass Overlay**: Layered the circular machined 4-bolt bezel (`Assets/Textures/attitude_bezel_transparent.png`) flush over the Artificial Horizon & G-Ball and the vintage CRT glass vignette (`Assets/Textures/crt_bezel_overlay.png`) over both live telemetry oscilloscopes.
-- **Sharp-Cornered Discrete Segmented LED Gauges**: Replaced `THROTTLE`, `BOOST CAP`, and `BUTTKICKER` bars with a scalable [`SegmentedBarControl`](src/SquadronsTelemetry.App/Controls/SegmentedBarControl.cs) and sharpened all 6DOF bipolar LED strips (`BipolarMeterControl`).
+### What's New in v2.25.0-alpha.11 (Soft-Start & Gate Status Fix + UI Refinements)
+- **Fixed `RAMPING IN (0%)...` Stall Across MAME, Hook & Gated Profiles**: `TelemetryEngine.IsSoftStartRamping` now only reports ramping while actively ramping up (`active == true`), preventing the `START MOTION` button from freezing at `RAMPING IN (0%)...` when waiting for MAME Lua, External Hook UDP, Memory Lock, Game Focus, Manual Hotkey, or Pause Sync.
+- **Accurate Amber Waiting Status in Output Gate**: Replaced the misleading green `ACTIVE` readout in `Always When Started` mode with clear amber `Gate: Waiting for MAME` / `ARMED (HOLDING FLAT) — ...` messaging whenever a hook is waiting for the game or paused in attract/menus.
+- **Cleaner Game & Controllers Tab**: Removed the redundant top-right game name and genre badges (already displayed in the top header game selector).
+- **Orange Effect Matrix Row Dividers**: Styled the horizontal lines separating effects in **Tuning & Effects** in clean forge orange so each effect row is effortless to read across all 3 columns (Motion Rig, Stick/Wheel FFB, and ButtKicker).
 
 > **Direct Download (Ready-to-Run Windows x64 `MotionForge.exe` + All Game Hooks + ShakeIt Profile + Full Source):**
-> **[Download MotionForge.zip (v2.25.0-alpha.10)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.10/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
+> **[Download MotionForge.zip (v2.25.0-alpha.11)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases/download/v2.25.0-alpha.11/MotionForge.zip)**  |  **[Mirror (repo `releases/MotionForge.zip`)](https://github.com/NightshadowPT/squadrons-simhub-telemetry/raw/main/releases/MotionForge.zip)**
 > *(View [All GitHub Releases](https://github.com/NightshadowPT/squadrons-simhub-telemetry/releases))*
 
 ---

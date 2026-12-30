@@ -201,7 +201,7 @@
                         </Border>
 
                         <!-- ─── ROW 1: ENGINE RPM VIBRATION ─── -->
-                        <Border Grid.Row="1" Grid.ColumnSpan="7" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="0,5"/>
+                        <Border Grid.Row="1" Grid.ColumnSpan="7" BorderBrush="#88FF5500" BorderThickness="0,1,0,0" Padding="0,5"/>
                         <TextBlock Grid.Row="1" Grid.Column="0" Text="{Binding EffectEngineRpmLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         <DockPanel Grid.Row="1" Grid.Column="2" VerticalAlignment="Center" Margin="0,5">
                             <Ellipse DockPanel.Dock="Left" Style="{StaticResource LiveEffectLed}" Tag="{Binding IsMotionEngineLive, Mode=OneWay}"/>
@@ -229,7 +229,7 @@
                         </DockPanel>
 
                         <!-- ─── ROW 2: PRIMARY WEAPON / GEAR SHIFT ─── -->
-                        <Border Grid.Row="2" Grid.ColumnSpan="7" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="0,5"/>
+                        <Border Grid.Row="2" Grid.ColumnSpan="7" BorderBrush="#66FF5500" BorderThickness="0,1,0,0" Padding="0,5"/>
                         <TextBlock Grid.Row="2" Grid.Column="0" Text="{Binding EffectPrimaryWeaponLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         <DockPanel Grid.Row="2" Grid.Column="2" VerticalAlignment="Center" Margin="0,5">
                             <Ellipse DockPanel.Dock="Left" Style="{StaticResource LiveEffectLed}" Tag="{Binding IsMotionGunLive, Mode=OneWay}"/>
@@ -257,7 +257,7 @@
                         </DockPanel>
 
                         <!-- ─── ROW 3: MISSILE / CURB & BRAKE ─── -->
-                        <Border Grid.Row="3" Grid.ColumnSpan="7" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="0,5"/>
+                        <Border Grid.Row="3" Grid.ColumnSpan="7" BorderBrush="#66FF5500" BorderThickness="0,1,0,0" Padding="0,5"/>
                         <TextBlock Grid.Row="3" Grid.Column="0" Text="{Binding EffectMissileLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         <DockPanel Grid.Row="3" Grid.Column="2" VerticalAlignment="Center" Margin="0,5">
                             <Ellipse DockPanel.Dock="Left" Style="{StaticResource LiveEffectLed}" Tag="{Binding IsMotionMissileLive, Mode=OneWay}"/>
@@ -285,7 +285,7 @@
                         </DockPanel>
 
                         <!-- ─── ROW 4: BOOST / AFTERBURNER / TURBO KICK ─── -->
-                        <Border Grid.Row="4" Grid.ColumnSpan="7" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="0,5"/>
+                        <Border Grid.Row="4" Grid.ColumnSpan="7" BorderBrush="#66FF5500" BorderThickness="0,1,0,0" Padding="0,5"/>
                         <TextBlock Grid.Row="4" Grid.Column="0" Text="{Binding EffectBoostKickLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         <DockPanel Grid.Row="4" Grid.Column="2" VerticalAlignment="Center" Margin="0,5">
                             <Ellipse DockPanel.Dock="Left" Style="{StaticResource LiveEffectLed}" Tag="{Binding IsMotionBoostLive, Mode=OneWay}"/>
@@ -313,7 +313,7 @@
                         </DockPanel>
 
                         <!-- ─── ROW 5: AFTERBURNER / TURBO SUSTAIN ─── -->
-                        <Border Grid.Row="5" Grid.ColumnSpan="7" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="0,5"/>
+                        <Border Grid.Row="5" Grid.ColumnSpan="7" BorderBrush="#66FF5500" BorderThickness="0,1,0,0" Padding="0,5"/>
                         <TextBlock Grid.Row="5" Grid.Column="0" Text="{Binding EffectBoostSustainLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         <DockPanel Grid.Row="5" Grid.Column="2" VerticalAlignment="Center" Margin="0,5">
                             <Ellipse DockPanel.Dock="Left" Style="{StaticResource LiveEffectLed}" Tag="{Binding IsMotionBoostSustainLive, Mode=OneWay}"/>
@@ -341,7 +341,7 @@
                         </DockPanel>
 
                         <!-- ─── ROW 6: DRIFT / HIGH-G / TIRE SKID BUFFET ─── -->
-                        <Border Grid.Row="6" Grid.ColumnSpan="7" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="0,5"/>
+                        <Border Grid.Row="6" Grid.ColumnSpan="7" BorderBrush="#66FF5500" BorderThickness="0,1,0,0" Padding="0,5"/>
                         <TextBlock Grid.Row="6" Grid.Column="0" Text="{Binding EffectDriftSkidMotionLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         <DockPanel Grid.Row="6" Grid.Column="2" VerticalAlignment="Center" Margin="0,5">
                             <Ellipse DockPanel.Dock="Left" Style="{StaticResource LiveEffectLed}" Tag="{Binding IsMotionDriftSkidLive, Mode=OneWay}"/>
@@ -369,7 +369,7 @@
                         </DockPanel>
 
                         <!-- ─── ROW 7: INCOMING HIT / CRASH IMPACT ─── -->
-                        <Border Grid.Row="7" Grid.ColumnSpan="7" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Padding="0,5"/>
+                        <Border Grid.Row="7" Grid.ColumnSpan="7" BorderBrush="#66FF5500" BorderThickness="0,1,0,0" Padding="0,5"/>
                         <TextBlock Grid.Row="7" Grid.Column="0" Text="{Binding EffectHitImpactLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         <DockPanel Grid.Row="7" Grid.Column="2" VerticalAlignment="Center" Margin="0,5">
                             <Ellipse DockPanel.Dock="Left" Style="{StaticResource LiveEffectLed}" Tag="{Binding IsMotionHitLive, Mode=OneWay}"/>
@@ -397,7 +397,7 @@
                         </DockPanel>
 
                         <!-- ─── ROW 8: ALIGNED DEVICE-SPECIFIC FORCES FOOTER ─── -->
-                        <Border Grid.Row="8" Grid.ColumnSpan="7" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="0,1,0,0" Margin="0,6,0,8"/>
+                        <Border Grid.Row="8" Grid.ColumnSpan="7" BorderBrush="#88FF5500" BorderThickness="0,1,0,0" Margin="0,6,0,8"/>
 
                         <StackPanel Grid.Row="9" Grid.Column="0" VerticalAlignment="Top">
                             <TextBlock Text="DEVICE-SPECIFIC" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}"/>
