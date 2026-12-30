@@ -2017,10 +2017,15 @@ public sealed class TelemetryEngine : IDisposable
             TelemetryOutputState stateBefore = _outputState;
             TelemetryFrame processed = ProcessFrame(raw, dt);
             TelemetryFrame effectiveRaw;
+            bool inlineTestActive;
             lock (_stateLock)
+            {
                 effectiveRaw = _lastEffectiveRaw;
+                inlineTestActive = _activeTestBurst != InlineTestBurstKind.None && _testBurstElapsedSec < _testBurstDurationSec;
+            }
 
             // Serialize FFB synthesis + dispatch under _ffbLock so TriggerEmergencyPark() can NEVER race an in-flight ApplyCommand!
+            // CRITICAL LOCK ORDER: Never acquire _stateLock while holding _ffbLock (TriggerEmergencyPark / ClearEmergencyPark lock _stateLock -> _ffbLock).
             StickFfbCommand ffbCmd;
             lock (_ffbLock)
             {
@@ -2036,7 +2041,7 @@ public sealed class TelemetryEngine : IDisposable
                 }
 
                 bool motionEnabled = _outputState == TelemetryOutputState.Transmitting && !_emergencyParked;
-                bool muteFfbForTest = IsInlineTestActive && (TestTargetMask & InlineTestTargetMask.Ffb) == 0;
+                bool muteFfbForTest = inlineTestActive && (TestTargetMask & InlineTestTargetMask.Ffb) == 0;
                 ffbCmd = muteFfbForTest
                     ? StickFfbCommand.Zero
                     : _stickFfbSynthesizer.Synthesize(
