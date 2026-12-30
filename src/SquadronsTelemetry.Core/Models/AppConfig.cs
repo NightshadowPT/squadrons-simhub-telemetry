@@ -451,7 +451,7 @@ public sealed class HotasBindingSettings : System.ComponentModel.INotifyProperty
     private bool _useDirectStickCueing = true;
     private float _stickResponsiveness = 0.85f;
     private float _shipInertia = 0.55f;
-    private float _wheelSteeringGain = 1.65f;
+    private float _wheelSteeringGain = 1.50f;
     private float _steeringReversalSmoothness = 0.45f;
 
     // Axis slots: 0=X, 1=Y, 2=Z, 3=R(Rz), 4=U, 5=V
@@ -2348,7 +2348,7 @@ public sealed class AppConfig
         h.Deadzone = ClampFinite(h.Deadzone, 0f, 0.45f, 0.05f);
         h.StickResponsiveness = ClampFinite(h.StickResponsiveness, 0.2f, 1.0f, 0.85f);
         h.ShipInertia = ClampFinite(h.ShipInertia, 0f, 1.0f, 0.55f);
-        h.WheelSteeringGain = ClampFinite(h.WheelSteeringGain, 0.50f, 3.50f, 1.65f);
+        h.WheelSteeringGain = ClampFinite(h.WheelSteeringGain, 0.50f, 3.50f, 1.50f);
         h.SteeringReversalSmoothness = ClampFinite(h.SteeringReversalSmoothness, 0f, 1.0f, 0.45f);
     }
 

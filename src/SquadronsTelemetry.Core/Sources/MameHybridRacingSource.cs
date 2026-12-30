@@ -149,19 +149,18 @@ public sealed class MameHybridRacingSource : ITelemetrySource
         MameHybridTelemetrySnapshot snap = _mameSource.GetHybridSnapshot();
 
         // Direct 100 Hz Wheel & Pedals inputs (Simagic / DirectInput / WinMM / XInput)
-        // fused with MAME's calibrated :ADC.0 steering lock via a smooth C∞ tanh lock curve
-        // (zero infinite-slope snap through center, strong side-to-side tilt for 270° turns even on 540°–900° DD wheels).
-        float directWheelRaw = System.Math.Clamp(SanitizeFinite(ctrl.Roll, 0f), -1f, 1f);
-        float directWheelCurved = RacingSteeringConditioner.ApplySteeringCurve(directWheelRaw, bindings.WheelSteeringGain);
+        // kept strictly linear across the entire 270°–900° wheel range (zero center-steepening jolt, zero early flatline!)
+        // and fused cleanly with MAME's :ADC.0 steering lock.
+        float directWheelLinear = RacingSteeringConditioner.SanitizeLinearWheel(ctrl.Roll);
         float mameSteer = System.Math.Clamp(SanitizeFinite(snap.Steer, 0f), -1f, 1f) * (bindings.InvertRollAxis ? -1f : 1f);
 
         float wheelSteerTarget;
-        if (MathF.Abs(directWheelCurved) >= 0.02f)
+        if (MathF.Abs(directWheelLinear) >= 0.02f)
         {
-            // Prefer instant 100 Hz direct wheel, and smoothly scale up when MAME's 270-deg arcade lock reaches higher deflection in the same direction
-            wheelSteerTarget = (MathF.Sign(mameSteer) == MathF.Sign(directWheelCurved) && MathF.Abs(mameSteer) > MathF.Abs(directWheelCurved))
+            // Prefer instant 100 Hz direct wheel, and scale up when MAME's 270-deg arcade lock reaches higher deflection in the same direction
+            wheelSteerTarget = (MathF.Sign(mameSteer) == MathF.Sign(directWheelLinear) && MathF.Abs(mameSteer) > MathF.Abs(directWheelLinear))
                 ? mameSteer
-                : directWheelCurved;
+                : directWheelLinear;
         }
         else if (MathF.Abs(mameSteer) >= 0.02f)
         {
@@ -169,11 +168,12 @@ public sealed class MameHybridRacingSource : ITelemetrySource
         }
         else
         {
-            wheelSteerTarget = directWheelCurved;
+            wheelSteerTarget = directWheelLinear;
         }
 
-        // Critically-damped 2nd-order weight-transfer damper softens left<->right direction reversals with zero overshoot
+        // C2-smooth critically-damped 2nd-order weight-transfer damper softens left<->right direction reversals with zero overshoot
         float wheelSteer = _steeringConditioner.Step(wheelSteerTarget, bindings.SteeringReversalSmoothness, dt);
+        float steeringGain = RacingSteeringConditioner.ClampSteeringGain(bindings.WheelSteeringGain);
 
         LastInput = ctrl with { Roll = wheelSteerTarget };
         float gasPedal = System.Math.Clamp(SanitizeFinite(ctrl.Throttle, 0f), 0f, 1f);
@@ -381,11 +381,11 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             float skidSwayJitter = isSkidding ? MathF.Sin(_simTime * 36f) * skid * 5.6f : 0f;
             float skidHeaveChatter = isSkidding ? MathF.Cos(_simTime * 29f) * skid * 2.4f : 0f;
 
-            targetSwayMs2 = System.Math.Clamp(steerLateral * 24.0f + skidSwayJitter, -24f, 24f);
+            targetSwayMs2 = System.Math.Clamp(steerLateral * 23.0f * steeringGain + skidSwayJitter, -45f, 45f);
             // Cars tilt outward opposite to turn (-RollDeg on right turn); bikes lean into turn (+RollDeg)
             float rollSign = isBike ? 1f : -1f;
-            float maxSteerRollDeg = isBike ? 34.0f : 28.0f;
-            targetRollDeg = System.Math.Clamp(rollSign * steerLateral * maxSteerRollDeg + snap.MotorX * 2.4f, -34f, 34f);
+            float maxSteerRollDeg = isBike ? 32.0f : 26.0f;
+            targetRollDeg = System.Math.Clamp(rollSign * steerLateral * maxSteerRollDeg * steeringGain + snap.MotorX * 2.4f, -55f, 55f);
 
             yawRate = steerLateral * 88f + (isSkidding ? skidSign * skid * 48f : 0f);
             _headingDeg = AngleMath.Wrap360(_headingDeg + yawRate * dt);

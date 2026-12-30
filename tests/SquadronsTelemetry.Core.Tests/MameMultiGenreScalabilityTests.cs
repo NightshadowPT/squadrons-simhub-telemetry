@@ -1641,15 +1641,44 @@ public sealed class MameMultiGenreScalabilityTests
     [Fact]
     public void RacingSteeringConditioner_SmoothZeroCrossing_270DegGainAndZeroOvershootReversal()
     {
-        // 1. Finite, gentle zero-crossing slope (no infinite-slope Pow(0.58) snap near center!)
-        float nearZero = RacingSteeringConditioner.ApplySteeringCurve(0.05f, 1.65f);
-        Assert.InRange(nearZero, 0.08f, 0.13f);
+        // 1. Strictly linear wheel input (ZERO center-steepening jolt, ZERO early flatline!)
+        Assert.Equal(0.05f, RacingSteeringConditioner.SanitizeLinearWheel(0.05f), 4);
+        Assert.Equal(0.50f, RacingSteeringConditioner.SanitizeLinearWheel(0.50f), 4);
+        Assert.Equal(1.00f, RacingSteeringConditioner.SanitizeLinearWheel(1.00f), 4);
 
-        // 2. Increasing WheelSteeringGain scales a 270-deg turn on a 900-deg wheel (raw = 0.30) cleanly toward full cornering authority
-        float defaultTurn = RacingSteeringConditioner.ApplySteeringCurve(0.30f, 1.65f);
-        float boostedTurn = RacingSteeringConditioner.ApplySteeringCurve(0.30f, 2.80f);
-        Assert.True(boostedTurn > defaultTurn + 0.15f && boostedTurn <= 1.0f,
-            $"Higher WheelSteeringGain must boost 270-deg turn authority (default={defaultTurn:F3}, boosted={boostedTurn:F3}).");
+        // 2. Raising WheelSteeringGain from 1.00x -> 2.00x genuinely doubles actual Roll & Sway tilt on a 270-deg turn
+        //    (even at 50% and 100% raw wheel deflection — never capped at 1.0 by an input tanh!)
+        var outRunProfile = GameProfileCatalog.GetById("mame_outrun");
+        float MeasureSteadyRoll(float wheelRaw, float steeringGain)
+        {
+            var b = new HotasBindingSettings { WheelSteeringGain = steeringGain, SteeringReversalSmoothness = 0.45f };
+            var src = new FlightModelTelemetrySource(
+                new StaticFlightInputProvider(new FlightControlInput
+                {
+                    Roll = wheelRaw,
+                    Throttle = 0.80f,
+                    ActiveDeviceName = "SIMAGIC Alpha",
+                    HasActiveDevice = true
+                }),
+                () => b,
+                () => outRunProfile);
+            src.Start();
+            TelemetryFrame last = new();
+            for (int i = 0; i < 90; i++)
+                last = src.Sample(0.01f);
+            return MathF.Abs(last.RollDegrees);
+        }
+
+        float rollAt1x = MeasureSteadyRoll(0.50f, 1.00f);
+        float rollAt2x = MeasureSteadyRoll(0.50f, 2.00f);
+        Assert.True(rollAt2x > rollAt1x * 1.90f && rollAt2x < rollAt1x * 2.10f,
+            $"Expected WheelSteeringGain 2.0x ({rollAt2x:F2} deg) to be ~2x of 1.0x ({rollAt1x:F2} deg).");
+
+        // Full 100% lock on a 270-deg wheel MUST ALSO increase substantially from 1.0x -> 2.0x (not flatline!)
+        float fullLock1x = MeasureSteadyRoll(1.00f, 1.00f);
+        float fullLock2x = MeasureSteadyRoll(1.00f, 2.00f);
+        Assert.True(fullLock2x > fullLock1x * 1.75f,
+            $"Expected full-lock 270-deg Roll to scale clearly from 1.0x ({fullLock1x:F2} deg) to 2.0x ({fullLock2x:F2} deg).");
 
         // 3. Critically-damped 2nd-order reversal damper: flipping -1.0 -> +1.0 must never overshoot +1.0,
         //    and higher SteeringReversalSmoothness produces a measurably softer peak reversal rate!
@@ -1660,7 +1689,7 @@ public sealed class MameMultiGenreScalabilityTests
             float prev = cond.Current;
             float peakRate = 0f;
             maxVal = -1f;
-            for (int i = 0; i < 120; i++)
+            for (int i = 0; i < 150; i++)
             {
                 float cur = cond.Step(1.0f, smoothness, 0.01f);
                 peakRate = MathF.Max(peakRate, MathF.Abs(cur - prev) / 0.01f);

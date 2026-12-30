@@ -414,11 +414,11 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
     {
         _carSimTime += dt;
 
-        float steerRaw = System.Math.Clamp(input.Roll, -1f, 1f);
-        // Smooth C∞ tanh direct-drive lock curve + critically-damped 2nd-order weight-transfer damper
-        // (matches MameHybridRacingSource: rich tilt on 270° turns + zero abrupt snap on direction reversals!)
-        float steerTarget = RacingSteeringConditioner.ApplySteeringCurve(steerRaw, bindings.WheelSteeringGain);
+        // Strictly linear wheel input + C2-smooth critically-damped 2nd-order weight-transfer damper
+        // (zero center jolt, zero early flatline; WheelSteeringGain scales output Roll & Sway tilt linearly!)
+        float steerTarget = RacingSteeringConditioner.SanitizeLinearWheel(input.Roll);
         float steer = _carSteeringConditioner.Step(steerTarget, bindings.SteeringReversalSmoothness, dt);
+        float steeringGain = RacingSteeringConditioner.ClampSteeringGain(bindings.WheelSteeringGain);
         float gas = System.Math.Clamp(input.Throttle, 0f, 1f);
         float brake = System.Math.Clamp(input.Brake, 0f, 1f);
         bool nitro = input.BoostHeld;
@@ -455,14 +455,14 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
             : (cornerDemand > 0.58f ? System.Math.Clamp((cornerDemand - 0.58f) * 2.4f, 0f, 1f) : 0f);
         bool isSkidding = skid > 0.15f;
 
-        // Progressive cornering authority (sqrt speed ramp + 0.30 desk-test floor so turning the Simagic wheel
+        // Progressive cornering authority (sqrt speed ramp + 0.35 desk-test floor so turning the Simagic wheel
         // produces clear, smooth feedback even before flooring the gas pedal!)
         float speedCurve = MathF.Sqrt(System.Math.Clamp(speedNorm, 0f, 1.15f));
-        float steerAuthority = 0.30f + 0.85f * speedCurve;
+        float steerAuthority = 0.35f + 0.85f * speedCurve;
         float steerLateral = steer * steerAuthority;
 
         float skidChatter = isSkidding ? MathF.Sin(_carSimTime * 40f) * skid * 4.2f : 0f;
-        float swayMs2 = System.Math.Clamp(steerLateral * 21.0f + skidChatter, -24f, 24f);
+        float swayMs2 = System.Math.Clamp(steerLateral * 22.0f * steeringGain + skidChatter, -45f, 45f);
         float yawRate = steer * System.Math.Max(0.25f, speedNorm) * spec.MaxYawRateDegSec + (isSkidding ? MathF.Sign(steer) * skid * 38f : 0f);
         _carHeadingDeg = AngleMath.Wrap360(_carHeadingDeg + yawRate * dt);
 
@@ -472,8 +472,8 @@ public sealed class FlightModelTelemetrySource : ITelemetrySource
             isMotorcycle ? -16f : -12f,
             14f);
         float rollDeg = isMotorcycle
-            ? System.Math.Clamp(steer * (8f + 24f * speedCurve), -34f, 34f)
-            : System.Math.Clamp(-steerLateral * 24.0f, -28f, 28f);
+            ? System.Math.Clamp(steer * (8f + 24f * speedCurve) * steeringGain, -55f, 55f)
+            : System.Math.Clamp(-steerLateral * 26.0f * steeringGain, -55f, 55f);
         float heaveMs2 = speedNorm * 0.9f * MathF.Sin(_carSimTime * (15f + speedNorm * 30f));
 
         float gearSpan = 1f / System.Math.Max(1, spec.MaxGears);

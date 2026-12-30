@@ -296,11 +296,11 @@
                                         <DockPanel>
                                             <Border DockPanel.Dock="Right" Style="{StaticResource NumericResetPill}"
                                                     behaviors:InputSafetyBehaviors.ResetTargetSlider="{Binding ElementName=SliderWheelGain}"
-                                                    behaviors:InputSafetyBehaviors.DefaultValue="1.65">
+                                                    behaviors:InputSafetyBehaviors.DefaultValue="1.50">
                                                 <TextBlock Text="{Binding Config.Hotas.WheelSteeringGain, StringFormat='{}{0:F2}x'}" FontFamily="{StaticResource MonoFont}" FontSize="11" HorizontalAlignment="Center"/>
                                             </Border>
                                             <TextBlock Text="Steering Lock Gain" Style="{StaticResource MutedLabel}"
-                                                       ToolTip="Boosts side-to-side cornering tilt for 270° arcade turns or 540°–900° direct-drive wheel bases (higher = more roll per degree of wheel turn)."/>
+                                                       ToolTip="Linearly multiplies side-to-side cornering Roll &amp; Sway tilt across the full wheel turn (no center jolt, respects Max Roll &amp; Max G clamps)."/>
                                         </DockPanel>
                                         <Slider x:Name="SliderWheelGain" Minimum="0.50" Maximum="3.50" SmallChange="0.05" LargeChange="0.15" Value="{Binding Config.Hotas.WheelSteeringGain}"/>
                                     </StackPanel>
