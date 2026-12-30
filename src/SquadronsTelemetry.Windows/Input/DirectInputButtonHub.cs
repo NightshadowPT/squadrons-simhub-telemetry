@@ -412,12 +412,16 @@ public sealed class DirectInputButtonHub : IDisposable
 
         return role switch
         {
+            // Flight stick MUST expose >= 2 analog axes (prevents 0-axis MOZA grip/LED endpoints from hijacking Pitch/Roll!)
             ControllerHardwareRole.FlightStick =>
+                axisCount < 2 ? 0 :
                 ContainsAny(name, "ab9") ? 120 :
                 (ContainsAny(name, "ab6", "moza") && !ContainsAny(name, "moza r", "wheel", "pedal")) ? 105 :
                 (isFlightStick && !isThrottle && !isWheel && !isPedals && !isShifter) ? 80 : 0,
 
+            // Flight throttle MUST expose >= 1 analog axis (prevents 0-axis VKB STEM/ATEM button boxes from hijacking Throttle!)
             ControllerHardwareRole.FlightThrottle =>
+                axisCount <= 0 ? 0 :
                 ContainsAny(name, "stecs") ? 120 :
                 isThrottle ? 95 : 0,
 
@@ -429,6 +433,7 @@ public sealed class DirectInputButtonHub : IDisposable
                 (isWheel && !isFlightStick && !isThrottle) ? 90 : 0,
 
             ControllerHardwareRole.RacingPedals =>
+                axisCount <= 0 ? 0 :
                 (isSimagic && isPedals) || ContainsAny(name, "p1000", "p2000", "p500") ? 120 :
                 isPedals ? 95 :
                 // Fallback: combined wheel+pedal base if no standalone pedals device exists

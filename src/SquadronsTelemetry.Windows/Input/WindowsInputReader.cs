@@ -120,6 +120,7 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     private readonly Func<ControllerAssignmentSettings>? _getControllers;
     private readonly Func<GameGenre>? _getGenre;
     private readonly Func<(bool Ok, float ValueSigned, string DeviceName)>? _readFfbWheelAxisX;
+    private readonly Func<int, int, int, (bool Ok, float PitchSigned, float RollSigned, float YawSigned, string DeviceName)>? _readFfbFlightStickAxes;
     private float _keyboardThrottle = 0.5f;
     private float _keyboardOverlayThrottle;
     private double _lctrlSoloStartSec = -1.0;
@@ -129,20 +130,24 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     private bool _brakeAxisHasMoved;
     private float _brakeAxisRestSample;
 
-    // Separate/combined USB pedals DirectInput auto-polarity & auto-axis resolver (handles Simagic P1000/P2000 X/Y/Z/Rx/Ry/Rz & CAN-bus)
+    // DirectInput axis scratch buffers (Racing pedals + Flight stick & throttle)
     private readonly int[] _diPedalAxesScratch = new int[DirectInputButtonHub.AxisCount];
+    private readonly int[] _diStickAxesScratch = new int[DirectInputButtonHub.AxisCount];
+    private readonly int[] _diThrottleAxesScratch = new int[DirectInputButtonHub.AxisCount];
     private readonly DirectInputPedalResolver _diPedalResolver = new();
 
     public WindowsInputReader(
         Func<bool>? isGameFocused = null,
         Func<ControllerAssignmentSettings>? getControllers = null,
         Func<GameGenre>? getGenre = null,
-        Func<(bool Ok, float ValueSigned, string DeviceName)>? readFfbWheelAxisX = null)
+        Func<(bool Ok, float ValueSigned, string DeviceName)>? readFfbWheelAxisX = null,
+        Func<int, int, int, (bool Ok, float PitchSigned, float RollSigned, float YawSigned, string DeviceName)>? readFfbFlightStickAxes = null)
     {
         _isGameFocused = isGameFocused;
         _getControllers = getControllers;
         _getGenre = getGenre;
         _readFfbWheelAxisX = readFfbWheelAxisX;
+        _readFfbFlightStickAxes = readFfbFlightStickAxes;
     }
 
     private bool IsKeyboardInputAllowed() => _isGameFocused == null || _isGameFocused();
@@ -298,14 +303,14 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
     }
 
     /// <summary>
-    /// Finds the best matching WinMM joystick index for the given genre when no saved selection exists yet:
-    /// prefers Simagic / steering wheels / pedals for Racing games and MOZA AB9 / VKB STECS / flight sticks for Flight games.
+    /// Finds the highest-scoring WinMM joystick index for the given genre using the same role scorer as DirectInput:
+    /// prefers Simagic Wheelbase for Racing (never Pedals/AB9) and MOZA AB9 / Flight Stick for Flight (never VKB STECS/Pedals).
     /// </summary>
     public int FindPreferredWinMmJoystickIndex(bool isRacing)
     {
-        string[] keywords = isRacing
-            ? ["simagic", "alpha", "wheel", "pedal", "p1000", "p2000", "fanatec", "moza r", "g29", "g920", "g923", "t300", "thrustmaster"]
-            : ["ab9", "moza", "vkb", "stecs", "gladiator", "gunfighter", "virpil", "winwing", "warthog", "hotas", "stick", "flight"];
+        var role = isRacing
+            ? DirectInputButtonHub.ControllerHardwareRole.RacingWheel
+            : DirectInputButtonHub.ControllerHardwareRole.FlightStick;
 
         try
         {
@@ -317,6 +322,9 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
             };
 
             int firstConnected = -1;
+            int bestIndex = -1;
+            int bestScore = 0;
+
             for (uint i = 0; i < max; i++)
             {
                 if (joyGetPosEx(i, ref info) != JOYERR_NOERROR)
@@ -328,13 +336,21 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                 if (joyGetDevCapsW(i, out var caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR &&
                     !string.IsNullOrWhiteSpace(caps.szPname))
                 {
-                    foreach (string kw in keywords)
+                    int score = DirectInputButtonHub.ScoreDeviceForRole(
+                        caps.szPname,
+                        (int)caps.wNumAxes,
+                        (int)caps.wNumButtons,
+                        role);
+                    if (score > bestScore)
                     {
-                        if (caps.szPname.Contains(kw, StringComparison.OrdinalIgnoreCase))
-                            return (int)i;
+                        bestScore = score;
+                        bestIndex = (int)i;
                     }
                 }
             }
+
+            if (bestIndex >= 0)
+                return bestIndex;
 
             return firstConnected >= 0 ? firstConnected : 0;
         }
@@ -352,7 +368,18 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
         bool isRacing = _getGenre?.Invoke().IsGroundVehicle() ?? false;
         ControllerAssignmentSettings? controllers = _getControllers?.Invoke();
 
-        // 0. Racing multi-device DirectInput path (supports separate USB Wheel + separate USB Pedals + separate USB Shifter!)
+        // 0A. Flight multi-device DirectInput path (supports MOZA AB9 Flight Stick + VKB STECS Throttle directly!)
+        bool hasDiFlightStick = false;
+        float diFlightPitch = 0f;
+        float diFlightRoll = 0f;
+        float diFlightYaw = 0f;
+        string diFlightStickName = string.Empty;
+
+        bool hasDiFlightThrottle = false;
+        float diFlightThrottle = 0f;
+        string diFlightThrottleName = string.Empty;
+
+        // 0B. Racing multi-device DirectInput path (supports separate USB Wheel + separate USB Pedals + separate USB Shifter!)
         bool hasDiWheel = false;
         float diWheelSteer = 0f;
         string diWheelName = string.Empty;
@@ -365,6 +392,73 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
 
         int shifterActiveSlot = 0;
         string shifterDevName = string.Empty;
+
+        if (!isRacing && controllers != null)
+        {
+            int pitchAxisIdx = System.Math.Clamp(bindings.PitchAxis, 0, DirectInputButtonHub.AxisCount - 1);
+            int rollAxisIdx = System.Math.Clamp(bindings.RollAxis, 0, DirectInputButtonHub.AxisCount - 1);
+            int yawAxisIdx = System.Math.Clamp(bindings.YawAxis, 0, DirectInputButtonHub.AxisCount - 1);
+
+            if (_diHub.TryGetRawAxesForRole(controllers.FlightStickDevice, DirectInputButtonHub.ControllerHardwareRole.FlightStick, _diStickAxesScratch, out int stickAxisCount, out string sName) &&
+                stickAxisCount >= 2)
+            {
+                hasDiFlightStick = true;
+                diFlightStickName = sName;
+                float rawPitch = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_diStickAxesScratch[pitchAxisIdx]);
+                float rawRoll = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_diStickAxesScratch[rollAxisIdx]);
+                diFlightPitch = ApplyDeadzone(rawPitch, bindings.Deadzone) * (bindings.InvertPitchAxis ? -1f : 1f);
+                diFlightRoll = ApplyDeadzone(rawRoll, bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f);
+
+                // Only read Yaw on sticks that physically expose >= 3 axes (2-axis sticks like MOZA AB9 have no twist axis!)
+                if (stickAxisCount >= 3 && yawAxisIdx != pitchAxisIdx && yawAxisIdx != rollAxisIdx)
+                {
+                    float rawYaw = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_diStickAxesScratch[yawAxisIdx]);
+                    diFlightYaw = ApplyDeadzone(rawYaw, bindings.Deadzone) * (bindings.InvertYawAxis ? -1f : 1f);
+                }
+            }
+
+            // Combine with DirectInputFfbService's already-acquired Exclusive FFB stick handle so Exclusive FFB
+            // NEVER locks out MOZA AB9 Pitch/Roll/Yaw motion!
+            if (_readFfbFlightStickAxes != null && !ControllerAssignmentSettings.IsDisabledSelection(controllers.FlightStickDevice))
+            {
+                var ffbStick = _readFfbFlightStickAxes(pitchAxisIdx, rollAxisIdx, yawAxisIdx);
+                if (ffbStick.Ok)
+                {
+                    float ffbPitch = ApplyDeadzone(ffbStick.PitchSigned, bindings.Deadzone) * (bindings.InvertPitchAxis ? -1f : 1f);
+                    float ffbRoll = ApplyDeadzone(ffbStick.RollSigned, bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f);
+                    bool diDead = MathF.Abs(diFlightPitch) < 0.005f && MathF.Abs(diFlightRoll) < 0.005f;
+                    bool ffbLive = MathF.Abs(ffbPitch) >= 0.005f || MathF.Abs(ffbRoll) >= 0.005f;
+                    if (!hasDiFlightStick || (diDead && ffbLive))
+                    {
+                        hasDiFlightStick = true;
+                        diFlightPitch = ffbPitch;
+                        diFlightRoll = ffbRoll;
+                        if (!string.IsNullOrWhiteSpace(ffbStick.DeviceName))
+                            diFlightStickName = ffbStick.DeviceName;
+                    }
+                }
+            }
+
+            // Explicit DirectInput Throttle axis override takes top priority if bound by user
+            if (bindings.ThrottleDirectInputAxisIndex >= 0 &&
+                (!string.IsNullOrWhiteSpace(bindings.ThrottleDeviceId) || !string.IsNullOrWhiteSpace(bindings.ThrottleDeviceName)) &&
+                _diHub.TryGetAxisNormalized01(bindings.ThrottleDeviceId, bindings.ThrottleDeviceName, bindings.ThrottleDirectInputAxisIndex, bindings.InvertThrottleAxis, out float boundThrottle))
+            {
+                hasDiFlightThrottle = true;
+                diFlightThrottle = boundThrottle;
+                diFlightThrottleName = bindings.ThrottleDeviceName;
+            }
+            else if (_diHub.TryGetRawAxesForRole(controllers.FlightThrottleDevice, DirectInputButtonHub.ControllerHardwareRole.FlightThrottle, _diThrottleAxesScratch, out int thrAxisCount, out string tName) &&
+                     thrAxisCount > 0)
+            {
+                // Dedicated Flight Throttle (e.g. VKB STECS) -> configured ThrottleAxis slot (Z=2 by default)
+                int thrSlot = System.Math.Clamp(bindings.ThrottleAxis, 0, DirectInputButtonHub.AxisCount - 1);
+                float norm = System.Math.Clamp(_diThrottleAxesScratch[thrSlot] / 65535f, 0f, 1f);
+                hasDiFlightThrottle = true;
+                diFlightThrottle = bindings.InvertThrottleAxis ? (1f - norm) : norm;
+                diFlightThrottleName = tName;
+            }
+        }
 
         if (isRacing && controllers != null)
         {
@@ -460,7 +554,7 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
             }
         }
 
-        // 1. Try WinMM HOTAS / Joystick for primary axes + combined multi-device buttons
+        // 1. Try WinMM HOTAS / Joystick as fallback for legacy drivers + combine DirectInput primary axes & multi-device buttons
         try
         {
             var joy = new JOYINFOEX
@@ -471,9 +565,13 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
 
             uint joyId = (uint)System.Math.Max(0, bindings.JoystickIndex);
             bool winMmOk = joyGetPosEx(joyId, ref joy) == JOYERR_NOERROR;
-            if (winMmOk || (isRacing && (hasDiWheel || hasDiGas || hasDiBrake)))
+            bool hasAnyDiController = (isRacing && (hasDiWheel || hasDiGas || hasDiBrake)) ||
+                                      (!isRacing && (hasDiFlightStick || hasDiFlightThrottle));
+            if (winMmOk || hasAnyDiController)
             {
-                string devName = winMmOk ? $"HOTAS #{joyId}" : diWheelName;
+                string devName = winMmOk
+                    ? $"HOTAS #{joyId}"
+                    : (isRacing ? diWheelName : diFlightStickName);
                 JOYCAPSW caps = default;
                 bool hasCaps = winMmOk && joyGetDevCapsW(joyId, out caps, (uint)Marshal.SizeOf<JOYCAPSW>()) == JOYERR_NOERROR;
                 if (hasCaps && !string.IsNullOrWhiteSpace(caps.szPname))
@@ -492,21 +590,27 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                       ]
                     : [0f, 0f, 0f, 0f, 0f, 0f];
 
-                float pitch = winMmOk
-                    ? ApplyDeadzone(GetAxis(axes, bindings.PitchAxis), bindings.Deadzone) * (bindings.InvertPitchAxis ? -1f : 1f)
-                    : 0f;
+                float pitch = hasDiFlightStick
+                    ? diFlightPitch
+                    : (winMmOk ? ApplyDeadzone(GetAxis(axes, bindings.PitchAxis), bindings.Deadzone) * (bindings.InvertPitchAxis ? -1f : 1f) : 0f);
                 float roll = hasDiWheel
                     ? diWheelSteer
-                    : (winMmOk ? ApplyDeadzone(GetAxis(axes, bindings.RollAxis), bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f) : 0f);
+                    : (hasDiFlightStick
+                        ? diFlightRoll
+                        : (winMmOk ? ApplyDeadzone(GetAxis(axes, bindings.RollAxis), bindings.Deadzone) * (bindings.InvertRollAxis ? -1f : 1f) : 0f));
                 bool hasYawAxis = winMmOk && WinMmAxisCapabilities.HasAxis(caps.wCaps, hasCaps, bindings.YawAxis);
-                float yaw = hasYawAxis
-                    ? ApplyDeadzone(GetAxis(axes, bindings.YawAxis), bindings.Deadzone) * (bindings.InvertYawAxis ? -1f : 1f)
-                    : 0f;
+                float yaw = hasDiFlightStick
+                    ? diFlightYaw
+                    : (hasYawAxis ? ApplyDeadzone(GetAxis(axes, bindings.YawAxis), bindings.Deadzone) * (bindings.InvertYawAxis ? -1f : 1f) : 0f);
 
                 float throttle;
                 if (hasDiGas)
                 {
                     throttle = diGasValue;
+                }
+                else if (hasDiFlightThrottle)
+                {
+                    throttle = diFlightThrottle;
                 }
                 else if (bindings.ThrottleDirectInputAxisIndex >= 0 &&
                     (!string.IsNullOrWhiteSpace(bindings.ThrottleDeviceId) || !string.IsNullOrWhiteSpace(bindings.ThrottleDeviceName)) &&
@@ -572,6 +676,16 @@ public sealed class WindowsInputReader : IFlightInputProvider, IDisposable
                         parts.Add(HotasBindingSettings.ShortenDeviceName(diPedalsName));
                     if (!string.IsNullOrWhiteSpace(shifterDevName))
                         parts.Add(HotasBindingSettings.ShortenDeviceName(shifterDevName));
+                    if (parts.Count > 0)
+                        devName = string.Join(" + ", parts);
+                }
+                else if (!isRacing && (hasDiFlightStick || hasDiFlightThrottle))
+                {
+                    var parts = new List<string>(2);
+                    if (!string.IsNullOrWhiteSpace(diFlightStickName)) parts.Add(HotasBindingSettings.ShortenDeviceName(diFlightStickName));
+                    else if (!string.IsNullOrWhiteSpace(devName)) parts.Add(HotasBindingSettings.ShortenDeviceName(devName));
+                    if (!string.IsNullOrWhiteSpace(diFlightThrottleName) && !string.Equals(diFlightThrottleName, diFlightStickName, StringComparison.OrdinalIgnoreCase))
+                        parts.Add(HotasBindingSettings.ShortenDeviceName(diFlightThrottleName));
                     if (parts.Count > 0)
                         devName = string.Join(" + ", parts);
                 }

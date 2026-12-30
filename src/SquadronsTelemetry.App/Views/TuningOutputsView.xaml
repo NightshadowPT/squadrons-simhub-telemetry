@@ -452,6 +452,7 @@
                                     <TextBlock Text="ROAD &amp; SURFACE" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentOrangeBrush}"/>
                                 </DockPanel>
                                 <DockPanel>
+                                    <Ellipse DockPanel.Dock="Left" Style="{StaticResource LiveEffectLed}" Tag="{Binding IsBkRoadRumbleLive, Mode=OneWay}"/>
                                     <Border DockPanel.Dock="Right" Style="{StaticResource NumericResetPill}" behaviors:InputSafetyBehaviors.ResetTargetSlider="{Binding ElementName=S_BRoad}" behaviors:InputSafetyBehaviors.DefaultValue="0.70">
                                         <TextBlock Text="{Binding Config.Tuning.RoadRumbleStrength, StringFormat='{}{0:F2}x'}" FontFamily="{StaticResource MonoFont}" FontSize="10" HorizontalAlignment="Center"/>
                                     </Border>
@@ -459,6 +460,7 @@
                                 </DockPanel>
                                 <Slider x:Name="S_BRoad" Minimum="0" Maximum="2.0" SmallChange="0.05" LargeChange="0.10" Foreground="{StaticResource AccentOrangeBrush}" Value="{Binding Config.Tuning.RoadRumbleStrength}"/>
                                 <DockPanel Margin="0,2,0,0">
+                                    <Ellipse DockPanel.Dock="Left" Style="{StaticResource LiveEffectLed}" Tag="{Binding IsBkOffRoadCrashLive, Mode=OneWay}"/>
                                     <Border DockPanel.Dock="Right" Style="{StaticResource NumericResetPill}" behaviors:InputSafetyBehaviors.ResetTargetSlider="{Binding ElementName=S_BOff}" behaviors:InputSafetyBehaviors.DefaultValue="1.00">
                                         <TextBlock Text="{Binding Config.Tuning.OffRoadAndCrashShakerIntensity, StringFormat='{}{0:F2}x'}" FontFamily="{StaticResource MonoFont}" FontSize="10" HorizontalAlignment="Center"/>
                                     </Border>

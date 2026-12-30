@@ -1168,7 +1168,7 @@ public sealed partial class MainViewModel
         if (_suppressHotasAutosave)
             return;
 
-        Config.SaveActiveShipHotasProfile(_selectedGameProfile.Id);
+        Config.SaveActiveGameHotasProfile(_selectedGameProfile.Id);
         ScheduleDebouncedAutosave();
     }
 
@@ -1706,6 +1706,7 @@ public sealed partial class MainViewModel
         foreach (string dev in _inputReader.EnumerateDevices())
             DetectedDevices.Add(dev);
         PopulateControllerRoleDropdowns();
+        SyncWinMmJoystickIndexFromSelectedRole();
         OnPropertyChanged(nameof(ControlsPillState));
         OnPropertyChanged(nameof(ControlsPillText));
     }

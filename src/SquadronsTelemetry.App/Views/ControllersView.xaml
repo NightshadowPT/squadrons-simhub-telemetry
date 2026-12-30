@@ -169,6 +169,21 @@
                             <StackPanel>
                                 <TextBlock Text="2. PEDALS (GAS / BRAKE + HPR)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentGreenBrightBrush}" Margin="0,0,0,5"/>
                                 <ComboBox ItemsSource="{Binding SelectableRacingPedalsDevices}" SelectedItem="{Binding Config.Controllers.RacingPedalsDevice}" Margin="0,0,0,5"/>
+                                <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,0,4">
+                                    <Run Text="Resolved: " Foreground="{StaticResource TextMutedBrush}"/>
+                                    <Run Text="{Binding ResolvedRacingPedalsText, Mode=OneWay}" FontWeight="Bold">
+                                        <Run.Style>
+                                            <Style TargetType="Run">
+                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsRacingPedalsResolved}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Run.Style>
+                                    </Run>
+                                </TextBlock>
                                 <TextBlock Text="{Binding SecondaryPedalsFfbStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentCyanBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,0,5"/>
                                 <DockPanel Margin="0,0,0,4">
                                     <Button DockPanel.Dock="Right" Content="×" Command="{Binding ClearBindThrottleCommand}" Width="24" MinHeight="24" Padding="0" Margin="4,0,0,0"/>
@@ -402,10 +417,17 @@
                             </StackPanel>
                         </UniformGrid>
 
-                        <UniformGrid Columns="2">
-                            <CheckBox Content="XInput Gamepad Fallback" IsChecked="{Binding Config.Hotas.UseXInputGamepad}"/>
-                            <CheckBox Content="Keyboard Action Fallback (Space/Shift/C/F)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
-                        </UniformGrid>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0"
+                                        ToolTip="Legacy WinMM fallback index (auto-synced to your selected MOZA AB9 / Simagic Wheel; DirectInput reads your selected controllers directly).">
+                                <TextBlock Text="WinMM #:" Style="{StaticResource MutedLabel}" FontSize="11" Margin="0,0,5,0"/>
+                                <TextBox Text="{Binding Config.Hotas.JoystickIndex}" Width="42" MinHeight="24" Padding="4,2" HorizontalContentAlignment="Center"/>
+                            </StackPanel>
+                            <UniformGrid Columns="2">
+                                <CheckBox Content="XInput Gamepad Fallback" IsChecked="{Binding Config.Hotas.UseXInputGamepad}"/>
+                                <CheckBox Content="Keyboard Action Fallback (Space/Shift/C/F)" IsChecked="{Binding Config.Hotas.UseKeyboardFallback}"/>
+                            </UniformGrid>
+                        </DockPanel>
                     </StackPanel>
                 </Border>
 

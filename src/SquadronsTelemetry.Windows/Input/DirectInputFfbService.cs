@@ -58,9 +58,14 @@ public sealed class DirectInputFfbService : IStickFfbService
     private volatile bool _isSecondaryPedalsConnected;
     private volatile string _secondaryPedalsStatusText = "Not active";
     private volatile int _connectGeneration;
-    private volatile bool _hasPrimaryAxisX;
+    private volatile bool _hasPrimaryAxes;
     private volatile float _latestPrimaryAxisX;
-    private JoystickState _ffbWheelState = new();
+    private volatile float _latestPrimaryAxisY;
+    private volatile float _latestPrimaryAxisZ;
+    private volatile float _latestPrimaryAxisRx;
+    private volatile float _latestPrimaryAxisRy;
+    private volatile float _latestPrimaryAxisRz;
+    private JoystickState _ffbPrimaryState = new();
 
     private string _lastPreferredSetting = StickFfbSettings.AutoDetectDeviceLabel;
     private long _lastConnectAttemptTicks;
@@ -94,7 +99,7 @@ public sealed class DirectInputFfbService : IStickFfbService
     /// </summary>
     public bool TryGetLatestWheelAxisX(out float valueSigned, out string deviceName)
     {
-        if (_isRacingMode && _isConnected && _hasPrimaryAxisX)
+        if (_isRacingMode && _isConnected && _hasPrimaryAxes)
         {
             valueSigned = _latestPrimaryAxisX;
             deviceName = _connectedDeviceName;
@@ -104,6 +109,38 @@ public sealed class DirectInputFfbService : IStickFfbService
         deviceName = string.Empty;
         return false;
     }
+
+    /// <summary>
+    /// Lock-free readback of the primary FFB flight stick axes (-1..+1) sampled directly from the
+    /// already-acquired Exclusive FFB handle (e.g. MOZA AB9) so Exclusive FFB never locks out Pitch/Roll/Yaw!
+    /// </summary>
+    public bool TryGetLatestFlightStickAxes(int pitchAxis, int rollAxis, int yawAxis, out float pitchSigned, out float rollSigned, out float yawSigned, out string deviceName)
+    {
+        if (!_isRacingMode && _isConnected && _hasPrimaryAxes)
+        {
+            pitchSigned = ReadCachedAxisSigned(pitchAxis);
+            rollSigned = ReadCachedAxisSigned(rollAxis);
+            yawSigned = ReadCachedAxisSigned(yawAxis);
+            deviceName = _connectedDeviceName;
+            return true;
+        }
+        pitchSigned = 0f;
+        rollSigned = 0f;
+        yawSigned = 0f;
+        deviceName = string.Empty;
+        return false;
+    }
+
+    private float ReadCachedAxisSigned(int slot) => slot switch
+    {
+        0 => _latestPrimaryAxisX,
+        1 => _latestPrimaryAxisY,
+        2 => _latestPrimaryAxisZ,
+        3 => _latestPrimaryAxisRx,
+        4 => _latestPrimaryAxisRy,
+        5 => _latestPrimaryAxisRz,
+        _ => 0f
+    };
 
     private static double ElapsedSeconds(long sinceTicks) =>
         sinceTicks == 0 ? double.PositiveInfinity : Stopwatch.GetElapsedTime(sinceTicks).TotalSeconds;
@@ -263,9 +300,8 @@ public sealed class DirectInputFfbService : IStickFfbService
                 return;
             }
 
-            // Sample live steering X-axis directly from the already-acquired Exclusive FFB wheel handle (zero conflict!)
-            if (_isRacingMode)
-                SamplePrimaryAxisXLocked();
+            // Sample live primary axes directly from the already-acquired Exclusive FFB handle (zero conflict on Simagic Alpha & MOZA AB9!)
+            SamplePrimaryAxesLocked();
 
             // Always run hardware-boundary NaN/Infinity sanitization + 0.75 composite torque ceiling
             // and 18-60 Hz periodic frequency clamp before touching DirectInput actuators.
@@ -890,16 +926,21 @@ public sealed class DirectInputFfbService : IStickFfbService
         return anyFailed;
     }
 
-    private void SamplePrimaryAxisXLocked()
+    private void SamplePrimaryAxesLocked()
     {
         if (_joystick == null)
             return;
         try
         {
             try { _joystick.Poll(); } catch { }
-            _joystick.GetCurrentState(ref _ffbWheelState);
-            _latestPrimaryAxisX = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_ffbWheelState.X);
-            _hasPrimaryAxisX = true;
+            _joystick.GetCurrentState(ref _ffbPrimaryState);
+            _latestPrimaryAxisX = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_ffbPrimaryState.X);
+            _latestPrimaryAxisY = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_ffbPrimaryState.Y);
+            _latestPrimaryAxisZ = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_ffbPrimaryState.Z);
+            _latestPrimaryAxisRx = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_ffbPrimaryState.RotationX);
+            _latestPrimaryAxisRy = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_ffbPrimaryState.RotationY);
+            _latestPrimaryAxisRz = DirectInputButtonHub.NormalizeDirectInputAxisSigned(_ffbPrimaryState.RotationZ);
+            _hasPrimaryAxes = true;
         }
         catch
         {
@@ -928,8 +969,13 @@ public sealed class DirectInputFfbService : IStickFfbService
         _primaryGuid = Guid.Empty;
         _isConnected = false;
         _connectedDeviceName = string.Empty;
-        _hasPrimaryAxisX = false;
+        _hasPrimaryAxes = false;
         _latestPrimaryAxisX = 0f;
+        _latestPrimaryAxisY = 0f;
+        _latestPrimaryAxisZ = 0f;
+        _latestPrimaryAxisRx = 0f;
+        _latestPrimaryAxisRy = 0f;
+        _latestPrimaryAxisRz = 0f;
 
         _pedalsPeriodicEffect = null;
         _pedalsJoystick = null;

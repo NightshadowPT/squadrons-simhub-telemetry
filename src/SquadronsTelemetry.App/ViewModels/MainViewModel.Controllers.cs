@@ -255,17 +255,26 @@ public sealed partial class MainViewModel
 
     private void SyncWinMmJoystickIndexFromSelectedRole()
     {
-        string primaryRoleDevice = ActiveEffectiveGenre.IsGroundVehicle()
+        bool isRacing = ActiveEffectiveGenre.IsGroundVehicle();
+        string primaryRoleDevice = isRacing
             ? Config.Controllers.RacingWheelDevice
             : Config.Controllers.FlightStickDevice;
 
-        if (ControllerAssignmentSettings.IsAutoSelection(primaryRoleDevice) ||
-            ControllerAssignmentSettings.IsDisabledSelection(primaryRoleDevice))
-        {
+        if (ControllerAssignmentSettings.IsDisabledSelection(primaryRoleDevice))
             return;
-        }
 
-        int winMmIndex = _inputReader.FindWinMmIndexForDeviceName(primaryRoleDevice);
+        string? resolvedName = ControllerAssignmentSettings.IsAutoSelection(primaryRoleDevice)
+            ? _inputReader.ResolveControllerName(
+                primaryRoleDevice,
+                isRacing
+                    ? DirectInputButtonHub.ControllerHardwareRole.RacingWheel
+                    : DirectInputButtonHub.ControllerHardwareRole.FlightStick)
+            : primaryRoleDevice;
+
+        int winMmIndex = !string.IsNullOrWhiteSpace(resolvedName)
+            ? _inputReader.FindWinMmIndexForDeviceName(resolvedName)
+            : _inputReader.FindPreferredWinMmJoystickIndex(isRacing);
+
         if (winMmIndex >= 0 && Config.Hotas.JoystickIndex != winMmIndex)
         {
             _suppressHotasAutosave = true;

@@ -199,7 +199,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             () => ActiveEffectiveGenre,
             () => _stickFfbService.TryGetLatestWheelAxisX(out float wheelX, out string wheelName)
                 ? (true, wheelX, wheelName)
-                : (false, 0f, string.Empty));
+                : (false, 0f, string.Empty),
+            (pAx, rAx, yAx) => _stickFfbService.TryGetLatestFlightStickAxes(pAx, rAx, yAx, out float p, out float r, out float y, out string sName)
+                ? (true, p, r, y, sName)
+                : (false, 0f, 0f, 0f, string.Empty));
         _memorySource = new SquadronsMemorySource(() => Config.MemoryProfile, () => Config.Tuning, () => _selectedGameProfile);
         _flightModelSource = new FlightModelTelemetrySource(_inputReader, () => Config.Hotas, () => _selectedGameProfile);
         _simSource = new SimulatorTelemetrySource();
