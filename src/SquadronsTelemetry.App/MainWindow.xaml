@@ -38,35 +38,35 @@
                     BorderBrush="{StaticResource HardwareBevelBorderBrush}"
                     BorderThickness="2"
                     CornerRadius="4"
-                    Padding="12,8,14,8">
+                    Padding="10,7,12,7">
                 <Grid>
                     <!-- Corner Hex Rivets -->
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-7,-3,0,0"/>
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-9,0"/>
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-7,0,0,-3"/>
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-9,-3"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-5,-2,0,0"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-7,0"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-5,0,0,-2"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-7,-2"/>
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <!-- Standalone Transparent Faceted Anvil Logo Asset -->
                         <Image Source="pack://application:,,,/Assets/anvil_logo.png"
-                               Height="54"
+                               Height="48"
                                Stretch="Uniform"
                                RenderOptions.BitmapScalingMode="HighQuality"
                                VerticalAlignment="Center"
-                               Margin="0,0,11,0"/>
+                               Margin="0,0,9,0"/>
 
                         <StackPanel VerticalAlignment="Center">
                             <!-- Wordmark + Pulsing LIVE Pill -->
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="MOTION"
                                            FontFamily="{StaticResource DisplayFont}"
-                                           FontSize="22"
+                                           FontSize="21"
                                            FontWeight="Bold"
                                            Foreground="{StaticResource TextPrimaryBrush}"
                                            VerticalAlignment="Center"/>
                                 <TextBlock Text=" FORGE"
                                            FontFamily="{StaticResource DisplayFont}"
-                                           FontSize="22"
+                                           FontSize="21"
                                            FontWeight="Bold"
                                            Foreground="{StaticResource AccentOrangeBrush}"
                                            VerticalAlignment="Center">
@@ -86,7 +86,7 @@
                             <!-- Glowing Molten Orange Tagline -->
                             <TextBlock Text="FEEL EVERY GAME."
                                        FontFamily="{StaticResource DisplayFont}"
-                                       FontSize="11.5"
+                                       FontSize="11"
                                        FontWeight="Bold"
                                        Foreground="{StaticResource AccentOrangeBrush}"
                                        Margin="0,-2,0,2">
@@ -99,7 +99,7 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="TELEMETRY &amp; MOTION SYNTHESIS ENGINE"
                                            FontFamily="{StaticResource UiFont}"
-                                           FontSize="9"
+                                           FontSize="8.5"
                                            FontWeight="SemiBold"
                                            Foreground="{StaticResource TextMutedBrush}"
                                            VerticalAlignment="Center"/>
@@ -107,12 +107,12 @@
                                         BorderBrush="#66FFA500"
                                         BorderThickness="1"
                                         CornerRadius="3"
-                                        Padding="5,0.5"
-                                        Margin="6,0,0,0"
+                                        Padding="4,0.5"
+                                        Margin="5,0,0,0"
                                         VerticalAlignment="Center">
                                     <TextBlock Text="{Binding AppVersionText, StringFormat='[{0}]'}"
                                                FontFamily="{StaticResource MonoFont}"
-                                               FontSize="9.5"
+                                               FontSize="9"
                                                FontWeight="Bold"
                                                Foreground="{StaticResource AccentAmberBrush}"/>
                                 </Border>
@@ -128,13 +128,13 @@
                     BorderBrush="{StaticResource HardwareBevelBorderBrush}"
                     BorderThickness="2"
                     CornerRadius="4"
-                    Padding="12,8">
+                    Padding="10,7">
                 <Grid>
                     <!-- Corner Hex Rivets -->
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-7,-3,0,0"/>
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-7,0"/>
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-7,0,0,-3"/>
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-7,-3"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-5,-2,0,0"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-5,0"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-5,0,0,-2"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-5,-2"/>
 
                     <Grid>
                         <Grid.RowDefinitions>
@@ -151,22 +151,29 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
-                            <!-- Grouped & Searchable Game Picker + Auto-Detect -->
-                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="GAME:" FontFamily="{StaticResource DisplayFont}" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                                <Grid x:Name="GamePickerAnchor">
+                            <!-- Grouped & Searchable Game Picker + Guaranteed-Visible Auto-Detect -->
+                            <Grid Grid.Column="0" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Column="0" Text="GAME:" FontFamily="{StaticResource DisplayFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+
+                                <Grid Grid.Column="1" x:Name="GamePickerAnchor" HorizontalAlignment="Stretch" MaxWidth="270">
                                     <Button x:Name="GamePickerTriggerButton"
                                             Command="{Binding ToggleGamePickerCommand}"
                                             AutomationProperties.Name="Game Picker Dropdown"
-                                            MinWidth="220" MaxWidth="290" MinHeight="32" Padding="9,4"
+                                            MinWidth="175" MinHeight="32" Padding="8,4"
                                             Background="{StaticResource BgInsetBrush}"
                                             BorderBrush="{StaticResource BorderBrushHighlight}"
                                             HorizontalContentAlignment="Stretch"
                                             ToolTip="Click to search games, pin Favorites (★), or manage dynamic MAME ROM profiles">
                                         <DockPanel>
-                                            <TextBlock DockPanel.Dock="Right" Text="▾" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="7,0,0,0" VerticalAlignment="Center"/>
-                                            <Border DockPanel.Dock="Right" Background="#161A20" BorderBrush="#272E3A" BorderThickness="1" CornerRadius="3" Padding="5,1" Margin="7,0,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding ActiveEffectiveGenreDisplayName}" FontFamily="{StaticResource MonoFont}" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
+                                            <TextBlock DockPanel.Dock="Right" Text="▾" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                            <Border DockPanel.Dock="Right" Background="#161A20" BorderBrush="#272E3A" BorderThickness="1" CornerRadius="3" Padding="4,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding ActiveEffectiveGenreDisplayName}" FontFamily="{StaticResource MonoFont}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}"/>
                                             </Border>
                                             <TextBlock Text="{Binding SelectedGameProfile.DisplayName}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                         </DockPanel>
@@ -309,23 +316,24 @@
                                     </Popup>
                                 </Grid>
 
-                                <CheckBox Content="Auto-Detect"
+                                <CheckBox Grid.Column="2"
+                                          Content="Auto-Detect"
                                           IsChecked="{Binding AutoSwitchRunningGame}"
                                           ToolTip="Automatically switches to the matching game or MAME ROM profile whenever a game launches (stops motion safely on switch)."
                                           VerticalAlignment="Center"
-                                          Margin="9,0,0,0"/>
-                            </StackPanel>
+                                          Margin="8,0,4,0"/>
+                            </Grid>
 
                             <!-- Recessed UDP Rate & Semantic Safety Guard Telemetry Readout -->
-                            <Border Grid.Column="1" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1.5" CornerRadius="4" Padding="9,4" Margin="8,0,10,0" VerticalAlignment="Center">
+                            <Border Grid.Column="1" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1.5" CornerRadius="4" Padding="8,4" Margin="6,0,8,0" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <StackPanel Margin="0,0,10,0">
+                                    <StackPanel Margin="0,0,9,0">
                                         <TextBlock Text="UDP RATE" FontSize="8.5" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding UdpRateText}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}"/>
+                                        <TextBlock Text="{Binding UdpRateText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}"/>
                                     </StackPanel>
                                     <StackPanel>
                                         <TextBlock Text="SAFETY GUARD" FontSize="8.5" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding SafetyStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" FontWeight="Bold">
+                                        <TextBlock Text="{Binding SafetyStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
@@ -350,25 +358,25 @@
                                     BorderBrush="{StaticResource BorderBrushHighlight}"
                                     BorderThickness="1.5"
                                     CornerRadius="4"
-                                    Padding="4"
-                                    Margin="0,0,12,0"
+                                    Padding="3"
+                                    Margin="0,0,9,0"
                                     VerticalAlignment="Center">
                                 <Grid>
-                                    <Ellipse Width="3" Height="3" Fill="#4B586E" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-2,-2,0,0"/>
-                                    <Ellipse Width="3" Height="3" Fill="#4B586E" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-2,0"/>
-                                    <Ellipse Width="3" Height="3" Fill="#4B586E" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-2,0,0,-2"/>
-                                    <Ellipse Width="3" Height="3" Fill="#4B586E" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-2,-2"/>
+                                    <Ellipse Width="3" Height="3" Fill="#4B586E" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-1.5,-1.5,0,0"/>
+                                    <Ellipse Width="3" Height="3" Fill="#4B586E" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-1.5,-1.5,0"/>
+                                    <Ellipse Width="3" Height="3" Fill="#4B586E" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-1.5,0,0,-1.5"/>
+                                    <Ellipse Width="3" Height="3" Fill="#4B586E" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-1.5,-1.5"/>
 
                                     <Button Content="{Binding OutputButtonText}"
                                             Command="{Binding ToggleOutputCommand}"
                                             IsEnabled="{Binding CanToggleOutput}"
                                             ToolTip="Starts sending 100 Hz telemetry to SimHub from a flat, level rig (Safe Start). Click again to smoothly level and stop."
                                             FontFamily="{StaticResource DisplayFont}"
-                                            FontSize="13.5"
+                                            FontSize="13"
                                             FontWeight="Bold"
-                                            MinWidth="148"
-                                            MinHeight="36"
-                                            Padding="12,5">
+                                            MinWidth="128"
+                                            MinHeight="34"
+                                            Padding="10,4">
                                         <Button.Style>
                                             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                                 <Setter Property="Background">
@@ -417,11 +425,11 @@
                                         Command="{Binding EngageEmergencyParkCommand}"
                                         ToolTip="ISO 13850 Latching Soft E-STOP (F12). Immediately zeroes all 6DOF, FFB, and ButtKicker outputs. Use the Reset banner below to clear when safe."
                                         FontFamily="{StaticResource DisplayFont}"
-                                        FontSize="13.5"
+                                        FontSize="13"
                                         FontWeight="Bold"
-                                        MinWidth="148"
-                                        MinHeight="36"
-                                        Padding="12,5">
+                                        MinWidth="132"
+                                        MinHeight="34"
+                                        Padding="10,4">
                                     <Button.Style>
                                         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                             <Setter Property="Background">
