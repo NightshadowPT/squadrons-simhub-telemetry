@@ -1211,6 +1211,8 @@ public sealed class TelemetryEngine : IDisposable
             : 0f;
         if (!isRacing && raw.WeaponsFiring && active && weaponMotionStr > 0.01f && tuning.SurgeGain > 0.01f && gain > 0.01f)
             activeEffects |= ActiveOutputEffects.MotionGunRecoil;
+        else if (isRacing && raw.ShiftKickImpulse > 0.05f && active && weaponMotionStr > 0.01f && tuning.SurgeGain > 0.01f && gain > 0.01f)
+            activeEffects |= ActiveOutputEffects.MotionGunRecoil;
         if (!isRacing && _missileLaunchTimer > 0.001f && active && missileStr > 0.01f && gain > 0.01f)
             activeEffects |= ActiveOutputEffects.MotionMissileKick;
 
@@ -1301,9 +1303,10 @@ public sealed class TelemetryEngine : IDisposable
             if (gain > 0.01f)
                 activeEffects |= ActiveOutputEffects.MotionHitImpact;
         }
-        else if (active && raw.Genre.IsGroundVehicle() && raw.CrashImpact > 0.05f && gain > 0.01f)
+        else if (active && raw.Genre.IsGroundVehicle() && raw.CrashImpact > 0.05f && hitMotionStr > 0.01f && gain > 0.01f)
         {
-            // Racing sources already inject their calibrated damped crash surge/heave directly; light the UI indicator without double-injecting.
+            // Racing sources scale their calibrated damped crash surge/heave/pitch directly by MotionHitStrength;
+            // light the UI indicator ONLY when MotionHitStrength > 0.01x!
             activeEffects |= ActiveOutputEffects.MotionHitImpact;
         }
 

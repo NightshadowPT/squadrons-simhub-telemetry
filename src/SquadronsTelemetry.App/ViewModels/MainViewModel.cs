@@ -207,8 +207,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _memorySource = new SquadronsMemorySource(() => Config.MemoryProfile, () => Config.Tuning, () => _selectedGameProfile);
         _flightModelSource = new FlightModelTelemetrySource(_inputReader, () => Config.Hotas, () => _selectedGameProfile);
         _simSource = new SimulatorTelemetrySource();
-        _mameSource = new MameTcpBridgeSource(() => Config.Hooks);
-        _mameHybridSource = new MameHybridRacingSource(_inputReader, () => Config.Hotas, _mameSource, () => Config.Hooks);
+        _mameSource = new MameTcpBridgeSource(() => Config.Hooks, () => Config.Tuning, () => Config.Impact);
+        _mameHybridSource = new MameHybridRacingSource(_inputReader, () => Config.Hotas, _mameSource, () => Config.Hooks, () => Config.Tuning, () => Config.Impact);
         _externalUdpSource = new ExternalHookUdpSource(() => Config.Hooks, () => _selectedGameProfile);
 
         // Restore saved controller profile or initialize genre-tailored defaults (Simagic vs MOZA AB9/VKB STECS)

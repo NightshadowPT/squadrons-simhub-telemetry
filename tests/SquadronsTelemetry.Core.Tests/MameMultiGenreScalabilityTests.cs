@@ -1858,6 +1858,182 @@ public sealed class MameMultiGenreScalabilityTests
         }
     }
 
+    [Fact]
+    public void MameHybridOutRun_MotionSlidersAtZero_CompletelyDisableCrashSkidAndShiftOnMotionRig_WhilePreservingButtKicker()
+    {
+        float MeasureCrashMinSurge(float motionHitStrength, out float crashHeavePeak, out bool sawMotionCrashLed, out bool sawBkCrashLed)
+        {
+            var cfg = new AppConfig
+            {
+                ActiveGameId = "mame_outrun",
+                ActiveSource = TelemetrySourceMode.MameHybridRacing
+            };
+            cfg.SimHub.OutputEnabled = true;
+            cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+            cfg.Tuning.MasterGain = 0.50f;
+            cfg.Tuning.SoftStartSeconds = 0.05f;
+            cfg.Tuning.EngineRpmMotionStrength = 0f; // Isolate crash heave cleanly
+            cfg.Tuning.OffRoadAndCrashShakerIntensity = 1.0f;
+            cfg.Impact.MotionHitStrength = motionHitStrength;
+
+            var fakeInput = new MutableFlightInputProvider
+            {
+                Current = new FlightControlInput { Roll = 0f, Throttle = 0.85f, Brake = 0f, ActiveDeviceName = "SIMAGIC Alpha", HasActiveDevice = true }
+            };
+
+            using var mameBridge = new MameTcpBridgeSource(() => cfg.Hooks, () => cfg.Tuning, () => cfg.Impact);
+            var hybrid = new MameHybridRacingSource(fakeInput, () => cfg.Hotas, mameBridge, () => cfg.Hooks, () => cfg.Tuning, () => cfg.Impact);
+            using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+            engine.RegisterSource(hybrid);
+
+            // Warm up smooth straight tarmac cruise at 220 km/h
+            for (int i = 0; i < 60; i++)
+            {
+                Assert.True(mameBridge.IngestJsonLine(
+                    """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":220,"speed":0.75,"rpm_norm":0.75,"gear":"2","gear_high":1,"skid":0.0,"offroad":0.0,"crash":0.0,"crash_flag":0}""",
+                    DateTime.UtcNow));
+                engine.ProcessFrame(hybrid.Sample(0.01f), 0.01f);
+            }
+
+            float minSurge = float.MaxValue;
+            crashHeavePeak = 0f;
+            sawMotionCrashLed = false;
+            sawBkCrashLed = false;
+            for (int i = 0; i < 25; i++)
+            {
+                Assert.True(mameBridge.IngestJsonLine(
+                    """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":110,"speed":0.375,"rpm_norm":0.40,"gear":"2","gear_high":1,"skid":0.0,"offroad":0.0,"crash":0.95,"crash_flag":1}""",
+                    DateTime.UtcNow));
+                var outFrame = engine.ProcessFrame(hybrid.Sample(0.01f), 0.01f);
+                minSurge = MathF.Min(minSurge, outFrame.LocalSurgeMs2);
+                crashHeavePeak = MathF.Max(crashHeavePeak, MathF.Abs(outFrame.LocalHeaveMs2));
+                if ((outFrame.ActiveEffects & ActiveOutputEffects.MotionHitImpact) != 0) sawMotionCrashLed = true;
+                if ((outFrame.ActiveEffects & ActiveOutputEffects.ButtKickerOffRoadCrash) != 0) sawBkCrashLed = true;
+            }
+            return minSurge;
+        }
+
+        // 1. Crash / Collision Impact slider at 0.00x MUST completely disable the Motion Rig crash kick & LED,
+        //    while ButtKicker crash haptics remain independently active!
+        float surge0 = MeasureCrashMinSurge(0.00f, out float heave0, out bool led0, out bool bk0);
+        float surgeHalf = MeasureCrashMinSurge(0.50f, out float heaveHalf, out bool ledHalf, out bool bkHalf);
+        float surgeFull = MeasureCrashMinSurge(1.00f, out float heaveFull, out bool ledFull, out bool bkFull);
+
+        Assert.False(led0, "MotionHitImpact LED must stay OFF when MotionHitStrength == 0.00x.");
+        Assert.True(bk0, "ButtKicker crash haptics must remain active independently when MotionHitStrength == 0.00x.");
+        Assert.True(surge0 > 0.5f, $"At MotionHitStrength=0.00x, forward gas surge must NOT reverse into a crash kick (got min surge {surge0:F2} m/s^2).");
+        Assert.True(heave0 < 0.8f, $"At MotionHitStrength=0.00x, crash heave spike must be eliminated (got {heave0:F2} m/s^2).");
+
+        Assert.True(ledHalf && ledFull && bkHalf && bkFull);
+        Assert.True(surgeHalf < -1.0f, $"At MotionHitStrength=0.50x, expected moderate crash kick, got {surgeHalf:F2} m/s^2.");
+        Assert.True(surgeFull < surgeHalf - 1.5f, $"At MotionHitStrength=1.00x ({surgeFull:F2}), expected stronger crash kick than 0.50x ({surgeHalf:F2}).");
+        Assert.True(heaveFull > heaveHalf + 0.8f, $"At MotionHitStrength=1.00x ({heaveFull:F2}), expected stronger crash heave than 0.50x ({heaveHalf:F2}).");
+
+        // 2. Car Skid Motion == 0.00x & Gear Shift Motion == 0.00x MUST disable their Motion Rig cues while keeping ButtKicker active!
+        var cfgMute = new AppConfig
+        {
+            ActiveGameId = "mame_outrun",
+            ActiveSource = TelemetrySourceMode.MameHybridRacing
+        };
+        cfgMute.SimHub.OutputEnabled = true;
+        cfgMute.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+        cfgMute.Tuning.MasterGain = 0.50f;
+        cfgMute.Tuning.SoftStartSeconds = 0.05f;
+        cfgMute.Tuning.EngineRpmMotionStrength = 0.0f; // Isolate Skid sway cleanly from Engine RPM lateral vibration
+        cfgMute.Tuning.SkidMotionStrength = 0.0f;
+        cfgMute.Tuning.WeaponRecoilMotionStrength = 0.0f;
+        cfgMute.Tuning.DriftBuffetShakerIntensity = 1.0f;
+        cfgMute.Tuning.WeaponShakerIntensity = 1.0f;
+
+        var inputMute = new MutableFlightInputProvider
+        {
+            Current = new FlightControlInput { Roll = 0f, Throttle = 0.50f, Brake = 0f, ActiveDeviceName = "SIMAGIC Alpha", HasActiveDevice = true }
+        };
+        using var bridgeMute = new MameTcpBridgeSource(() => cfgMute.Hooks, () => cfgMute.Tuning, () => cfgMute.Impact);
+        var hybridMute = new MameHybridRacingSource(inputMute, () => cfgMute.Hotas, bridgeMute, () => cfgMute.Hooks, () => cfgMute.Tuning, () => cfgMute.Impact);
+        using var engineMute = new TelemetryEngine(cfgMute, isGameFocused: () => true);
+        engineMute.RegisterSource(hybridMute);
+
+        for (int i = 0; i < 40; i++)
+        {
+            Assert.True(bridgeMute.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":200,"speed":0.68,"rpm_norm":0.70,"gear":"1","gear_high":0,"skid":0.0,"offroad":0.0,"crash":0.0,"crash_flag":0}""",
+                DateTime.UtcNow));
+            engineMute.ProcessFrame(hybridMute.Sample(0.01f), 0.01f);
+        }
+
+        // Trigger heavy skid + gear shift 1 -> 2 with both Motion sliders at 0.00x
+        float maxSkidSway = 0f;
+        bool sawMotionSkid = false;
+        bool sawBkSkid = false;
+        bool sawMotionShift = false;
+        bool sawBkShift = false;
+        for (int i = 0; i < 20; i++)
+        {
+            Assert.True(bridgeMute.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":200,"speed":0.68,"rpm_norm":0.70,"gear":"2","gear_high":1,"skid":0.95,"offroad":0.0,"crash":0.0,"crash_flag":0}""",
+                DateTime.UtcNow));
+            var raw = hybridMute.Sample(0.01f);
+            var outFrame = engineMute.ProcessFrame(raw, 0.01f);
+            maxSkidSway = MathF.Max(maxSkidSway, MathF.Abs(outFrame.LocalSwayMs2));
+            if ((outFrame.ActiveEffects & ActiveOutputEffects.MotionDriftSkidBuffet) != 0) sawMotionSkid = true;
+            if ((outFrame.ActiveEffects & ActiveOutputEffects.ButtKickerDriftSkid) != 0) sawBkSkid = true;
+            if ((outFrame.ActiveEffects & ActiveOutputEffects.MotionGunRecoil) != 0) sawMotionShift = true;
+            if (raw.ShiftKickImpulse > 0.1f) sawBkShift = true;
+        }
+        Assert.True(maxSkidSway < 0.05f, $"SkidMotionStrength=0.00x must zero skid sway on Motion Rig, got {maxSkidSway:F3} m/s^2.");
+        Assert.False(sawMotionSkid, "MotionDriftSkidBuffet LED must stay OFF when SkidMotionStrength == 0.00x.");
+        Assert.True(sawBkSkid, "ButtKicker skid haptics must remain active when SkidMotionStrength == 0.00x.");
+        Assert.False(sawMotionShift, "MotionGunRecoil (Gear Shift) LED must stay OFF when WeaponRecoilMotionStrength == 0.00x.");
+        Assert.True(sawBkShift, "Gear shift impulse for ButtKicker must remain active when WeaponRecoilMotionStrength == 0.00x.");
+    }
+
+    [Fact]
+    public void MameTcpBridgeOutRun_MotionHitStrengthZero_DisablesCrashMotionWhilePreservingButtKicker()
+    {
+        var cfg = new AppConfig
+        {
+            ActiveGameId = "mame_outrun",
+            ActiveSource = TelemetrySourceMode.MameTcpHook
+        };
+        cfg.SimHub.OutputEnabled = true;
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+        cfg.Tuning.MasterGain = 0.60f;
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.EngineRpmMotionStrength = 0f;
+        cfg.Impact.MotionHitStrength = 0.0f;
+
+        using var mame = new MameTcpBridgeSource(() => cfg.Hooks, () => cfg.Tuning, () => cfg.Impact);
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+        engine.RegisterSource(mame);
+
+        for (int i = 0; i < 40; i++)
+        {
+            Assert.True(mame.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":200,"speed":0.68,"rpm_norm":0.70,"gear":"2","gear_high":1,"throttle":0.6,"brake":0.0,"skid":0.0,"offroad_flag":0,"crash_flag":0,"crash":0.0}""",
+                DateTime.UtcNow));
+            engine.ProcessFrame(mame.Sample(0.01f), 0.01f);
+        }
+
+        float maxCrashHeave = 0f;
+        bool sawMotionLed = false;
+        bool sawBkCrash = false;
+        for (int i = 0; i < 20; i++)
+        {
+            Assert.True(mame.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":200,"speed":0.68,"rpm_norm":0.70,"gear":"2","gear_high":1,"throttle":0.6,"brake":0.0,"skid":0.0,"offroad_flag":0,"crash_flag":1,"crash":1.0}""",
+                DateTime.UtcNow));
+            var outFrame = engine.ProcessFrame(mame.Sample(0.01f), 0.01f);
+            maxCrashHeave = MathF.Max(maxCrashHeave, MathF.Abs(outFrame.LocalHeaveMs2));
+            if ((outFrame.ActiveEffects & ActiveOutputEffects.MotionHitImpact) != 0) sawMotionLed = true;
+            if ((outFrame.ActiveEffects & ActiveOutputEffects.ButtKickerOffRoadCrash) != 0) sawBkCrash = true;
+        }
+
+        Assert.True(maxCrashHeave < 0.05f, $"Pure MAME OutRun with MotionHitStrength=0.00x must produce zero crash heave, got {maxCrashHeave:F3} m/s^2.");
+        Assert.False(sawMotionLed, "MotionHitImpact LED must be OFF when MotionHitStrength == 0.00x.");
+        Assert.True(sawBkCrash, "ButtKicker crash haptics must remain active when MotionHitStrength == 0.00x.");
+    }
+
     private sealed class StaticFlightInputProvider : IFlightInputProvider
     {
         private readonly FlightControlInput _input;

@@ -64,10 +64,27 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     private float _simTime;
     private bool _wasStale;
 
-    public MameTcpBridgeSource(Func<HookSettings> getHookSettings)
+    private readonly Func<MotionTuningSettings>? _getTuning;
+    private readonly Func<ImpactDetectionSettings>? _getImpact;
+
+    public MameTcpBridgeSource(
+        Func<HookSettings> getHookSettings,
+        Func<MotionTuningSettings>? getTuning = null,
+        Func<ImpactDetectionSettings>? getImpact = null)
     {
         _getHookSettings = getHookSettings;
+        _getTuning = getTuning;
+        _getImpact = getImpact;
     }
+
+    private float GetCrashMotionScale() =>
+        _getImpact != null ? System.Math.Clamp(SanitizeFinite(_getImpact().MotionHitStrength, 0.90f), 0f, 2.0f) : 1.0f;
+
+    private float GetSkidMotionScale() =>
+        _getTuning != null ? System.Math.Clamp(SanitizeFinite(_getTuning().SkidMotionStrength, 0.85f), 0f, 2.0f) : 1.0f;
+
+    private float GetShiftMotionScale() =>
+        _getTuning != null ? System.Math.Clamp(SanitizeFinite(_getTuning().WeaponRecoilMotionStrength, 0.60f), 0f, 2.0f) : 1.0f;
 
     public OutRunMvpConditionedOutput LatestOutRunConditioned
     {
@@ -765,7 +782,14 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             ExactSpeedKmh: pkt.SpeedKmh,
             ExactRpmNorm: pkt.RpmNorm);
 
-        OutRunMvpConditionedOutput conditioned = _outrunConditioner.Step(rawSample, dt, streamFresh, cfg);
+        OutRunMvpConditionedOutput conditioned = _outrunConditioner.Step(
+            rawSample,
+            dt,
+            streamFresh,
+            cfg,
+            crashMotionScale: GetCrashMotionScale(),
+            skidMotionScale: GetSkidMotionScale(),
+            shiftMotionScale: GetShiftMotionScale());
         lock (_sync)
             _latestOutRunConditioned = conditioned;
 
@@ -834,7 +858,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
             OffRoadIntensity = SanitizeFinite(conditioned.OffRoadIntensity, 0f),
             CrashImpact = SanitizeFinite(conditioned.CrashImpact, 0f),
             ShiftKickImpulse = SanitizeFinite(conditioned.ShiftKickImpulse, 0f),
-            HitImpactIntensity = SanitizeFinite(conditioned.CrashImpact, 0f),
+            HitImpactIntensity = 0f, // Single crash channel (CrashImpact) — prevents double-firing Motion + ButtKicker crash impulses!
             BoostLevel = SanitizeFinite(conditioned.ShiftKickActive ? 1.0f : skid, 0f),
             EngineRpm = System.Math.Clamp(SanitizeFinite(conditioned.EngineRpm, 950f), 900f, rom.MaxRpm),
             EngineMaxRpm = rom.MaxRpm,
@@ -849,6 +873,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     {
         bool boost = pkt.Boost || pkt.Turbo;
         float crash = System.Math.Max(pkt.Crash, pkt.Hit);
+        float crashScale = GetCrashMotionScale();
+        float skidScale = GetSkidMotionScale();
 
         float speedKmh = pkt.SpeedKmh >= 0f
             ? pkt.SpeedKmh
@@ -864,8 +890,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
         float accelHint = (pkt.Throttle * 9.5f) - (pkt.Brake * 15.0f) + (boost ? 9.0f : 0f);
         float surgeMs2 = rawAccelMs2 * 0.65f + accelHint * 0.35f;
-        if (crash > 0.05f)
-            surgeMs2 -= crash * 18f;
+        if (crash > 0.05f && crashScale > 0.005f)
+            surgeMs2 -= crash * 18f * crashScale;
         surgeMs2 = System.Math.Clamp(surgeMs2, -24f, 22f);
 
         // Lateral cornering force: steering + road curve centrifuge + optional cabinet bank motor fusion
@@ -881,9 +907,9 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         bool isSkidding = skid > 0.15f;
 
         // Skid reacts with rear-end traction-loss yaw + lateral shudder
-        float skidJitter = isSkidding ? MathF.Sin(_simTime * 38f) * skid * 4.5f : 0f;
+        float skidJitter = isSkidding && skidScale > 0.005f ? MathF.Sin(_simTime * 38f) * skid * 4.5f * skidScale : 0f;
         float swayMs2 = (lateralTurn * cornerFactor * 16.5f) + skidJitter;
-        float yawRate = lateralTurn * speedNorm * 68f + (isSkidding ? MathF.Sign(lateralTurn) * skid * 42f : 0f);
+        float yawRate = lateralTurn * speedNorm * 68f + (isSkidding && skidScale > 0.005f ? MathF.Sign(lateralTurn) * skid * 42f * skidScale : 0f);
         _headingDeg = AngleMath.Wrap360(_headingDeg + yawRate * dt);
 
         // Car body pitch (+nose down under braking, -nose up under acceleration) & roll (+tilt right on left turn)
@@ -899,7 +925,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         // Heave from off-road gravel, FFB motor shakes, crash bumps, cabinet motor_z, and subtle high-speed road surface
         float offroadBump = pkt.OffRoad * (MathF.Sin(_simTime * 42f) * 5.5f + MathF.Cos(_simTime * 27f) * 3.0f);
         float ffbBump = pkt.FfbMotor * MathF.Sin(_simTime * 34f) * 4.0f;
-        float crashBump = crash * 12.0f * MathF.Sin(_simTime * 55f);
+        float crashBump = crashScale > 0.005f ? crash * 12.0f * MathF.Sin(_simTime * 55f) * crashScale : 0f;
         float motorBump = pkt.MotorZ * 3.5f;
         float speedSurface = speedNorm * 0.85f * MathF.Sin(_simTime * (14f + speedNorm * 28f));
         float heaveMs2 = offroadBump + ffbBump + crashBump + motorBump + speedSurface;
@@ -964,6 +990,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
     {
         bool turbo = pkt.Boost || pkt.Turbo;
         float crash = System.Math.Max(pkt.Crash, pkt.Hit);
+        float crashScale = GetCrashMotionScale();
+        float skidScale = GetSkidMotionScale();
 
         float speedKmh = pkt.SpeedKmh >= 0f
             ? pkt.SpeedKmh
@@ -978,8 +1006,8 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
 
         float accelHint = (pkt.Throttle * 11.0f) - (pkt.Brake * 16.5f) + (turbo ? 10.5f : 0f);
         float surgeMs2 = rawAccelMs2 * 0.60f + accelHint * 0.40f;
-        if (crash > 0.05f)
-            surgeMs2 -= crash * 18f;
+        if (crash > 0.05f && crashScale > 0.005f)
+            surgeMs2 -= crash * 18f * crashScale;
         surgeMs2 = System.Math.Clamp(surgeMs2, -24f, 24f);
 
         // Motorcycle lean-angle roll (bike leans INTO turn: +lean = +RollDegrees right) + counter-lean lateral G
@@ -1004,10 +1032,10 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         float skid = System.Math.Max(pkt.Skid, inferredSkid);
         bool isSkidding = skid > 0.15f;
 
-        float skidJitter = isSkidding ? MathF.Sin(_simTime * 40f) * skid * 3.8f : 0f;
+        float skidJitter = isSkidding && skidScale > 0.005f ? MathF.Sin(_simTime * 40f) * skid * 3.8f * skidScale : 0f;
         float leanCounterG = (nextLeanDeg / 32f) * 4.5f * speedNorm;
         float swayMs2 = System.Math.Clamp((lateralTurn * cornerFactor * 14.5f) - leanCounterG + skidJitter, -20f, 20f);
-        float yawRate = lateralTurn * speedNorm * 62f + (isSkidding ? MathF.Sign(lateralTurn) * skid * 28f : 0f);
+        float yawRate = lateralTurn * speedNorm * 62f + (isSkidding && skidScale > 0.005f ? MathF.Sign(lateralTurn) * skid * 28f * skidScale : 0f);
         _headingDeg = AngleMath.Wrap360(_headingDeg + yawRate * dt);
 
         // Wheelie pitch (-nose up under turbo/hard accel) + front-fork nose dive (+nose down on braking) + handlebar pull (pitch)
@@ -1022,7 +1050,7 @@ public sealed class MameTcpBridgeSource : ITelemetrySource
         // Road & off-road / motocross jump heave
         float offroadBump = pkt.OffRoad * (MathF.Sin(_simTime * 46f) * 6.2f + MathF.Cos(_simTime * 31f) * 3.4f);
         float ffbBump = pkt.FfbMotor * MathF.Sin(_simTime * 36f) * 3.8f;
-        float crashBump = crash * 13.0f * MathF.Sin(_simTime * 55f);
+        float crashBump = crashScale > 0.005f ? crash * 13.0f * MathF.Sin(_simTime * 55f) * crashScale : 0f;
         float jumpHeave = pkt.MotorZ * 5.0f;
         float speedSurface = speedNorm * 0.95f * MathF.Sin(_simTime * (16f + speedNorm * 32f));
         float heaveMs2 = offroadBump + ffbBump + crashBump + jumpHeave + speedSurface;

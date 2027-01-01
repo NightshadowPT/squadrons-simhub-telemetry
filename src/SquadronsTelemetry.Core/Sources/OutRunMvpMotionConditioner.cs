@@ -155,10 +155,16 @@ public sealed class OutRunMvpMotionConditioner
         OutRunMvpRawSample sample,
         float dt,
         bool streamFresh,
-        OutRunMotionProfileSettings? settings = null)
+        OutRunMotionProfileSettings? settings = null,
+        float crashMotionScale = 1f,
+        float skidMotionScale = 1f,
+        float shiftMotionScale = 1f)
     {
         var cfg = settings ?? new OutRunMotionProfileSettings();
         dt = System.Math.Clamp(float.IsFinite(dt) ? dt : (1f / 60f), 0.001f, 0.1f);
+        float crashScale = System.Math.Clamp(float.IsFinite(crashMotionScale) ? crashMotionScale : 1f, 0f, 2f);
+        float skidScale = System.Math.Clamp(float.IsFinite(skidMotionScale) ? skidMotionScale : 1f, 0f, 2f);
+        float shiftScale = System.Math.Clamp(float.IsFinite(shiftMotionScale) ? shiftMotionScale : 1f, 0f, 2f);
 
         if (_crashCooldownRemaining > 0f)
             _crashCooldownRemaining = System.Math.Max(0f, _crashCooldownRemaining - dt);
@@ -238,7 +244,9 @@ public sealed class OutRunMvpMotionConditioner
                 {
                     float u = _shiftKickElapsed / shiftDur;
                     float env = MathF.Sin(MathF.PI * u);
-                    shiftSurgePulse = env * System.Math.Clamp(cfg.ShiftKickSurgeAmplitude, 0f, 0.6f) * _shiftKickDirection;
+                    shiftSurgePulse = shiftScale > 0.005f
+                        ? env * System.Math.Clamp(cfg.ShiftKickSurgeAmplitude, 0f, 0.6f) * _shiftKickDirection * shiftScale
+                        : 0f;
                     shiftKickImpulse = System.Math.Clamp(env * System.Math.Clamp(cfg.ShiftKickButtKickerImpulse, 0f, 1.5f), 0f, 1f);
                     shiftKickActive = true;
                 }
@@ -291,10 +299,14 @@ public sealed class OutRunMvpMotionConditioner
                     float peak = System.Math.Clamp(cfg.CrashPeakAmplitude, 0.05f, 0.85f);
                     float decay = MathF.Exp(-4.2f * u);
                     float osc = MathF.Sin(MathF.PI * 2.5f * u);
-                    crashHeave = -peak * decay * osc;
                     crashEnvelope = System.Math.Clamp(peak * decay, 0f, 1f);
-                    // Brief damped braking jolt on crash edge without slamming full travel
-                    surgeTarget = System.Math.Clamp(surgeTarget - peak * decay * 0.55f, -1f, 1f);
+                    if (crashScale > 0.005f)
+                    {
+                        crashHeave = -peak * decay * osc * crashScale;
+                        // Brief damped braking jolt on crash edge without slamming full travel
+                        surgeTarget = System.Math.Clamp(surgeTarget - peak * decay * 0.55f * crashScale, -1f, 1f);
+                        pitchTarget = System.Math.Clamp((-surgeTarget * surgePitchW) + (-slope * slopePitchW), -1f, 1f);
+                    }
                 }
                 else
                 {
@@ -305,13 +317,13 @@ public sealed class OutRunMvpMotionConditioner
             // 6b. Real tire skid lateral shudder + heave scrub (from OutRun Z80 INIT_SLIP / fallback)
             float skidNorm = System.Math.Clamp(float.IsFinite(sample.Skid) ? sample.Skid : 0f, 0f, 1f);
             float skidHeave = 0f;
-            if (skidNorm > 0.10f)
+            if (skidNorm > 0.10f && skidScale > 0.005f)
             {
                 _chatterPhase += dt * 19f * MathF.Tau;
                 if (_chatterPhase > 1000f * MathF.Tau)
                     _chatterPhase -= 1000f * MathF.Tau;
-                swayTarget = System.Math.Clamp(swayTarget + MathF.Sin(_chatterPhase) * skidNorm * 0.24f, -1f, 1f);
-                skidHeave = MathF.Cos(_chatterPhase * 1.37f) * skidNorm * 0.14f;
+                swayTarget = System.Math.Clamp(swayTarget + MathF.Sin(_chatterPhase) * skidNorm * 0.24f * skidScale, -1f, 1f);
+                skidHeave = MathF.Cos(_chatterPhase * 1.37f) * skidNorm * 0.14f * skidScale;
             }
 
             heaveTarget = System.Math.Clamp(chatterHeave + crashHeave + skidHeave, -1f, 1f);
