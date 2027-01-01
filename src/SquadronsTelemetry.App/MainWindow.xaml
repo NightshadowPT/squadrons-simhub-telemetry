@@ -35,20 +35,20 @@
             <!-- LEFT BRAND LOCKUP PLATE (Exact 2px #272E3A + inset 1px #3E495B / #0A0C0F bevel) -->
             <ContentControl Grid.Column="0"
                             Style="{StaticResource HardwareBevelCard}"
-                            Padding="10,7,12,7">
+                            Padding="10,6,12,6">
                 <Grid>
                     <!-- Corner Hex Rivets -->
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-5,-2,0,0"/>
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-7,0"/>
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-5,0,0,-2"/>
-                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-7,-2"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-5,-1,0,0"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-1,-7,0"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-5,0,0,-1"/>
+                    <Ellipse Width="4" Height="4" Fill="#3E495B" Stroke="#0A0C0F" StrokeThickness="0.8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-7,-1"/>
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <!-- Unmodified Transparent Faceted Anvil Asset (zero cropping / zero redrawing) -->
-                        <Border Width="78" Height="50" ClipToBounds="True" VerticalAlignment="Center" Margin="0,0,9,0">
+                        <Border Width="76" Height="56" ClipToBounds="True" VerticalAlignment="Center" Margin="0,0,9,0">
                             <Image Source="pack://application:,,,/Assets/motion_forge_app_icon_transparent.png"
                                    Width="96" Height="96"
-                                   Margin="-9,-27,-9,-19"
+                                   Margin="-10,-24,-10,-16"
                                    Stretch="Uniform"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                         </Border>
@@ -58,13 +58,13 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="MOTION"
                                            FontFamily="{StaticResource BrandDisplayFont}"
-                                           FontSize="20"
+                                           FontSize="19"
                                            FontWeight="Bold"
                                            Foreground="{StaticResource TextPrimaryBrush}"
                                            VerticalAlignment="Center"/>
                                 <TextBlock Text=" FORGE"
                                            FontFamily="{StaticResource BrandDisplayFont}"
-                                           FontSize="20"
+                                           FontSize="19"
                                            FontWeight="Bold"
                                            Foreground="{StaticResource AccentOrangeBrush}"
                                            VerticalAlignment="Center"/>
@@ -80,37 +80,36 @@
                             <!-- Bundled Chakra Petch Bold Tagline (#FF5500 with subtle crisp glow) -->
                             <TextBlock Text="FEEL EVERY GAME."
                                        FontFamily="{StaticResource BrandDisplayFont}"
-                                       FontSize="10.5"
+                                       FontSize="10"
                                        FontWeight="Bold"
                                        Foreground="{StaticResource AccentOrangeBrush}"
-                                       Margin="0,-1,0,2">
+                                       Margin="0,-2,0,1">
                                 <TextBlock.Effect>
                                     <DropShadowEffect Color="#FF5500" BlurRadius="4" ShadowDepth="0" Opacity="0.35"/>
                                 </TextBlock.Effect>
                             </TextBlock>
 
-                            <!-- Engine Descriptor + Amber Version Badge -->
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="TELEMETRY &amp; MOTION SYNTHESIS ENGINE"
-                                           FontFamily="{StaticResource UiFont}"
-                                           FontSize="8.5"
-                                           FontWeight="SemiBold"
-                                           Foreground="{StaticResource TextMutedBrush}"
-                                           VerticalAlignment="Center"/>
-                                <Border Background="#20FFA500"
-                                        BorderBrush="#66FFA500"
-                                        BorderThickness="1"
-                                        CornerRadius="3"
-                                        Padding="4,0.5"
-                                        Margin="5,0,0,0"
-                                        VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding AppVersionText, StringFormat='[{0}]'}"
-                                               FontFamily="{StaticResource MonoFont}"
-                                               FontSize="9.5"
-                                               FontWeight="Bold"
-                                               Foreground="{StaticResource AccentAmberBrush}"/>
-                                </Border>
-                            </StackPanel>
+                            <!-- Engine Descriptor -->
+                            <TextBlock Text="TELEMETRY &amp; MOTION SYNTHESIS ENGINE"
+                                       FontFamily="{StaticResource UiFont}"
+                                       FontSize="8.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       Margin="0,0,0,3"/>
+
+                            <!-- Amber Version Badge positioned cleanly beneath engine descriptor -->
+                            <Border Background="#20FFA500"
+                                    BorderBrush="#66FFA500"
+                                    BorderThickness="1"
+                                    CornerRadius="3"
+                                    Padding="5,0.5"
+                                    HorizontalAlignment="Left">
+                                <TextBlock Text="{Binding AppVersionText, StringFormat='[{0}]'}"
+                                           FontFamily="{StaticResource MonoFont}"
+                                           FontSize="9"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource AccentAmberBrush}"/>
+                            </Border>
                         </StackPanel>
                     </StackPanel>
                 </Grid>
@@ -315,31 +314,11 @@
                                           Margin="8,0,4,0"/>
                             </Grid>
 
-                            <!-- Recessed UDP Rate & Semantic Safety Guard Telemetry Readout -->
-                            <Border Grid.Column="1" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1.5" CornerRadius="4" Padding="8,4" Margin="6,0,8,0" VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <StackPanel Margin="0,0,9,0">
-                                        <TextBlock Text="UDP RATE" FontSize="8.5" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding UdpRateText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}"/>
-                                    </StackPanel>
-                                    <StackPanel>
-                                        <TextBlock Text="SAFETY GUARD" FontSize="8.5" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"/>
-                                        <TextBlock Text="{Binding SafetyStatusText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{StaticResource AccentGreenBrightBrush}"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding SafetyGuardStateLevel}" Value="Warn">
-                                                            <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding SafetyGuardStateLevel}" Value="EStop">
-                                                            <Setter Property="Foreground" Value="#F87171"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </StackPanel>
+                            <!-- Recessed UDP Rate Readout -->
+                            <Border Grid.Column="1" Background="{StaticResource BgInsetBrush}" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1.5" CornerRadius="4" Padding="10,4" Margin="6,0,8,0" VerticalAlignment="Center">
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="UDP RATE" FontSize="8.5" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}"/>
+                                    <TextBlock Text="{Binding UdpRateText}" FontFamily="{StaticResource MonoFont}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentAmberBrush}"/>
                                 </StackPanel>
                             </Border>
 

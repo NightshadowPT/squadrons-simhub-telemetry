@@ -168,10 +168,7 @@
                     <!-- ATTITUDE & G-BALL -->
                     <ContentControl Style="{StaticResource HardwareBevelCard}" Margin="0,0,0,8" Padding="10,8">
                         <StackPanel>
-                            <DockPanel Margin="0,0,0,5">
-                                <TextBlock DockPanel.Dock="Right" Text="{Binding DashboardVehicleLabel}" Foreground="{StaticResource AccentAmberBrush}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="155" VerticalAlignment="Center"/>
-                                <TextBlock Text="ATTITUDE &amp; G-BALL" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center"/>
-                            </DockPanel>
+                            <TextBlock Text="ATTITUDE &amp; G-BALL" Style="{StaticResource SectionHeader}" Margin="0,0,0,5"/>
                             <controls:ArtificialHorizonControl x:Name="HorizonControl"
                                                                Height="162"
                                                                PitchDegrees="{Binding PitchDeg}"

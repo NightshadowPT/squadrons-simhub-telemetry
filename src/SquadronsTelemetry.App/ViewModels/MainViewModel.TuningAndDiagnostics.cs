@@ -65,7 +65,7 @@ public sealed partial class MainViewModel
         new(ImpactDetectionMode.ScreenOnly, "Screen Flash / Shield Bar Only", "100% immune to music and voice comms.")
     ];
 
-    public bool IsHitImpactActive => _liveFrame.HitImpactIntensity > 0.08f || _liveImpactState.HitEnvelope01 > 0.08f;
+    public bool IsHitImpactActive => _liveFrame.HitImpactIntensity > 0.08f || _liveFrame.CrashImpact > 0.08f || _liveImpactState.HitEnvelope01 > 0.08f;
     public double ImpactAudioPct => _liveImpactState.AudioTransientPct;
     public double ImpactScreenFlashPct => _liveImpactState.ScreenFlashPct;
     public double ImpactShieldFillPct => _liveImpactState.HasShieldBar ? _liveImpactState.ShieldFillPct : 0.0;

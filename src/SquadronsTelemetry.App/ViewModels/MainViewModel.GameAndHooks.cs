@@ -313,9 +313,9 @@ public sealed partial class MainViewModel
            UsesMameBridge(_selectedConnectionOption.Mode) &&
            _mameSource.IsHookConnected
             ? (_selectedConnectionOption.Mode == TelemetrySourceMode.MameHybridRacing
-                ? $"{ActiveEffectiveGenre.ToDisplayName()}  •  HYBRID: Wheel/Pedals + MAME {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName})"
-                : $"{ActiveEffectiveGenre.ToDisplayName()}  •  MAME: {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName})")
-            : $"{ActiveEffectiveGenre.ToDisplayName()}  •  {_selectedConnectionOption.DisplayName}");
+                ? $"HYBRID: Wheel/Pedals + MAME {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName})"
+                : $"MAME: {_mameSource.ActiveRomName} ({_mameSource.ActiveAdapterName})")
+            : _selectedConnectionOption.DisplayName);
 
     // ── Dynamic Genre Resolution (Live Multi-Genre MAME + Selected Game Profile) ──
     public GameGenre ActiveEffectiveGenre =>

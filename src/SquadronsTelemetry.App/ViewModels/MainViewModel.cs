@@ -100,6 +100,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private volatile MotionToggleSnapshot _motionToggleSnapshot = new(MotionTuningSettings.DefaultMotionToggleKeyVk, 0, -1, string.Empty, string.Empty, true);
 
     private int _gameDetectInFlight;
+    private DateTime _shiftCueHoldUntilUtc = DateTime.MinValue;
+    private string _prevLiveGear = string.Empty;
 
     private enum ActionBindSlot { None = 0, PrimaryFire = 1, Boost = 2, Drift = 3, AuxFire = 4, ThrottleAxis = 5, MotionToggle = 6, BrakeAxis = 7 }
     private ActionBindSlot _listeningBindSlot = ActionBindSlot.None;
@@ -1037,7 +1039,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool IsBoostActive => _liveFrame.BoostActive;
     public bool IsDriftOrSkidActive => _liveFrame.DriftActive || _liveFrame.SkidIntensity > 0.15f;
     public bool IsWeaponOrOffRoadActive => IsRacingGenre ? _liveFrame.OffRoadIntensity > 0.15f : _liveFrame.WeaponsFiring;
-    public bool IsMissileOrAbsActive => IsRacingGenre ? _liveFrame.AbsPulse : (_liveFrame.IsMissileLaunching || _liveFrame.MissileFired);
+    public bool IsMissileOrAbsActive => IsRacingGenre
+        ? (_liveFrame.ShiftKickImpulse > 0.05f || _liveRawFrame.ShiftKickImpulse > 0.05f || _liveFrame.AbsPulse || DateTime.UtcNow < _shiftCueHoldUntilUtc)
+        : (_liveFrame.IsMissileLaunching || _liveFrame.MissileFired);
     public bool IsAbsPulseActive => _liveFrame.AbsPulse;
 
     public double ShakerFLPct => System.Math.Clamp(_liveFrame.SuspVelFL * 100.0, 0, 100);
@@ -1245,6 +1249,26 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             _liveRawFrame = raw;
         _liveFrame = processed;
         _udpStats = stats;
+
+        // Hold the HUD SHIFT cue keycap lit for 260 ms whenever a racing shift impulse or gear change occurs
+        if (IsRacingGenre)
+        {
+            string currentGear = processed.Gear ?? string.Empty;
+            bool gearChanged = processed.IsSessionRunning &&
+                               !processed.IsSessionPaused &&
+                               !string.IsNullOrWhiteSpace(_prevLiveGear) &&
+                               !string.IsNullOrWhiteSpace(currentGear) &&
+                               !string.Equals(currentGear, _prevLiveGear, StringComparison.Ordinal);
+            if (processed.ShiftKickImpulse > 0.05f || raw.ShiftKickImpulse > 0.05f || gearChanged)
+                _shiftCueHoldUntilUtc = DateTime.UtcNow.AddMilliseconds(260);
+            _prevLiveGear = currentGear;
+        }
+        else
+        {
+            _prevLiveGear = string.Empty;
+            _shiftCueHoldUntilUtc = DateTime.MinValue;
+        }
+
         _liveInput = _selectedConnectionOption.Mode == TelemetrySourceMode.MameHybridRacing
             ? _mameHybridSource.LastInput
             : _flightModelSource.LastInput;
