@@ -1496,7 +1496,7 @@ public sealed class SimHubOutputSettings : System.ComponentModel.INotifyProperty
 
 public sealed class AppConfig
 {
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 
     private readonly object _saveLock = new();
 
@@ -2406,6 +2406,8 @@ public sealed class AppConfig
                     cfg.ApplyV225RacingFfbDefaultsMigration();
                 if (cfg.ConfigSchemaVersion < 4)
                     cfg.AutoSwitchRunningGame = true;
+                if (cfg.ConfigSchemaVersion < 5)
+                    cfg.ApplyV225RacingImpactDefaultsMigration();
 
                 bool hasGlobalTactileKey = json.Contains("\"GlobalButtKickerLayout\"", StringComparison.OrdinalIgnoreCase);
                 if (!hasGlobalTactileKey)
@@ -2495,6 +2497,37 @@ public sealed class AppConfig
             StickFfb.EnablePedalHaptics = true;
             StickFfb.Enabled = true;
         }
+    }
+
+    /// <summary>
+    /// One-time migration for configs upgraded from &lt;= v2.25.0-alpha.16:
+    /// disables the space-combat Audio + Screen Damage Flash hit detector on ground-vehicle MAME racing profiles
+    /// (where arcade red/white curbs, taillights, and FM drum beats caused phantom ButtKicker bumps; real crashes
+    /// come directly from verified MAME Lua telemetry). Leaves Rebel Galaxy Outlaw and all flight/space profiles untouched.
+    /// </summary>
+    private void ApplyV225RacingImpactDefaultsMigration()
+    {
+        static bool IsGroundVehicleProfileId(string? id)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+                return false;
+            if (id.Equals(MameGameId, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (TryParseMameRomProfileKey(id, out string romFam))
+                return Sources.MameRomCatalog.Resolve(romFam).Genre.IsGroundVehicle();
+            var builtIn = GameProfileCatalog.Profiles.FirstOrDefault(p =>
+                p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            return builtIn != null && builtIn.Genre.IsGroundVehicle();
+        }
+
+        foreach (var kvp in PerGameTuningProfiles)
+        {
+            if (kvp.Value?.Impact != null && IsGroundVehicleProfileId(kvp.Key))
+                kvp.Value.Impact.Enabled = false;
+        }
+
+        if (IsGroundVehicleProfileId(ActiveGameId))
+            Impact.Enabled = false;
     }
 
     public void Save(string path)

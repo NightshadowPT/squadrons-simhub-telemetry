@@ -67,6 +67,11 @@ public sealed class MameHybridRacingSource : ITelemetrySource
     private float _smoothSurgeMs2;
     private float _smoothSwayMs2;
     private float _smoothHeaveMs2;
+    private float _transientSurgeOverlay;
+    private float _transientSwayOverlay;
+    private float _transientHeaveOverlay;
+    private float _transientPitchOverlay;
+    private float _transientRollOverlay;
     private readonly RacingSteeringConditioner _steeringConditioner = new();
 
     // Damped impulse generators (shift kick + crash impact with cooldown)
@@ -126,6 +131,11 @@ public sealed class MameHybridRacingSource : ITelemetrySource
         _smoothSurgeMs2 = 0f;
         _smoothSwayMs2 = 0f;
         _smoothHeaveMs2 = 0f;
+        _transientSurgeOverlay = 0f;
+        _transientSwayOverlay = 0f;
+        _transientHeaveOverlay = 0f;
+        _transientPitchOverlay = 0f;
+        _transientRollOverlay = 0f;
         _steeringConditioner.Reset();
         _shiftKickElapsed = -1f;
         _shiftKickDir = 1f;
@@ -318,29 +328,51 @@ public sealed class MameHybridRacingSource : ITelemetrySource
                 }
             }
 
-            // 3. CRASH IMPACT from MAME Game Telemetry (rising edge + 650 ms cooldown + damped 240 ms impulse)
+            // 3. CRASH IMPACT from MAME Game Telemetry (rising edge + 650 ms cooldown + crisp damped 210 ms impulse)
+            //    Envelope decays slightly faster than UniversalMotionSafetyGuard's 220ms / Exp(-10t) guard so legitimate
+            //    single crashes deliver full impact punch without falsely triggering sustained-slam dampening!
             bool crashNow = snap.CrashFlag || snap.CrashIntensity > 0.15f;
             if (crashNow && !_prevCrashActive && _crashCooldownRemaining <= 0f)
             {
                 _crashPulseElapsed = 0f;
-                _crashPeak = System.Math.Clamp(System.Math.Max(snap.CrashIntensity, 0.72f), 0.45f, 1.0f);
+                _crashPeak = System.Math.Clamp(System.Math.Max(snap.CrashIntensity, 0.78f), 0.50f, 1.0f);
                 _crashCooldownRemaining = System.Math.Clamp(outRunCfg.CrashCooldownSeconds, 0.35f, 2.0f);
             }
 
             float crashSurgeMs2 = 0f;
             float crashHeaveMs2 = 0f;
-            const float crashDuration = 0.30f;
+            float crashPitchDeg = 0f;
+            const float crashAttack = 0.015f;
+            const float crashFlagDuration = 0.21f;
+            const float crashMotionDuration = 0.25f;
             if (_crashPulseElapsed >= 0f)
             {
                 _crashPulseElapsed += dt;
-                if (_crashPulseElapsed <= crashDuration)
+                if (_crashPulseElapsed <= crashMotionDuration)
                 {
-                    float u = _crashPulseElapsed / crashDuration;
-                    float decay = MathF.Exp(-2.6f * u);
-                    float osc = MathF.Sin(MathF.PI * 2.5f * u);
-                    crashEnvelope = System.Math.Clamp(_crashPeak * decay, 0f, 1f);
-                    crashSurgeMs2 = -18.5f * crashEnvelope;
-                    crashHeaveMs2 = -11.5f * crashEnvelope * osc;
+                    // Telemetry CrashImpact envelope stays strictly inside UniversalMotionSafetyGuard's 220ms / Exp(-10t) guard
+                    if (_crashPulseElapsed <= crashFlagDuration)
+                    {
+                        float flagEnv = _crashPulseElapsed < crashAttack
+                            ? _crashPulseElapsed / crashAttack
+                            : MathF.Exp(-10.8f * (_crashPulseElapsed - crashAttack));
+                        crashEnvelope = System.Math.Clamp(_crashPeak * flagEnv, 0f, 1f);
+                    }
+
+                    // Physical chassis deceleration impulse (~250ms) gives TelemetryEngine's slew-rate limiter time to reverse
+                    // cleanly from forward gas acceleration into an unmistakable, hardware-safe crash jolt!
+                    float motionEnv = _crashPulseElapsed < crashAttack
+                        ? _crashPulseElapsed / crashAttack
+                        : MathF.Exp(-6.5f * (_crashPulseElapsed - crashAttack));
+                    float osc = MathF.Sin(MathF.PI * 2.0f * (_crashPulseElapsed / crashMotionDuration));
+                    float motionMag = _crashPeak * motionEnv;
+                    crashSurgeMs2 = -24.0f * motionMag;
+                    crashHeaveMs2 = -13.5f * motionMag * (0.45f + 0.55f * osc);
+                    crashPitchDeg = 10.0f * motionMag;
+
+                    // Physically hitting a barrier/car instantly kills forward acceleration momentum
+                    if (_smoothSurgeMs2 > 0f)
+                        _smoothSurgeMs2 *= MathF.Exp(-28f * dt);
                 }
                 else
                 {
@@ -361,9 +393,9 @@ public sealed class MameHybridRacingSource : ITelemetrySource
 
             float turboSurgeMs2 = snap.TurboBoost ? 6.5f : 0f;
 
-            // Blend direct pedal authority (instant 100 Hz response) with smoothed real game speed derivative
+            // Smooth steady chassis Surge (pedals + speed deriv + turbo); transient Shift/Crash impulses added post-LPF!
             targetSurgeMs2 = System.Math.Clamp(
-                gasSurgeMs2 + brakeSurgeMs2 + (realAccelMs2 * 0.40f) + turboSurgeMs2 + shiftSurgeMs2 + crashSurgeMs2,
+                gasSurgeMs2 + brakeSurgeMs2 + (realAccelMs2 * 0.40f) + turboSurgeMs2,
                 -22f, 20f);
 
             // SimHub Pitch convention: -Pitch = nose up (acceleration squat), +Pitch = nose down (braking dive)
@@ -376,12 +408,10 @@ public sealed class MameHybridRacingSource : ITelemetrySource
                 : System.Math.Clamp(0.38f + 0.68f * MathF.Sqrt(System.Math.Clamp(speedNorm, 0f, 1.15f)), 0f, 1.18f);
 
             float steerLateral = wheelSteer * speedAuthority;
-            // Skid adds unmistakable rear-end lateral shudder + tail-out yaw
+            // Skid adds unmistakable rear-end lateral shudder + tail-out yaw (added post-LPF so 4-5 Hz shudder isn't crushed!)
             float skidSign = MathF.Abs(wheelSteer) > 0.08f ? MathF.Sign(wheelSteer) : 1f;
-            float skidSwayJitter = isSkidding ? MathF.Sin(_simTime * 36f) * skid * 5.6f : 0f;
-            float skidHeaveChatter = isSkidding ? MathF.Cos(_simTime * 29f) * skid * 2.4f : 0f;
 
-            targetSwayMs2 = System.Math.Clamp(steerLateral * 23.0f * steeringGain + skidSwayJitter, -45f, 45f);
+            targetSwayMs2 = System.Math.Clamp(steerLateral * 23.0f * steeringGain, -45f, 45f);
             // Cars tilt outward opposite to turn (-RollDeg on right turn); bikes lean into turn (+RollDeg)
             float rollSign = isBike ? 1f : -1f;
             float maxSteerRollDeg = isBike ? 32.0f : 26.0f;
@@ -390,10 +420,19 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             yawRate = steerLateral * 88f + (isSkidding ? skidSign * skid * 48f : 0f);
             _headingDeg = AngleMath.Wrap360(_headingDeg + yawRate * dt);
 
-            // 6. HEAVE: Off-road gravel chatter + Skid tire scrub + Crash thump + subtle speed road texture
-            float offroadHeave = offroad * (MathF.Sin(_simTime * 42f) * 5.2f + MathF.Cos(_simTime * 27f) * 2.8f);
-            float speedRoadHeave = speedNorm * 0.75f * MathF.Sin(_simTime * (14f + speedNorm * 26f));
-            targetHeaveMs2 = System.Math.Clamp(offroadHeave + skidHeaveChatter + crashHeaveMs2 + speedRoadHeave, -18f, 18f);
+            // 6. BASE SPEED ROAD HEAVE (smooth); Off-Road gravel, Skid shudder & Crash heave injected post-LPF below!
+            float speedRoadHeave = speedNorm * 0.75f * MathF.Sin(_simTime * (14f + speedNorm * 22f));
+            targetHeaveMs2 = System.Math.Clamp(speedRoadHeave, -18f, 18f);
+
+            // Store transient/texture overlays to inject cleanly AFTER the slow chassis filter (zero -65% LPF attenuation!)
+            _transientSurgeOverlay = shiftSurgeMs2 + crashSurgeMs2;
+            _transientSwayOverlay = isSkidding ? MathF.Sin(_simTime * 28f) * skid * 7.2f : 0f;
+            _transientHeaveOverlay =
+                (offroad > 0.05f ? offroad * (MathF.Sin(_simTime * 28f) * 6.8f + MathF.Cos(_simTime * 19f) * 3.4f) : 0f) +
+                (isSkidding ? MathF.Cos(_simTime * 23f) * skid * 3.2f : 0f) +
+                crashHeaveMs2;
+            _transientPitchOverlay = crashPitchDeg;
+            _transientRollOverlay = offroad > 0.05f ? offroad * MathF.Sin(_simTime * 21f) * 2.8f : 0f;
 
             _prevGear = currentGear;
             _prevCrashActive = crashNow;
@@ -408,9 +447,14 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             _prevFilteredSpeedMps = 0f;
             _smoothAccelMs2 = 0f;
             _prevCrashActive = snap.CrashFlag;
+            _transientSurgeOverlay = 0f;
+            _transientSwayOverlay = 0f;
+            _transientHeaveOverlay = 0f;
+            _transientPitchOverlay = 0f;
+            _transientRollOverlay = 0f;
         }
 
-        // Smooth 100 Hz chassis filter (responsive while racing without snappy direction-change jolts; gentle return to flat when paused)
+        // Smooth 100 Hz chassis filter on steady steering/pedal forces only (never crushes Skid/Off-Road/Crash cues!)
         float attAlpha = 1f - MathF.Exp((activeRace ? -14f : -6f) * dt);
         float accAlpha = 1f - MathF.Exp((activeRace ? -15f : -6f) * dt);
         float nextPitchDeg = _smoothPitchDeg + (targetPitchDeg - _smoothPitchDeg) * attAlpha;
@@ -432,6 +476,12 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             if (MathF.Abs(_smoothSwayMs2) < 0.01f) _smoothSwayMs2 = 0f;
             if (MathF.Abs(_smoothHeaveMs2) < 0.01f) _smoothHeaveMs2 = 0f;
         }
+
+        float finalPitchDeg = System.Math.Clamp(_smoothPitchDeg + _transientPitchOverlay, -25f, 25f);
+        float finalRollDeg = System.Math.Clamp(_smoothRollDeg + _transientRollOverlay, -55f, 55f);
+        float finalSurgeMs2 = System.Math.Clamp(_smoothSurgeMs2 + _transientSurgeOverlay, -28f, 24f);
+        float finalSwayMs2 = System.Math.Clamp(_smoothSwayMs2 + _transientSwayOverlay, -45f, 45f);
+        float finalHeaveMs2 = System.Math.Clamp(_smoothHeaveMs2 + _transientHeaveOverlay, -22f, 22f);
 
         // Position integration
         float yawRad = _headingDeg * AngleMath.DegToRad;
@@ -480,16 +530,16 @@ public sealed class MameHybridRacingSource : ITelemetrySource
             IsDataValid = true,
             StatusMessage = status,
             YawDegrees = SanitizeFinite(_headingDeg, 0f),
-            PitchDegrees = SanitizeFinite(_smoothPitchDeg, 0f),
-            RollDegrees = SanitizeFinite(_smoothRollDeg, 0f),
+            PitchDegrees = SanitizeFinite(finalPitchDeg, 0f),
+            RollDegrees = SanitizeFinite(finalRollDeg, 0f),
             YawRateDegPerSec = SanitizeFinite(yawRate, 0f),
             PitchRateDegPerSec = SanitizeFinite(pitchRate, 0f),
             RollRateDegPerSec = SanitizeFinite(rollRate, 0f),
-            LocalSurgeMs2 = SanitizeFinite(_smoothSurgeMs2, 0f),
-            LocalSwayMs2 = SanitizeFinite(_smoothSwayMs2, 0f),
-            LocalHeaveMs2 = SanitizeFinite(_smoothHeaveMs2, 0f),
+            LocalSurgeMs2 = SanitizeFinite(finalSurgeMs2, 0f),
+            LocalSwayMs2 = SanitizeFinite(finalSwayMs2, 0f),
+            LocalHeaveMs2 = SanitizeFinite(finalHeaveMs2, 0f),
             LocalVelocityForwardMps = SanitizeFinite(speedMps, 0f),
-            LocalVelocityLateralMps = isSkidding ? SanitizeFinite(MathF.Sign(_smoothSwayMs2) * skid * speedMps * 0.22f, 0f) : 0f,
+            LocalVelocityLateralMps = isSkidding ? SanitizeFinite(MathF.Sign(finalSwayMs2) * skid * speedMps * 0.22f, 0f) : 0f,
             PositionNorth = SanitizeFinite(_posN, 0.0),
             PositionEast = SanitizeFinite(_posE, 0.0),
             PositionUp = 0.0,
@@ -521,6 +571,11 @@ public sealed class MameHybridRacingSource : ITelemetrySource
         _smoothSurgeMs2 += (0f - _smoothSurgeMs2) * alpha;
         _smoothSwayMs2 += (0f - _smoothSwayMs2) * alpha;
         _smoothHeaveMs2 += (0f - _smoothHeaveMs2) * alpha;
+        _transientPitchOverlay = 0f;
+        _transientRollOverlay = 0f;
+        _transientSurgeOverlay = 0f;
+        _transientSwayOverlay = 0f;
+        _transientHeaveOverlay = 0f;
         if (MathF.Abs(_smoothPitchDeg) < 0.01f) _smoothPitchDeg = 0f;
         if (MathF.Abs(_smoothRollDeg) < 0.01f) _smoothRollDeg = 0f;
         if (MathF.Abs(_smoothSurgeMs2) < 0.01f) _smoothSurgeMs2 = 0f;

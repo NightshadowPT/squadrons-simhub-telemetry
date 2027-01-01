@@ -900,18 +900,18 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.True(File.Exists(manifestPath));
         Assert.True(Directory.Exists(gamesDir));
 
-        // Verify plugin.json version == "3.5.0"
+        // Verify plugin.json version == "3.5.1"
         using (var doc = JsonDocument.Parse(File.ReadAllText(manifestPath)))
         {
             var plugin = doc.RootElement.GetProperty("plugin");
             Assert.Equal("simhub_bridge", plugin.GetProperty("name").GetString());
-            Assert.Equal("3.5.0", plugin.GetProperty("version").GetString());
+            Assert.Equal("3.5.1", plugin.GetProperty("version").GetString());
         }
 
         // Verify exact 9 modular adapters exist and have verified MAME driver tags/outputs/shares
         var expectedAdapters = new Dictionary<string, string[]>
         {
-            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", ":textram", "0xCB6", "0xDB4", ":soundcpu", "0xFA20", "0xFA2E", "0xFA60", "0xFA6E", "read_port_analog", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp", "offroad_flag", "crash_flag", "curvature", "slope", "gear_high", "hud_missing_frames", "last_hud_speed_kmh"],
+            ["outrun.lua"]        = [":ADC.0", ":ADC.1", ":ADC.2", ":ADC.3", ":SERVICE", ":textram", "0xCB6", "0xDB4", ":soundcpu", "0xFA20", "0xFA2E", "0xFA60", "0xFA6E", "read_port_analog", "Vibration_motor", "Bank_Motor_Direction", "Brake_lamp", "offroad_flag", "crash_flag", "curvature", "slope", "gear_high", "hud_missing_frames", "last_hud_speed_kmh", "hud_glitch_frames"],
             ["chasehq.lua"]       = [":DSWA", ":STEER", ":STICKX", ":STICKY", "genout5", "genout6", "genout7", "nightstr"],
             ["afterburner.lua"]   = [":mainpcb:ADC0", ":ADC.5", "left_motor_position_nor", "right_motor_position_nor", "crash_lamp", "P1_Gun_Recoil"],
             ["galaxyforce.lua"]   = [":ADC.0", ":ADC.1", ":ADC.2", ":GENERAL", "gforce2"],
@@ -930,7 +930,7 @@ public sealed class MameMultiGenreScalabilityTests
 
         // Audit init.lua + all 9 games/*.lua for zero unverified 68k workram guesses, non-blocking listening socket, & MAME 0.251 compatibility
         string initContent = File.ReadAllText(initPath);
-        Assert.Contains("3.5.0", initContent);
+        Assert.Contains("3.5.1", initContent);
         Assert.Contains("\"game_name\":\"%s\"", initContent);
         Assert.Contains("\"parent_rom\":\"%s\"", initContent);
         Assert.Contains("sys.description", initContent);
@@ -1706,6 +1706,156 @@ public sealed class MameMultiGenreScalabilityTests
         Assert.True(crispMax <= 1.0001f && defaultMax <= 1.0001f && plushMax <= 1.0001f, "Critically-damped reversal must have ZERO overshoot.");
         Assert.True(defaultRate < crispRate * 0.80f, $"Default 45% softness ({defaultRate:F2}/s) must soften reversals vs 0% ({crispRate:F2}/s).");
         Assert.True(plushRate < defaultRate * 0.70f, $"High 90% softness ({plushRate:F2}/s) must soften reversals further vs 45% ({defaultRate:F2}/s).");
+    }
+
+    [Fact]
+    public void MameHybridOutRun_SkidOffRoadAndCrash_ProduceStrongUnthrottledMotionAndZeroFalseCrashDampening()
+    {
+        var cfg = new AppConfig
+        {
+            ActiveGameId = "mame_outrun",
+            ActiveSource = TelemetrySourceMode.MameHybridRacing
+        };
+        cfg.SimHub.OutputEnabled = true;
+        cfg.Tuning.OutputGateMode = TelemetryOutputGateMode.AlwaysWhenStarted;
+        cfg.Tuning.MasterGain = 0.50f; // Default user MasterGain
+        cfg.Tuning.SoftStartSeconds = 0.05f;
+        cfg.Tuning.SkidMotionStrength = 0.85f;
+        cfg.Impact.MotionHitStrength = 0.90f;
+
+        var fakeInput = new MutableFlightInputProvider
+        {
+            Current = new FlightControlInput { Roll = 0f, Throttle = 0.85f, Brake = 0f, ActiveDeviceName = "SIMAGIC Alpha", HasActiveDevice = true }
+        };
+
+        using var mameBridge = new MameTcpBridgeSource(() => cfg.Hooks);
+        var hybrid = new MameHybridRacingSource(fakeInput, () => cfg.Hotas, mameBridge, () => cfg.Hooks);
+        using var engine = new TelemetryEngine(cfg, isGameFocused: () => true);
+        var safetyGuard = new Safety.UniversalMotionSafetyGuard();
+        engine.RegisterSource(hybrid);
+
+        // Warm up smooth straight tarmac cruise at 220 km/h
+        float baseHeavePeak = 0f;
+        float baseSwayPeak = 0f;
+        for (int i = 0; i < 60; i++)
+        {
+            Assert.True(mameBridge.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":220,"speed":0.75,"rpm_norm":0.75,"gear":"2","gear_high":1,"skid":0.0,"offroad":0.0,"crash":0.0,"crash_flag":0}""",
+                DateTime.UtcNow));
+            var raw = hybrid.Sample(0.01f);
+            safetyGuard.Evaluate(raw, 0.01f, true);
+            var outFrame = engine.ProcessFrame(raw, 0.01f);
+            if (i >= 35)
+            {
+                baseHeavePeak = MathF.Max(baseHeavePeak, MathF.Abs(outFrame.LocalHeaveMs2));
+                baseSwayPeak = MathF.Max(baseSwayPeak, MathF.Abs(outFrame.LocalSwayMs2));
+            }
+        }
+
+        // 1. OFF-ROAD: sand/grass gravel must deliver unmistakable Heave chatter + Roll bump over tarmac baseline
+        float offroadHeavePeak = 0f;
+        float offroadRollPeak = 0f;
+        for (int i = 0; i < 40; i++)
+        {
+            Assert.True(mameBridge.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":180,"speed":0.61,"rpm_norm":0.62,"gear":"2","gear_high":1,"skid":0.0,"offroad":0.95,"offroad_flag":1,"crash":0.0,"crash_flag":0}""",
+                DateTime.UtcNow));
+            var raw = hybrid.Sample(0.01f);
+            var outFrame = engine.ProcessFrame(raw, 0.01f);
+            offroadHeavePeak = MathF.Max(offroadHeavePeak, MathF.Abs(outFrame.LocalHeaveMs2));
+            offroadRollPeak = MathF.Max(offroadRollPeak, MathF.Abs(outFrame.RollDegrees));
+        }
+        Assert.True(offroadHeavePeak > baseHeavePeak + 2.5f,
+            $"Off-road must deliver strong Heave chatter above tarmac ({baseHeavePeak:F2}), got {offroadHeavePeak:F2} m/s^2.");
+        Assert.True(offroadRollPeak > 0.8f,
+            $"Off-road must add noticeable Roll chatter, got {offroadRollPeak:F2} deg.");
+
+        // 2. SKIDDING: tire screech must produce strong lateral Sway shudder & Heave buffet even with neutral steering
+        float skidSwayPeak = 0f;
+        float skidHeavePeak = 0f;
+        for (int i = 0; i < 40; i++)
+        {
+            Assert.True(mameBridge.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":210,"speed":0.72,"rpm_norm":0.72,"gear":"2","gear_high":1,"skid":0.90,"offroad":0.0,"offroad_flag":0,"crash":0.0,"crash_flag":0}""",
+                DateTime.UtcNow));
+            var raw = hybrid.Sample(0.01f);
+            var outFrame = engine.ProcessFrame(raw, 0.01f);
+            skidSwayPeak = MathF.Max(skidSwayPeak, MathF.Abs(outFrame.LocalSwayMs2));
+            skidHeavePeak = MathF.Max(skidHeavePeak, MathF.Abs(outFrame.LocalHeaveMs2));
+        }
+        Assert.True(skidSwayPeak > baseSwayPeak + 2.5f,
+            $"Skidding must deliver strong lateral Sway shudder above baseline ({baseSwayPeak:F2}), got {skidSwayPeak:F2} m/s^2.");
+        Assert.True(skidHeavePeak > baseHeavePeak + 1.0f,
+            $"Skidding must deliver noticeable Heave buffet above baseline ({baseHeavePeak:F2}), got {skidHeavePeak:F2} m/s^2.");
+
+        // 3. CRASH: single legitimate OutRun crash must deliver strong negative Surge + Pitch dive + Heave hit
+        //    AND must NEVER falsely trip UniversalMotionSafetyGuard.CrashDampened during its 210 ms impulse!
+        float crashMinSurge = 0f;
+        float crashMaxPitch = 0f;
+        float crashHeavePeak = 0f;
+        bool anyFalseCrashDampened = false;
+        for (int i = 0; i < 25; i++)
+        {
+            Assert.True(mameBridge.IngestJsonLine(
+                """{"adapter":"outrun","genre":"racing","rom":"outrun","in_game":true,"paused":false,"speed_kmh":120,"speed":0.41,"rpm_norm":0.40,"gear":"1","gear_high":0,"skid":0.0,"offroad":0.0,"offroad_flag":0,"crash":0.95,"crash_flag":1}""",
+                DateTime.UtcNow));
+            var raw = hybrid.Sample(0.01f);
+            var guardEval = safetyGuard.Evaluate(raw, 0.01f, true);
+            if (guardEval.CrashDampened)
+                anyFalseCrashDampened = true;
+            var outFrame = engine.ProcessFrame(raw, 0.01f);
+            crashMinSurge = MathF.Min(crashMinSurge, outFrame.LocalSurgeMs2);
+            crashMaxPitch = MathF.Max(crashMaxPitch, outFrame.PitchDegrees);
+            crashHeavePeak = MathF.Max(crashHeavePeak, MathF.Abs(outFrame.LocalHeaveMs2));
+        }
+        Assert.False(anyFalseCrashDampened, "Legitimate single OutRun crash must NOT falsely trigger UniversalMotionSafetyGuard 70% crash dampening!");
+        Assert.True(crashMinSurge < -4.0f, $"OutRun crash must produce strong backward Surge jolt (<-4.0 m/s^2), got {crashMinSurge:F2} m/s^2.");
+        Assert.True(crashMaxPitch > 2.0f, $"OutRun crash must produce forward nose-down Pitch jolt (>2.0 deg), got {crashMaxPitch:F2} deg.");
+        Assert.True(crashHeavePeak > 2.5f, $"OutRun crash must produce punchy Heave impact (>2.5 m/s^2), got {crashHeavePeak:F2} m/s^2.");
+    }
+
+    [Fact]
+    public void ConfigSchemaV5Migration_DisablesSpaceCombatImpactDetectorOnRacingProfiles_PreservesFlightProfiles()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"mf_schema_v5_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tempPath, """
+            {
+              "ConfigSchemaVersion": 4,
+              "ActiveGameId": "mame_outrun",
+              "Impact": { "Enabled": true, "MotionHitStrength": 0.90, "ButtKickerHitStrength": 1.0 },
+              "PerGameTuningProfiles": {
+                "mame_outrun": {
+                  "Impact": { "Enabled": true, "MotionHitStrength": 0.90 }
+                },
+                "mame_arcade_racing": {
+                  "Impact": { "Enabled": true }
+                },
+                "rebel_galaxy_outlaw": {
+                  "Impact": { "Enabled": true }
+                },
+                "mame_aburner": {
+                  "Impact": { "Enabled": true }
+                }
+              }
+            }
+            """);
+
+            var migrated = AppConfig.Load(tempPath);
+
+            Assert.Equal(AppConfig.CurrentSchemaVersion, migrated.ConfigSchemaVersion);
+            Assert.False(migrated.Impact.Enabled);
+            Assert.False(migrated.PerGameTuningProfiles["mame_outrun"].Impact.Enabled);
+            Assert.False(migrated.PerGameTuningProfiles["mame_arcade_racing"].Impact.Enabled);
+            // Flight/space profiles MUST remain strictly untouched!
+            Assert.True(migrated.PerGameTuningProfiles["rebel_galaxy_outlaw"].Impact.Enabled);
+            Assert.True(migrated.PerGameTuningProfiles["mame_aburner"].Impact.Enabled);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
     }
 
     private sealed class StaticFlightInputProvider : IFlightInputProvider

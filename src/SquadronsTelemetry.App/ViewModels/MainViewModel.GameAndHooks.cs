@@ -99,6 +99,9 @@ public sealed partial class MainViewModel
                         ? StickFfbSettings.AutoDetectWheelLabel
                         : StickFfbSettings.AutoDetectDeviceLabel;
                     Config.StickFfb.EnablePedalHaptics = value.Genre.IsGroundVehicle();
+                    // Ground-vehicle / MAME racing profiles already have native crash telemetry; keep space-combat
+                    // audio/screen-flash Hit Detection OFF by default so bright arcade road curbs/synth music never cause phantom ButtKicker bumps.
+                    Config.Impact.Enabled = !value.Genre.IsGroundVehicle();
                 }
                 // Always preserve global physical ButtKicker hardware layout & ShakeIt channel routing across games
                 Config.ApplyGlobalTactileHardwareToTuning();

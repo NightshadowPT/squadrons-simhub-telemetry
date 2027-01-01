@@ -173,6 +173,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 ? StickFfbSettings.AutoDetectWheelLabel
                 : StickFfbSettings.AutoDetectDeviceLabel;
             Config.StickFfb.EnablePedalHaptics = _selectedGameProfile.Genre.IsGroundVehicle();
+            Config.Impact.Enabled = !_selectedGameProfile.Genre.IsGroundVehicle();
         }
         // Load saved per-game controller role assignments (MOZA AB9+VKB STECS for flight; Simagic Wheel+Pedals+Shifter for driving)
         Config.SwitchGameControllersProfile(string.Empty, _selectedGameProfile.Id, saveOutgoing: false);

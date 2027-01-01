@@ -1,5 +1,5 @@
 -- ============================================================================
--- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.5.0)
+-- Motion Forge (Universal SimHub Telemetry Bridge) — Stock MAME Lua Plugin (v3.5.1)
 -- Works on stock MAME (0.240 - 0.290+, Windows & Linux) with zero patches or DLLs.
 -- Streams 60 Hz v3 multi-genre JSON telemetry over a 100% NON-BLOCKING local TCP
 -- listening socket (127.0.0.1:20791-20794) so MAME NEVER hangs or stutters even when
@@ -20,7 +20,7 @@
 
 local exports = {
     name = "simhub_bridge",
-    version = "3.5.0",
+    version = "3.5.1",
     description = "Streams MAME multi-genre arcade telemetry to Motion Forge",
     license = "MIT",
     author = "Motion Forge",

@@ -319,13 +319,25 @@ function adapter.sample(ctx, st)
 
     local speed_kmh_out = -1.0
     if hud_ok then
+        -- Reject 1-frame torn :textram digit-carry glitches (e.g. 200->100 km/h mid-write) that previously
+        -- caused phantom speed-drop crashes and sudden ButtKicker bumps!
+        if st.saw_live_hud and st.prev_speed_kmh > 10.0 and math.abs(hud_speed_kmh - st.prev_speed_kmh) > 45.0 then
+            st.hud_glitch_frames = (st.hud_glitch_frames or 0) + 1
+            if st.hud_glitch_frames < 2 then
+                hud_speed_kmh = st.prev_speed_kmh
+            end
+        else
+            st.hud_glitch_frames = 0
+        end
         speed_kmh_out = hud_speed_kmh
         st.speed_norm = ctx.clamp(hud_speed_kmh / 293.0, 0.0, 1.15)
     elseif st.saw_live_hud and not in_game then
         -- Confirmed Title/Attract screen after live HUD disappeared: hold cleanly at 0 km/h
+        st.hud_glitch_frames = 0
         speed_kmh_out = 0.0
         st.speed_norm = 0.0
     else
+        st.hud_glitch_frames = 0
         -- Fallback speed kinematics (Turbo OutRun or when textram HUD is unavailable)
         local max_for_gear = (gear_num == 1) and 0.62 or (turbo and 1.12 or 1.0)
         local accel = gas * ((gear_num == 1) and 0.52 or 0.36) + (turbo and 0.25 or 0.0)
@@ -401,10 +413,10 @@ function adapter.sample(ctx, st)
     end
     st.prev_z80_crash = z80_crash
 
-    -- Secondary crash confirmation (works on Turbo OutRun & Deluxe moving cabs too!)
+    -- Secondary crash confirmation (only for non-soundcpu ROMs like Turbo OutRun & Deluxe moving cabs;
+    -- OutRun already uses exact Z80 PCM_FX5 hardware crash RAM so HUD redraws never cause phantom bumps!)
     if in_game and crash_trigger < 0.10 then
-        -- Sudden >35 km/h single-frame drop while NOT holding heavy brake = hard collision
-        if hud_ok and speed_drop_kmh > 35.0 and brake < 0.60 then
+        if (not st.has_soundcpu) and hud_ok and speed_drop_kmh > 40.0 and brake < 0.60 and (st.hud_glitch_frames or 0) >= 2 then
             crash_trigger = 0.80
         -- Deluxe cab rapid bank motor crash oscillation (do_motor_crash flips left<->right rapidly)
         elseif st.bank_flip_count >= 2 and bank_spd >= 4 then
